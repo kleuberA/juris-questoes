@@ -1,0 +1,1421 @@
+{
+  "concurso": "Concurso Público para a Controladoria Geral do Município do Rio de Janeiro",
+  "tipo": "1",
+  "fonte_prova": "https://conhecimento.fgv.br/sites/default/files/concursos/contadorcgm-cont-tipo-1.pdf",
+  "fonte_gabarito": "https://conhecimento.fgv.br/sites/default/files/concursos/edital-cgm-gabarito-definitivo.pdf",
+  "total_lidas": 100,
+  "total_questoes": 28,
+  "descartadas": [
+    {
+      "numero": 1,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "fora do bloco jurídico da seção"
+    },
+    {
+      "numero": 2,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 3,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 4,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 5,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 6,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 7,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 8,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 9,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 10,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 11,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 12,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 13,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 14,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 15,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 16,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 17,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 18,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 19,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 20,
+      "disciplina": "Conhecimentos Gerais",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 41,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 42,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 43,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 44,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 45,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 46,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 47,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 48,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 49,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 50,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 51,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 52,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 53,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 54,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 55,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 56,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 57,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 58,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 59,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 60,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 61,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 62,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 63,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 64,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 66,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 68,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 69,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 70,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 71,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 75,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 77,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 78,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 79,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 82,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 83,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 84,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 85,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 86,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 87,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 88,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 89,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 90,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 91,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 92,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 93,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 94,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 95,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 96,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "vocabulário jurídico"
+    },
+    {
+      "numero": 97,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 98,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 99,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    },
+    {
+      "numero": 100,
+      "disciplina": "Conhecimentos Específicos",
+      "motivo": "sem evidência de lei"
+    }
+  ],
+  "questoes": [
+    {
+      "numero": 21,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Caio, servidor público, praticou ato ilícito doloso, no exercício de sua função, gerando prejuízo ao erário. Posteriormente, Caio foi absolvido na esfera penal, em ação penal que versou sobre o mesmo ato ilícito, por insuficiência de provas. No caso em tela, em matéria de responsabilidade civil para ressarcimento ao erário e responsabilidade administrativa disciplinar, de acordo com a atual jurisprudência das Cortes Superiores e a legislação em vigor, é correto afirmar que:",
+      "alternativas": {
+        "A": "Caio não poderá ser processado civilmente, podendo, entretanto, sofrer punição administrativa;",
+        "B": "Caio poderá ser processado civilmente, não podendo responder administrativamente;",
+        "C": "Caio poderá ser processado civil e administrativamente;",
+        "D": "a ação regressiva do Estado contra Caio deve obedecer ao prazo prescricional equivalente a oito anos nos termos do Art. 205 do Código Civil;",
+        "E": "na ocorrência de absolvição no âmbito criminal, por insuficiência de provas, não é viável buscar a reparação dos danos junto aos sucessores do agente público."
+      },
+      "imagens": [],
+      "resposta_correta": "C",
+      "leis": [
+        {
+          "norma": "Código Civil",
+          "identificacao": "Lei 10.406/2002",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [
+        "205"
+      ],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Civil",
+        "Direito Penal",
+        "Direito Processual Penal"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 12,
+      "motivos_lei": [
+        "cita norma",
+        "cita artigo",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 22,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "O Município X realizou licitação visando à contratação de fornecimento de materiais necessários às atividades corriqueiras da Administração. Não houve interessados. De acordo com a Lei nº 14.133/2021, é correto afirmar que:",
+      "alternativas": {
+        "A": "a hipótese do enunciado configura licitação fracassada, caso em que é viável a dispensa de licitação, com a contratação direta pela Administração;",
+        "B": "na hipótese formulada, a Administração deverá publicar, a quem interessar, no prazo de quinze dias úteis, nova oportunidade para a apresentação de documentação, em segunda oportunidade;",
+        "C": "a hipótese do enunciado configura licitação deserta, sendo dispensável a licitação, desde que, dentre outros requisitos, sejam mantidas as condições preestabelecidas;",
+        "D": "frustrada a licitação, não são mais exigíveis as mesmas condições prévias, podendo o contrato ser realizado diretamente, com dispensa de licitação, prevendo-se novas e diversas cláusulas;",
+        "E": "a licitação descrita no enunciado afigura-se fracassada, devendo, de imediato, se elaborar novo edital e aguardar eventuais habilitações."
+      },
+      "imagens": [],
+      "resposta_correta": "C",
+      "leis": [
+        {
+          "norma": "Lei de Licitações e Contratos",
+          "identificacao": "Lei 14.133/2021",
+          "origem": "numero"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Civil",
+        "Direito Processual Civil",
+        "Direito Administrativo"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 10,
+      "motivos_lei": [
+        "cita norma",
+        "expressão de lei",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 23,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "O Município X enfrentou, diante de fortes chuvas, casos graves de alagamentos e deslizamentos, tendo sido decretada calamidade pública. Com base na Lei nº 14.133/2021 e na jurisprudência atuais, é correto afirmar que:",
+      "alternativas": {
+        "A": "o caso descrito no enunciado não se amolda à hipótese de dispensa, mas de inexigibilidade de licitação;",
+        "B": "a licitação, no caso descrito no enunciado, é dispensável, podendo a contratação eventualmente ser renovada por até três meses;",
+        "C": "a licitação, no caso descrito no enunciado, é inexigível, uma vez que os fatos foram causados por forças da natureza, imprevisíveis para a Administração;",
+        "D": "o enunciado revela hipótese de dispensa de licitação, quando caracterizada urgência de atendimento de situação que possa, dentre outras consequências, ocasionar prejuízo;",
+        "E": "o enunciado revela hipótese de licitação dispensável, sendo certo que, nas hipóteses de realização de obras e serviços, pode haver prorrogação dos respectivos contratos, desde que devidamente justificada pela Administração e no prazo máximo de cinco anos."
+      },
+      "imagens": [],
+      "resposta_correta": "D",
+      "leis": [
+        {
+          "norma": "Lei de Licitações e Contratos",
+          "identificacao": "Lei 14.133/2021",
+          "origem": "numero"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Civil",
+        "Direito Processual Civil",
+        "Direito Administrativo"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 8,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 24,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Caio, servidor estável, começou a passar por um difícil período, pois está sofrendo limitação em sua capacidade mental, que o deixou inapto para o exercício das funções do seu cargo. Após diversos exames médicos, não foi constatada invalidez permanente. Com base na Constituição da República de 1988, é correto afirmar que:",
+      "alternativas": {
+        "A": "Caio poderá ser reintegrado à Administração Pública, aproveitado em setor diverso de suas funções iniciais;",
+        "B": "o aproveitamento de Caio será viável, podendo requerer novos exames após um ano, visando a aferir eventual possibilidade de retorno ao cargo inicial;",
+        "C": "a reversão, como forma de provimento derivado, será a hipótese que se amolda aos fatos narrados no enunciado, devendo Caio retornar às atividades junto à Administração;",
+        "D": "Caio poderá ser readaptado para qualquer outro cargo que escolher na Administração Pública, ainda que de escolaridade diversa de seu cargo de origem, uma vez que não foi constatada invalidez;",
+        "E": "Caio poderá ser readaptado para o exercício de cargo cujas atribuições e responsabilidades sejam compatíveis com a limitação que sofreu, enquanto permanecer nessa condição, desde que possua a habilitação e o nível de escolaridade exigidos para o cargo de destino."
+      },
+      "imagens": [],
+      "resposta_correta": "E",
+      "leis": [
+        {
+          "norma": "Constituição Federal de 1988",
+          "identificacao": "CF/88",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Administrativo"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 6,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 25,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "No ano de 2020, sob o regime jurídico da Lei nº 8.666/1993, foi celebrado contrato entre pessoa jurídica de direito privado e o Município X sem a realização de procedimento licitatório exigido em lei. O negócio jurídico foi invalidado. Considerando-se a legislação em vigor e a jurisprudência atualizada, é correto afirmar que:",
+      "alternativas": {
+        "A": "a declaração de nulidade do contrato não opera retroativamente;",
+        "B": "a ausência de procedimento licitatório devido demonstra a má-fé dos agentes responsáveis pela condução da contratação, pela Administração Pública, sendo sua consequência lógica, a nulidade do contrato e a indenização do contratado;",
+        "C": "nos casos de ter o contratado concorrido para a nulidade ou demonstrada sua má-fé, não há o dever de indenizar por parte da Administração Pública;",
+        "D": "a pessoa jurídica contratada deverá ser indenizada, ainda que tenha concorrido para a nulidade, vedado o enriquecimento ilícito da Administração Pública;",
+        "E": "os serviços prestados à Administração Pública em decorrência de contrato nulo não são indenizáveis, ainda que haja boa-fé do contratado."
+      },
+      "imagens": [],
+      "resposta_correta": "C",
+      "leis": [
+        {
+          "norma": "Lei de Licitações (antiga)",
+          "identificacao": "Lei 8.666/1993",
+          "origem": "numero"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Civil"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 9,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 26,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Tício inscreveu-se em concurso público para o provimento de cargo efetivo junto ao Município, tendo sido abertas vinte vagas. Com a publicação do resultado, constatou que foi classificado em vigésimo quinto lugar. A Administração Pública Municipal vem nomeando aos poucos os candidatos aprovados, restando pouco tempo para o encerramento do prazo do concurso. De acordo com a legislação em vigor, é correto afirmar que, em regra:",
+      "alternativas": {
+        "A": "a Administração Municipal é obrigada a nomear Tício, uma vez que, classificado no concurso público, tem direito líquido e certo a ser cumprido;",
+        "B": "classificado em concurso público, Tício tem direito líquido e certo à nomeação, mas necessitará ajuizar demanda judicial para tanto, uma vez que foi classificado além das vagas do edital;",
+        "C": "Tício não tem direito líquido e certo à nomeação na hipótese formulada, uma vez que foi classificado em posição além das vagas inicialmente oferecidas pelo edital;",
+        "D": "há direito líquido e certo de Tício ser nomeado na hipótese formulada, nada impedindo que, até a finalização dos trâmites, para suprir a necessidade do serviço, a Administração Pública contrate servidores temporários para o mesmo cargo;",
+        "E": "a criação das vagas em lei e a realização de concurso público vinculam a Administração, que deve nomear todos os candidatos classificados."
+      },
+      "imagens": [],
+      "resposta_correta": "C",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Administrativo",
+        "Direito Eleitoral"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 3,
+      "motivos_lei": [
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 27,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Tício foi recentemente aprovado em concurso público para cadastro de reserva. Aguardando nomeação, teve ciência da contratação temporária de Caio para o mesmo cargo. Com base na legislação em vigor e na jurisprudência pátria, é correto afirmar que:",
+      "alternativas": {
+        "A": "Tício é titular de direito público subjetivo à nomeação, não podendo ser preterido em qualquer hipótese;",
+        "B": "Tício, aprovado para cadastro de reserva, tem inicialmente mera expectativa de direito, exigindo-se ato imotivado e arbitrário da Administração Pública para convolá-la em direito subjetivo;",
+        "C": "a contratação temporária de Caio, mesmo não se destinando ao suprimento de vacância existente em razão do afastamento temporário do titular do cargo efetivo, não enseja qualquer direito a Tício, em qualquer caso, uma vez que foi aprovado para cadastro de reserva;",
+        "D": "a contratação temporária, ainda que visando a atender necessidade temporária excepcional de interesse público, demonstra a existência de cargo público vago, passível de provimento;",
+        "E": "Tício, aprovado para cadastro de reserva, tem direito público subjetivo à nomeação, em qualquer caso, devendo ser imediatamente nomeado."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Administrativo"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 3,
+      "motivos_lei": [
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 28,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Caio, agente público municipal, divulgou, sem autorização, informações pessoais de terceiros, causando-lhes danos, motivo pelo qual os prejudicados pretendem ajuizar demandas buscando responsabilização. Considerando-se os dispositivos vigentes na Lei nº 12.527/2011 e no Decreto Rio nº 44.745/2018, é correto afirmar que:",
+      "alternativas": {
+        "A": "Caio não é passível de qualquer responsabilização, uma vez que a entidade pública à qual está vinculado responde exclusivamente pelos danos causados;",
+        "B": "Caio deve ser responsabilizado diretamente, cabível a responsabilidade subsidiária do órgão ou entidade pública à qual está vinculado;",
+        "C": "a entidade pública à qual Caio é vinculado responde diretamente pelos danos causados, sendo possível a apuração da responsabilidade funcional de Caio nos casos de dolo ou culpa, assegurado o direito de regresso;",
+        "D": "a entidade pública à qual Caio é vinculado responde diretamente pelos danos causados, sendo possível a apuração da responsabilidade funcional de Caio somente nos casos de dolo, assegurado o direito de regresso;",
+        "E": "a divulgação de informações pessoais de terceiros somente é possível diante do consentimento expresso da pessoa a que elas se referirem."
+      },
+      "imagens": [],
+      "resposta_correta": "C",
+      "leis": [
+        {
+          "norma": "Lei de Acesso à Informação",
+          "identificacao": "Lei 12.527/2011",
+          "origem": "numero"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Penal"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 7,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 29,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Caio prestou concurso público para provimento de cargo junto à Administração Pública, tendo sido aprovado. Em razão de litígio judicial pendente sobre o concurso público, Caio somente foi nomeado e empossado muitos meses depois da aprovação, após decisão judicial em seu favor. Tempos depois, Caio ajuizou ação em face do ente federativo, postulando indenização em razão da demora em sua investidura. Com base na legislação em vigor e na jurisprudência pátria, é correto afirmar que:",
+      "alternativas": {
+        "A": "Caio deveria ter postulado indenização antes de se tornar servidor público;",
+        "B": "Caio não faz jus à indenização, salvo na hipótese de demonstrada arbitrariedade flagrante da Administração Pública;",
+        "C": "na hipótese descrita Caio não faz jus à indenização, uma vez que foi nomeado e empossado, sendo desnecessário se perquirir qualquer arbitrariedade da Administração Pública;",
+        "D": "Caio faz jus à indenização em razão da demora em sua investidura, ainda que não constatada arbitrariedade da Administração Pública, pois seu direito à nomeação e posse era líquido e certo;",
+        "E": "na hipótese descrita, constatada arbitrariedade flagrante da Administração Pública, Caio deverá buscar indenização diretamente em face do agente público responsável pela demora."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Administrativo"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 4,
+      "motivos_lei": [
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 30,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Tício é motorista de ônibus pertencente à sociedade empresária concessionária prestadora de serviços de transporte municipal. Em determinado dia de trabalho, na condução do ônibus, avistou sua namorada em um carro à frente, aos beijos com outro homem. Movido por ciúmes, Tício jogou o ônibus na direção do carro, danificando-o e lesionando seus ocupantes. Considerando a legislação em vigor e atualizada jurisprudência, é correto afirmar que:",
+      "alternativas": {
+        "A": "os ocupantes do veículo somente podem buscar indenização em face do motorista, Tício, uma vez que não estavam na condição de usuários do serviço de transporte público coletivo no momento dos fatos;",
+        "B": "há responsabilidade objetiva da sociedade empresária concessionária prestadora do serviço público de transporte municipal mesmo em relação aos danos causados a terceiros não usuários;",
+        "C": "há responsabilidade subjetiva da sociedade empresária concessionária prestadora do serviço público de transporte municipal mesmo em relação aos danos causados a terceiros não usuários;",
+        "D": "a sociedade empresária concessionária prestadora do serviço público de transporte municipal não responderá pelos danos causados a terceiros, se for comprovado que não houve culpa de seu agente;",
+        "E": "a sociedade empresária concessionária prestadora do serviço público de transporte municipal não responderá pelos danos causados a terceiros, ainda que não usuários, se for comprovado que seu agente agiu com arbitrariedade e ilegalidade."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Penal",
+        "Direito Empresarial"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 2,
+      "motivos_lei": [
+        "vocabulário jurídico",
+        "bloco jurídico da seção"
+      ]
+    },
+    {
+      "numero": 31,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "O chefe do Poder Executivo do Município Alfa tinha grande admiração profissional por Maria, servidora ocupante de cargo de provimento efetivo no Município Alfa; Joana, servidora aposentada do Município Alfa; e Ana, que não ocupava cargo público. Ao se inteirar de vacâncias na estrutura administrativa, tomou conhecimento de que poderia realizar nomeações para um cargo em comissão (CC) e para uma função de confiança (FC). Ao consultar sua assessoria, foi-lhe corretamente informado que, à luz da sistemática constitucional:",
+      "alternativas": {
+        "A": "todas podem ser nomeadas para CC e FC;",
+        "B": "Maria pode ser nomeada para CC ou FC, enquanto Joana e Ana somente podem ser nomeadas para CC;",
+        "C": "Maria somente pode ser nomeada para FC, enquanto Joana e Ana podem ser nomeadas para CC ou FC;",
+        "D": "Maria e Joana podem ser nomeadas para CC ou FC, enquanto Ana somente pode ser nomeada para CC;",
+        "E": "Maria e Ana somente podem ser nomeadas para CC, enquanto Joana somente pode ser nomeada para FC."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [
+        {
+          "norma": "Código Civil",
+          "identificacao": "Lei 10.406/2002",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Constitucional",
+        "Direito Civil",
+        "Direito Administrativo"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 8,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 32,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Bruna, servidora ocupante de cargo de provimento efetivo no Município Beta, por ter preenchido os requisitos exigidos pelo respectivo regime próprio de previdência social, requereu o deferimento de sua aposentadoria voluntária. Ato contínuo, questionou sua amiga Ana a respeito do procedimento a ser adotado para que o seu requerimento fosse deferido. Ana respondeu, corretamente, que:",
+      "alternativas": {
+        "A": "se trata de ato complexo, a ser sucessivamente apreciado pelo órgão competente de Beta e pelo Tribunal de Contas, somente começando a produzir efeitos após as manifestações favoráveis de ambos;",
+        "B": "será apreciado pelo órgão competente de Beta, sendo cabível a interposição de recurso, direcionado ao Tribunal de Contas, em que se argumente com a ilegalidade do ato, desde que não aperfeiçoado o prazo decadencial de cinco anos;",
+        "C": "se trata de ato composto, em que a integração de eficácia do ato de aposentadoria principia pelo órgão competente de Beta e se aperfeiçoa de maneira escalonada e sucessiva, somente começando a produzir efeitos após o exaurimento do prazo recursal no âmbito do Tribunal de Contas, que se manifesta sempre por último;",
+        "D": "se trata de ato complexo, mas o ato de concessão inicial da aposentadoria produz efeitos imediatos e é encaminhado ao Tribunal de Contas para fins de registro, sendo avaliada a sua legalidade, observando-se sempre o contraditório e a ampla defesa quando da decisão possa resultar anulação ou revogação do ato que beneficia Bruna;",
+        "E": "será apreciado pelo órgão competente de Beta, sendo o ato de concessão inicial da aposentadoria encaminhado ao Tribunal de Contas para fins de registro, não sendo necessário se observar o contraditório e a ampla defesa ainda que da decisão possa resultar anulação ou revogação do ato que beneficia Bruna, salvo a situação reconhecida como de demora excessiva."
+      },
+      "imagens": [],
+      "resposta_correta": "E",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Civil",
+        "Direito Administrativo"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 2,
+      "motivos_lei": [
+        "vocabulário jurídico",
+        "bloco jurídico da seção"
+      ]
+    },
+    {
+      "numero": 33,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "A partir de projeto de lei apresentado pelo prefeito do Município Beta, veio a ser publicada a Lei nº XX, que disciplinou: (1) a forma de prestação do serviço local de gás canalizado; (2) as regras mínimas de segurança do trabalho no exercício dessa atividade; e (3) as normas que regeriam as obrigações assumidas pelos usuários do serviço. Ao tomar conhecimento dos termos da Lei nº XX, a associação das sociedades empresárias que exploravam essa atividade solicitou que o seu advogado analisasse a compatibilidade formal das suas normas com a ordem constitucional. O advogado respondeu, corretamente, em relação às normas 1, 2 e 3, que:",
+      "alternativas": {
+        "A": "somente 1 é constitucional;",
+        "B": "somente 1 e 2 são constitucionais;",
+        "C": "somente 1 e 3 são constitucionais;",
+        "D": "somente 2 e 3 são constitucionais;",
+        "E": "todas são inconstitucionais."
+      },
+      "imagens": [],
+      "resposta_correta": "E",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Constitucional"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 1,
+      "motivos_lei": [
+        "vocabulário jurídico",
+        "bloco jurídico da seção"
+      ]
+    },
+    {
+      "numero": 34,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "João, estudante de direito, questionou o seu professor se a organização do Poder Judiciário permitia que uma sentença proferida por juiz federal pudesse ser objeto de recurso a ser julgado diretamente pelo Supremo Tribunal Federal (STF). O professor respondeu, corretamente, que a sentença:",
+      "alternativas": {
+        "A": "que julga crime político pode ser objeto de recurso ordinário a ser julgado pelo STF;",
+        "B": "que julga causa relativa a direitos humanos pode ser objeto de recurso de apelação a ser julgado pelo STF;",
+        "C": "que julga qualquer causa e que contraria a Constituição da República de 1988 pode ser objeto de recurso extraordinário a ser julgado pelo STF;",
+        "D": "que apreciar causa em que for parte organismo internacional, de um lado, e, do outro, Município, pode ser objeto de recurso ordinário a ser julgado pelo STF;",
+        "E": "somente pode ser impugnada perante o Tribunal Regional Federal competente e, uma vez exaurida a instância ordinária, pode ser manejado o recurso cabível perante o STF."
+      },
+      "imagens": [],
+      "resposta_correta": "A",
+      "leis": [
+        {
+          "norma": "Constituição Federal de 1988",
+          "identificacao": "CF/88",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Constitucional",
+        "Direito Processual Civil"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 9,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 35,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Constatou-se que uma grande quantidade de pessoas vinha se estabelecendo no Município Alfa para exercer a atividade profissional de encadernador, o que atraía consumidores de diversas partes do país em razão da excelência do serviço prestado, especialmente em relação à restauração de livros raros. Por outro lado, também se observou que diversos oportunistas, sem qualquer conhecimento do ofício, passaram a atuar no Município, colocando em risco a credibilidade da totalidade dos encadernadores. Por tal razão, foi editada a Lei municipal nº XX, estabelecendo os requisitos mínimos para o exercício da atividade profissional de encadernador no território municipal, os quais se cingiam à comprovação de experiência na área. À luz da divisão constitucional de competências, é correto afirmar que a Lei municipal nº XX é:",
+      "alternativas": {
+        "A": "constitucional, pois compete aos Municípios legislar sobre matérias de interesse local;",
+        "B": "constitucional, considerando a concepção de preeminência do interesse, própria do federalismo cooperativo;",
+        "C": "inconstitucional, pois compete privativamente à União legislar sobre condicionantes para o exercício profissional;",
+        "D": "inconstitucional, pois compete concorrentemente à União, aos Estados e ao Distrito Federal legislar sobre o exercício de atividade econômica;",
+        "E": "inconstitucional, desde que a norma municipal tenha se limitado a suplementar as normas editadas pela União ou pelo Estado no qual Alfa está situado."
+      },
+      "imagens": [],
+      "resposta_correta": "C",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Constitucional",
+        "Direito do Consumidor"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 2,
+      "motivos_lei": [
+        "vocabulário jurídico",
+        "bloco jurídico da seção"
+      ]
+    },
+    {
+      "numero": 36,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Joana, Maria e Antônio travaram um debate a respeito de algumas características dos direitos sociais à luz da sistemática constitucional. Joana sustentava que, na maior parte das vezes, mas não sempre, assumiam contornos prestacionais. Maria defendia que direitos dessa natureza são sempre compreendidos na perspectiva do agregado social, não sendo possível perquirir a sua fruição, ou não, em uma perspectiva individualista. Antônio, por sua vez, defendia que as liberdades fundamentais e os direitos sociais devem ser compreendidos na perspectiva da indivisibilidade dos direitos fundamentais. Inês, ao analisar as afirmações apresentadas, concluiu, corretamente, que:",
+      "alternativas": {
+        "A": "todas estão certas;",
+        "B": "somente as afirmações de Joana e Antônio estão certas, enquanto a de Maria está errada;",
+        "C": "somente a afirmação de Maria está certa, enquanto as de Joana e Antônio estão erradas;",
+        "D": "somente a afirmação de Joana está certa, enquanto as de Maria e Antônio estão erradas;",
+        "E": "somente as afirmações de Maria e Antônio estão certas, enquanto a de Joana está errada."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Constitucional"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 2,
+      "motivos_lei": [
+        "vocabulário jurídico",
+        "bloco jurídico da seção"
+      ]
+    },
+    {
+      "numero": 37,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "João, profissional vinculado a determinado conselho de fiscalização do exercício profissional, ao consultar um motor de busca na internet, ficou surpreso com a descoberta de que o seu nome figurava em uma lista de devedores da anuidade que deveria ser paga ao conselho, correspondente a um exercício financeiro de dez anos atrás. Receoso de que isso pudesse contribuir para a formação de uma imagem negativa junto aos seus clientes, embora se tratasse de fato isolado, correspondente a um ano em que estivera impossibilitado de trabalhar, por se encontrar doente, consultou um advogado a respeito da licitude dessa divulgação. O advogado respondeu, corretamente, que a referida divulgação é:",
+      "alternativas": {
+        "A": "ilícita, por configurar afronta ao direito à privacidade;",
+        "B": "lícita, estando abrangida pela liberdade de informação;",
+        "C": "ilícita, porque a divulgação de informações afetas ao conselho e a João exigia a autorização de ambos;",
+        "D": "lícita, até o momento em que João apresentar uma posição contrária à divulgação, existindo o direito à sua exclusão;",
+        "E": "ilícita, por ser potencialmente contrária ao direito social ao trabalho, podendo dificultar a captação de clientes por João."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 0,
+      "motivos_lei": [
+        "bloco jurídico da seção"
+      ]
+    },
+    {
+      "numero": 38,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Em uma gincana jurídica, os grupos Alfa, Beta e Ômega foram instados a se manifestar sobre o conteúdo dos princípios fundamentais expressamente veiculados no Título I da Constituição da República de 1988. O grupo Alfa defendeu que a forma de Estado adotada foi mencionada no rol desses princípios. O grupo Beta observou que a forma de governo foi objeto de previsão específica. O grupo Ômega, por sua vez, defendeu que o sistema de governo foi expressamente contemplado. Ao final da gincana, o júri observou, corretamente, em relação às afirmações dos grupos, que:",
+      "alternativas": {
+        "A": "somente as afirmações dos grupos Alfa e Ômega estavam corretas;",
+        "B": "somente as afirmações dos grupos Alfa e Beta estavam corretas;",
+        "C": "somente a afirmação do grupo Ômega estava correta;",
+        "D": "somente a afirmação do grupo Beta estava correta;",
+        "E": "as afirmações de todos os grupos estavam corretas."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [
+        {
+          "norma": "Constituição Federal de 1988",
+          "identificacao": "CF/88",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Processual Penal"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 6,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 39,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Em razão do aumento dos casos de roubos em agências bancárias, o Estado Alfa editou a Lei nº XX, determinando a instalação de certos equipamentos de segurança nesses locais, de modo a evitar ou a minorar as consequências desses ilícitos, o que não importou em qualquer afronta à norma editada pela União. Por entender que as medidas preconizadas pela lei estadual eram excessivamente onerosas, uma instituição financeira consultou o seu advogado a respeito de sua compatibilidade formal com a Constituição da República de 1988. Foi corretamente respondido que a Lei nº XX é:",
+      "alternativas": {
+        "A": "inconstitucional, pois compete privativamente aos Municípios legislar sobre assuntos de interesse local;",
+        "B": "inconstitucional, pois compete privativamente à União legislar sobre o Sistema Financeiro Nacional;",
+        "C": "constitucional, pois o Estado tem competência concorrente com a União para legislar sobre a segurança alvitrada;",
+        "D": "inconstitucional, ressalvada a existência de lei complementar delegando a competência legislativa da União aos Estados;",
+        "E": "constitucional, pois os Estados têm competência legislativa comum com a União para legislar sobre estabelecimentos bancários."
+      },
+      "imagens": [],
+      "resposta_correta": "C",
+      "leis": [
+        {
+          "norma": "Constituição Federal de 1988",
+          "identificacao": "CF/88",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Constitucional"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 6,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 40,
+      "disciplina": "Conhecimentos Gerais",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Língua Portuguesa",
+        "Matemática Financeira",
+        "Direito Administrativo I",
+        "Direito Constitucional"
+      ],
+      "texto_apoio": null,
+      "enunciado": "XX, vereador na Câmara Municipal do Rio de Janeiro, consultou sua assessoria a respeito da possibilidade de serem apresentados projetos de decreto legislativo, observados os balizamentos estabelecidos na Lei Orgânica do Município do Rio de Janeiro e os requisitos regimentais, que tenham por objeto: (1) propor ao Plenário a criação, a transformação e a extinção de cargos, empregos ou funções da Câmara Municipal; (2) responder aos requerimentos enviados à Mesa Diretora pelos vereadores; (3) aprovação dos nomes dos conselheiros do Tribunal de Contas do Município; e (4) convocação do prefeito para prestar informações sobre matérias de sua competência. A assessoria informou, corretamente, em relação aos possíveis objetos dos projetos de decreto legislativo, previstos em 1, 2, 3 e 4, que:",
+      "alternativas": {
+        "A": "todos podem ser objeto de decreto legislativo;",
+        "B": "somente aqueles referidos em 1, 2 e 4 podem ser objeto de decreto legislativo;",
+        "C": "somente aqueles referidos em 2 e 4 podem ser objeto de decreto legislativo;",
+        "D": "somente aquele referido em 3 pode ser objeto de decreto legislativo;",
+        "E": "somente aquele referido em 1 pode ser objeto de decreto legislativo."
+      },
+      "imagens": [],
+      "resposta_correta": "D",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 0,
+      "motivos_lei": [
+        "bloco jurídico da seção"
+      ]
+    },
+    {
+      "numero": 65,
+      "disciplina": "Conhecimentos Específicos",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Contabilidade Aplicada ao Setor Público",
+        "Contabilidade Geral",
+        "Finanças Públicas",
+        "Auditoria Governamental"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Por vezes é difícil avaliar se um ativo intangível gerado internamente se qualifica para o reconhecimento, devido às diversas dificuldades. Para avaliar se um ativo intangível gerado internamente atende aos critérios de reconhecimento, a entidade deve classificar a geração do ativo na fase de pesquisa e na fase de desenvolvimento. Segundo CPC 04, um exemplo da fase de pesquisa é:",
+      "alternativas": {
+        "A": "avaliação de alternativas para possíveis materiais do produto;",
+        "B": "realização de estudos de viabilidade;",
+        "C": "testes do protótipo;",
+        "D": "projeto, construção e operação de fábrica-piloto;",
+        "E": "construção de modelos pré-produção."
+      },
+      "imagens": [],
+      "resposta_correta": "A",
+      "leis": [
+        {
+          "norma": "Código de Processo Civil",
+          "identificacao": "Lei 13.105/2015",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 5,
+      "motivos_lei": [
+        "cita norma"
+      ]
+    },
+    {
+      "numero": 67,
+      "disciplina": "Conhecimentos Específicos",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Contabilidade Aplicada ao Setor Público",
+        "Contabilidade Geral",
+        "Finanças Públicas",
+        "Auditoria Governamental"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Uma empresa foi processada por três supostas violações: (a) uso não autorizado de uma marca registrada e a reivindicação é de R$ 100 milhões; (b) não pagamento de uma gratificação a 2.000 empregados que foram demitidos, no montante de R$ 50 milhões; e (c) prejuízos ambientais causados pela deposição de resíduos no rio próximo à fábrica em que ambientalistas estão reivindicando danos e custos de despoluição do rio. Os advogados da empresa acreditam que nem todos os casos têm a mesma chance de ocorrerem e comunicou à empresa a seguinte avaliação: Ação 1: As chances desse processo são remotas. Ação 2: É provável que a empresa tenha que pagar os empregados demitidos, mas a melhor estimativa do montante seria de R$ 30 milhões. Ação 3: Não há nenhuma lei que obrigue uma entidade a pagar por tais danos, somente políticas ambientais da empresa e propagandas nas mídias (obrigação não formalizada), contudo, o valor dos danos não pode ser estimado com confiabilidade. Considerando as informações apresentadas, a empresa deve:",
+      "alternativas": {
+        "A": "divulgar em notas explicativas todas as ações, sem a necessidade de provisionamento de valores;",
+        "B": "provisionar a ação 2 no valor de R$ 50 milhões e divulgar em nota explicativa a ação 3;",
+        "C": "provisionar a ação 2 no valor de R$ 50 milhões, sem a necessidade de divulgação em notas explicativas das ações 1 e 3;",
+        "D": "provisionar a ação 2 no valor de R$ 30 milhões, divulgar em nota explicativa a ação 3 e para a ação 1 nenhuma divulgação é exigida;",
+        "E": "provisionar as ações 1 e 2 no valor de R$ 100 milhões e R$ 50 milhões, respectivamente, e para a ação 3 nenhuma divulgação é exigida."
+      },
+      "imagens": [],
+      "resposta_correta": "D",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Civil",
+        "Direito do Trabalho",
+        "Direito Ambiental"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 3,
+      "motivos_lei": [
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 72,
+      "disciplina": "Conhecimentos Específicos",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Contabilidade Aplicada ao Setor Público",
+        "Contabilidade Geral",
+        "Finanças Públicas",
+        "Auditoria Governamental"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Dos três instrumentos de planejamento e orçamento governamental previstos na Constituição da República de 1988, o PPA é o que tem menor regulamentação e detalhamento do seu conteúdo e processo de elaboração. A despeito dessa reduzida regulamentação, uma exigência consolidada acerca do PPA é a:",
+      "alternativas": {
+        "A": "discussão com a sociedade em audiências públicas;",
+        "B": "inclusão dos programas sujeitos à aplicação mínima de recursos;",
+        "C": "integração prévia com as metas fiscais estabelecidas na LDO;",
+        "D": "necessidade de apreciação pelo tribunal de contas;",
+        "E": "vinculação com o programa de governo do gestor em exercício."
+      },
+      "imagens": [],
+      "resposta_correta": "A",
+      "leis": [
+        {
+          "norma": "Constituição Federal de 1988",
+          "identificacao": "CF/88",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Financeiro"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 6,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 73,
+      "disciplina": "Conhecimentos Específicos",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Contabilidade Aplicada ao Setor Público",
+        "Contabilidade Geral",
+        "Finanças Públicas",
+        "Auditoria Governamental"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Um ente público municipal publicou um dos seus instrumentos de planejamento que continha o seguinte trecho: “Em atendimento às disposições do Art. 4º, I, e), da Lei Complementar nº 101, de 4 de maio de 2000, esta lei estabelece que todas as secretarias municipais enviarão informações em periodicidade quadrimestral, conforme padrão definido pela CGM para apuração, controle e acompanhamento dos custos dos serviços prestados pelo método de custeio padrão”. Além dessa disposição, esse instrumento:",
+      "alternativas": {
+        "A": "apresenta detalhes sobre o orçamento de investimento das empresas públicas municipais;",
+        "B": "define condições e exigências para transferências de recursos a entidades públicas e privadas;",
+        "C": "dispõe também sobre diretrizes e objetivos relativos aos programas de duração continuada;",
+        "D": "estabelece normas de gestão financeira e patrimonial da administração pública municipal;",
+        "E": "fornece as bases para a elaboração do Relatório Resumido da Execução Orçamentária."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [],
+      "artigos": [
+        "4"
+      ],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Administrativo",
+        "Direito Financeiro"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 5,
+      "motivos_lei": [
+        "cita artigo",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 74,
+      "disciplina": "Conhecimentos Específicos",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Contabilidade Aplicada ao Setor Público",
+        "Contabilidade Geral",
+        "Finanças Públicas",
+        "Auditoria Governamental"
+      ],
+      "texto_apoio": null,
+      "enunciado": "O planejamento é uma atividade importante para possibilitar a execução de políticas públicas bem formuladas que geram benefícios a toda a sociedade. Por isso, a Constituição da República de 1988 prevê instrumentos que formalizam esse processo para todas as esferas governamentais. O instrumento que estima a receita e fixa a despesa de um ente para um determinado exercício também:",
+      "alternativas": {
+        "A": "deve apresentar a despesa fixada por poder e órgãos, que em geral reflete a estrutura administrativa do ente;",
+        "B": "deve instituir fundos para a cobertura de despesas extraordinárias;",
+        "C": "deve vincular a aplicação de receitas de capital em investimentos em atividades finalísticas;",
+        "D": "pode autorizar a concessão de garantias a órgãos e entidades da sua estrutura;",
+        "E": "pode autorizar percentual da despesa fixada para a abertura de créditos adicionais especiais."
+      },
+      "imagens": [],
+      "resposta_correta": "A",
+      "leis": [
+        {
+          "norma": "Constituição Federal de 1988",
+          "identificacao": "CF/88",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Administrativo"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 6,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 76,
+      "disciplina": "Conhecimentos Específicos",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Contabilidade Aplicada ao Setor Público",
+        "Contabilidade Geral",
+        "Finanças Públicas",
+        "Auditoria Governamental"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Sob a perspectiva da receita, o orçamento deve, a partir do preceito da universalidade, prever o fluxo de ingressos com o qual o ente poderá contar ao longo de um exercício financeiro. A despeito disso, há ingressos de recursos que não compõem a receita pública e, portanto, não podem custear as ações orçamentárias, como é o caso de:",
+      "alternativas": {
+        "A": "multas e juros de mora de tributos vencidos;",
+        "B": "receitas de depósitos em garantia;",
+        "C": "receitas de permissão de uso;",
+        "D": "rendimentos de aplicações financeiras;",
+        "E": "taxa de licenciamento de projetos sociais."
+      },
+      "imagens": [],
+      "resposta_correta": "B",
+      "leis": [],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Financeiro",
+        "Direito Administrativo",
+        "Direito Tributário"
+      ],
+      "relacao_lei": "provavel",
+      "pontuacao_lei": 4,
+      "motivos_lei": [
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 80,
+      "disciplina": "Conhecimentos Específicos",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Contabilidade Aplicada ao Setor Público",
+        "Contabilidade Geral",
+        "Finanças Públicas",
+        "Auditoria Governamental"
+      ],
+      "texto_apoio": null,
+      "enunciado": "A Lei nº 4.320, de 17 de março de 1964, dispõe sobre normas que subsidiam a elaboração e controle dos orçamentos e balanços dos entes públicos. Quanto à apresentação da Lei do Orçamento, a Lei nº 4.320/1964 determina que será acompanhada de:",
+      "alternativas": {
+        "A": "critérios para elaboração da programação financeira e cronograma de desembolso do exercício;",
+        "B": "quadro demonstrativo da compatibilidade entre as metas fiscais e receitas previstas;",
+        "C": "quadro demonstrativo do programa anual de trabalho do governo;",
+        "D": "rol de dotações orçamentárias sujeitas à descentralização de créditos;",
+        "E": "rol de responsáveis pela execução do orçamento conforme a estrutura administrativa do ente."
+      },
+      "imagens": [],
+      "resposta_correta": "C",
+      "leis": [
+        {
+          "norma": "Lei de Normas Gerais de Direito Financeiro",
+          "identificacao": "Lei 4.320/1964",
+          "origem": "numero"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [
+        "Direito Financeiro"
+      ],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 6,
+      "motivos_lei": [
+        "cita norma",
+        "vocabulário jurídico"
+      ]
+    },
+    {
+      "numero": 81,
+      "disciplina": "Conhecimentos Específicos",
+      "disciplina_juridica": null,
+      "disciplinas_secao": [
+        "Contabilidade Aplicada ao Setor Público",
+        "Contabilidade Geral",
+        "Finanças Públicas",
+        "Auditoria Governamental"
+      ],
+      "texto_apoio": null,
+      "enunciado": "Os critérios e limites para controle da despesa total com pessoal são tratados na Lei de Responsabilidade Fiscal. De acordo com a referida lei complementar, dada a relevância da despesa com pessoal na composição dos gastos públicos, a verificação do cumprimento dos limites desse tipo de despesa:",
+      "alternativas": {
+        "A": "cabe ao Poder Legislativo a partir das prestações de contas anuais;",
+        "B": "é apresentada no Relatório Resumido de Execução Orçamentária;",
+        "C": "é prerrogativa exclusiva das instâncias de controle interno;",
+        "D": "inclui-se entre as competências da Secretaria do Tesouro Nacional;",
+        "E": "será realizada ao longo do exercício financeiro, ao final de cada quadrimestre."
+      },
+      "imagens": [],
+      "resposta_correta": "E",
+      "leis": [
+        {
+          "norma": "Lei de Responsabilidade Fiscal",
+          "identificacao": "LC 101/2000",
+          "origem": "nome"
+        }
+      ],
+      "artigos": [],
+      "sumulas": [],
+      "areas_direito": [],
+      "relacao_lei": "explicita",
+      "pontuacao_lei": 5,
+      "motivos_lei": [
+        "cita norma"
+      ]
+    }
+  ]
+}

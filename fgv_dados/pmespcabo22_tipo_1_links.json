@@ -1,0 +1,13 @@
+{
+  "concurso": "Concurso Público para a Polícia Militar do Estado de São Paulo - Cabo PM 2022",
+  "url_concurso": "https://conhecimento.fgv.br/concursos/pmespcabo22",
+  "tipo": "1",
+  "prova_objetiva": {
+    "titulo": "Tipo 1",
+    "url_oficial": "https://conhecimento.fgv.br/sites/default/files/concursos/cabo-pmcnm001-tipo-1.pdf"
+  },
+  "gabarito_definitivo": {
+    "titulo": "Gabarito Oficial Definitivo da Prova Objetiva",
+    "url_oficial": "https://conhecimento.fgv.br/sites/default/files/concursos/pmespcabo2022_gabarito_definitivo.pdf"
+  }
+}

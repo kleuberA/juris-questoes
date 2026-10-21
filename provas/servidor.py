@@ -1,0 +1,143 @@
+"""Servidor local do visualizador: serve o HTML/imagens e grava no banco as questões que você remove.
+
+    python -m provas visualizar            # gera o visualizador e abre em http://127.0.0.1:8765
+
+Remover não apaga a questão: ela vai para `questao_removida` (com o motivo) e o `exportar` a deixa de
+fora. Restaurar desfaz. Reimportar o mesmo caderno não traz a questão de volta (o id é estável).
+Escuta só em 127.0.0.1; os POSTs exigem JSON (o navegador não os envia de outro site sem preflight).
+"""
+import json
+import sqlite3
+
+from . import correcao
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS questao_removida (
+  questao_id TEXT PRIMARY KEY REFERENCES questao(id) ON DELETE CASCADE,
+  motivo TEXT NOT NULL DEFAULT '', removida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+
+def garantir_tabela(caminho_db):
+    con = sqlite3.connect(str(caminho_db))
+    con.executescript(ESQUEMA)
+    correcao.garantir_tabela(con)
+    con.commit()
+    con.close()
+
+
+def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
+    caminho_db, raiz = Path(caminho_db), str(Path(raiz).resolve())
+    garantir_tabela(caminho_db)
+    hosts = {f"127.0.0.1:{porta}", f"localhost:{porta}"}
+
+    def abrir():
+        con = sqlite3.connect(str(caminho_db), timeout=30)
+        con.row_factory = sqlite3.Row            # a camada de correção acessa colunas por nome
+        con.execute("PRAGMA foreign_keys = ON")
+        return con
+
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=raiz, **kw)
+
+        def log_message(self, *args):       # sem ruído no terminal
+            pass
+
+        def _json(self, obj, status=200):
+            corpo = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(corpo)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(corpo)
+
+        def _host_ok(self):
+            return self.headers.get("Host") in hosts      # barra DNS rebinding
+
+        def do_GET(self):
+            if not self._host_ok():
+                return self._json({"erro": "host inválido"}, 403)
+            if self.path.split("?")[0] == "/api/removidas":
+                con = abrir()
+                try:
+                    return self._json({r[0]: r[1] for r in
+                                       con.execute("SELECT questao_id, motivo FROM questao_removida")})
+                finally:
+                    con.close()
+            if self.path.split("?")[0] == "/api/corrigidas":
+                con = abrir()
+                try:
+                    return self._json(correcao.corrigidas(con))
+                finally:
+                    con.close()
+            return super().do_GET()
+
+        def do_POST(self):
+            if not self._host_ok():
+                return self._json({"erro": "host inválido"}, 403)
+            if "application/json" not in (self.headers.get("Content-Type") or ""):
+                return self._json({"erro": "esperava JSON"}, 415)
+            try:
+                corpo = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                ids = [str(i) for i in corpo.get("ids", [])]
+            except (ValueError, TypeError):
+                return self._json({"erro": "JSON inválido"}, 400)
+            rota = self.path.split("?")[0]
+            if rota in ("/api/corrigir", "/api/reverter"):
+                return self._corrigir(rota, corpo)
+            if rota not in ("/api/remover", "/api/restaurar"):
+                return self._json({"erro": "rota desconhecida"}, 404)
+            con = abrir()
+            try:
+                if rota == "/api/remover":
+                    motivo = str(corpo.get("motivo") or "")[:200]
+                    existentes = {r[0] for r in con.execute(
+                        f"SELECT id FROM questao WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else set()
+                    con.executemany("INSERT OR REPLACE INTO questao_removida (questao_id, motivo) VALUES (?,?)",
+                                    [(i, motivo) for i in ids if i in existentes])
+                    n = len(existentes)
+                else:
+                    n = con.executemany("DELETE FROM questao_removida WHERE questao_id=?",
+                                        [(i,) for i in ids]).rowcount
+                con.commit()
+                total = con.execute("SELECT COUNT(*) FROM questao_removida").fetchone()[0]
+            finally:
+                con.close()
+            return self._json({"ok": True, "afetadas": n, "total_removidas": total})
+
+    def _corrigir(self, rota, corpo):
+            con = abrir()
+            try:
+                qid = str(corpo.get("id") or "")
+                if rota == "/api/reverter":
+                    resultado = correcao.reverter(con, qid)
+                else:
+                    resultado = correcao.corrigir(con, qid, corpo.get("enunciado"), corpo.get("texto_apoio"),
+                                                  corpo.get("alternativas") or {}, corpo.get("resposta"))
+                return self._json({"ok": True, **resultado, "corrigidas": correcao.corrigidas(con),
+                                   "questao": correcao.estado(con, qid)})
+            except correcao.ErroDeCorrecao as exc:
+                con.rollback()
+                return self._json({"erro": str(exc)}, 422)
+            finally:
+                con.close()
+
+    Handler._corrigir = _corrigir
+    ThreadingHTTPServer.allow_reuse_address = True
+    srv = ThreadingHTTPServer(("127.0.0.1", porta), Handler)
+    if not bloquear:                      # uso em testes: o chamador faz srv.shutdown()
+        import threading
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+    print(f"Visualizador em http://127.0.0.1:{porta}/visualizador.html  (Ctrl+C para parar)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()

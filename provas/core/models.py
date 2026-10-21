@@ -1,0 +1,93 @@
+"""Modelos e vocabulários controlados compartilhados por todas as bancas."""
+from dataclasses import dataclass, field
+from datetime import date
+
+FASES = {"objetiva", "discursiva", "pratica"}
+NIVEIS = {"fundamental", "medio", "tecnico", "superior"}
+ESFERAS = {"federal", "estadual", "municipal", "conselho", "nacional"}
+GABARITO_STATUS = {"valido", "anulada", "alterada", "ausente"}
+GABARITO_SITUACAO = {"preliminar", "definitivo"}
+QA_STATUS = {"ok", "revisar", "falha"}
+CARGO_UNICO = "Único"
+
+
+def _checar(valor, permitidos, campo):
+    if valor is not None and valor not in permitidos:
+        raise ValueError(f"{campo}={valor!r} fora do vocabulário {sorted(permitidos)}")
+
+
+@dataclass
+class Concurso:
+    id: str                      # 'fgv:cgmrj23'
+    banca_id: str                # 'fgv'
+    slug: str
+    nome: str
+    url_pagina: str
+    orgao: str | None = None
+    esfera: str | None = None
+    ano: int | None = None
+    url_edital: str | None = None
+
+    def __post_init__(self):
+        _checar(self.esfera, ESFERAS, "esfera")
+
+
+@dataclass
+class Caderno:
+    concurso_id: str
+    url_prova: str
+    pdf_sha256: str
+    cargo: str = CARGO_UNICO
+    nivel: str | None = None
+    fase: str = "objetiva"
+    tipo: str | None = None
+    data_aplicacao: date | None = None
+    n_questoes_esperado: int | None = None
+    url_gabarito: str | None = None
+    gabarito_situacao: str | None = None
+    extrator_versao: str = "0"
+
+    def __post_init__(self):
+        _checar(self.fase, FASES, "fase")
+        _checar(self.nivel, NIVEIS, "nivel")
+        _checar(self.gabarito_situacao, GABARITO_SITUACAO, "gabarito_situacao")
+
+
+@dataclass
+class QuestaoLida:
+    """Uma questão como aparece num caderno (ainda com número e letras do caderno)."""
+    numero: int
+    enunciado: str
+    alternativas: dict[str, str]
+    texto_apoio: str | None = None
+    imagens: list[str] = field(default_factory=list)
+    imagens_sha: list[str] = field(default_factory=list)  # entra no hash da questão
+    disciplina_raw: str | None = None
+    juridica: bool | None = None
+
+
+@dataclass
+class GabaritoItem:
+    letra: str | None            # None quando anulada
+    status: str = "valido"
+    letra_preliminar: str | None = None
+
+    def __post_init__(self):
+        _checar(self.status, GABARITO_STATUS, "gabarito_status")
+
+
+@dataclass
+class Relatorio:
+    """Resultado da importação de um caderno (portões de qualidade)."""
+    caderno_id: int
+    lidas: int = 0
+    novas: int = 0               # questões criadas
+    reaproveitadas: int = 0      # já existiam (outro tipo/cargo/ano)
+    fundidas: int = 0            # destas, quantas por quase-duplicata (não por hash exato)
+    alertas: list[str] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)   # informativos, não rebaixam o status
+    status: str = "ok"
+
+    @property
+    def ok(self):
+        return self.status == "ok"

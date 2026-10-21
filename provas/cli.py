@@ -1,0 +1,162 @@
+"""Uso:
+    python -m provas listar fgv                       # concursos da banca
+    python -m provas listar fgv --concurso cgmrj23    # documentos classificados
+    python -m provas coletar fgv --concurso cgmrj23 [--cargo contador] [--tipo 1] [--todos-tipos]
+    python -m provas coletar oab --concurso 13415
+    python -m provas coletar-lote fgv oab -n 10 [--anos 2021-2024] [--aleatorio --seed 1] [--refazer]
+    python -m provas exportar --out data/questoes.jsonl [--incluir-revisar] [--so-juridicas | --juridicas-e-duvidosas]
+    python -m provas visualizar [--porta 8765]        # navegar, remover questões/disciplinas (salvo no banco)
+    python -m provas auditar                          # defeitos nos dados, por banca (rode após a 1ª coleta de uma fonte nova)
+    python -m provas classificar-juridica [--refazer]  # marca o que é legislação (roda sozinho após coletar)
+    python -m provas verificar                        # confere os tipos de cada cargo entre si
+    python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
+"""
+import argparse
+import sys
+from pathlib import Path
+
+from .bancas import adapter as obter_adapter
+from .core.db import Banco
+from .enrich.juridica import classificar_banco
+from .core.http import Cliente
+from .legado import semear_cache
+from .lote import ResumoConcurso, coletar_lote, imprimir_relatorio, parse_anos
+from .pipeline import Politica, coletar
+
+
+def main(argv=None):
+    for fluxo in (sys.stdout, sys.stderr):       # console do Windows (cp1252) quebra com caractere raro
+        try:
+            fluxo.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    ap = argparse.ArgumentParser(prog="provas", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", default="data", help="pasta de dados (raw/ e provas.db)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("listar")
+    s.add_argument("banca")
+    s.add_argument("--concurso")
+    s.add_argument("--delay", type=float, default=1.5)
+
+    s = sub.add_parser("coletar")
+    s.add_argument("banca")
+    s.add_argument("--concurso", required=True)
+    s.add_argument("--cargo", action="append", default=[], help="filtra por trecho do nome (repetível)")
+    s.add_argument("--tipo")
+    s.add_argument("--todos-tipos", action="store_true")
+    s.add_argument("--gabarito", choices=["definitivo", "preliminar"], default="definitivo")
+    s.add_argument("--delay", type=float, default=1.5)
+
+    s = sub.add_parser("coletar-lote", help="coleta N concursos de uma ou mais bancas")
+    s.add_argument("bancas", nargs="+", help="ex.: fgv oab")
+    s.add_argument("-n", type=int, default=10, help="concursos por banca (padrão 10)")
+    s.add_argument("--anos", help="filtro de anos: 2022, 2021-2024 ou 2021,2023")
+    s.add_argument("--aleatorio", action="store_true", help="sorteia em vez de pegar os mais recentes")
+    s.add_argument("--seed", type=int, help="semente do sorteio (reprodutível)")
+    s.add_argument("--refazer", action="store_true", help="recoleta concursos que já estão no banco")
+    s.add_argument("--cargo", action="append", default=[], help="filtra por trecho do nome (repetível)")
+    s.add_argument("--todos-tipos", action="store_true")
+    s.add_argument("--gabarito", choices=["definitivo", "preliminar"], default="definitivo")
+    s.add_argument("--delay", type=float, default=1.5)
+
+    sub.add_parser("verificar")
+
+    s = sub.add_parser("importar-legado")
+    s.add_argument("--raiz", default=".", help="pasta que contém fgv_dados/ e oab_dados/")
+    s.add_argument("--delay", type=float, default=1.5)
+
+    s = sub.add_parser("exportar")
+    s.add_argument("--out", default=None)
+    s.add_argument("--incluir-revisar", action="store_true")
+    s.add_argument("--so-juridicas", action="store_true", help="só questões de legislação/direito")
+    s.add_argument("--juridicas-e-duvidosas", action="store_true", help="legislação + as que pedem revisão")
+
+    s.add_argument("--incluir-removidas", action="store_true", help="inclui as questões que você removeu no visualizador")
+
+    s = sub.add_parser("visualizar", help="abre o visualizador (com remoção de questões) em http://127.0.0.1:<porta>")
+    s.add_argument("--porta", type=int, default=8765)
+
+    sub.add_parser("auditar", help="conta defeitos de leitura por banca e confere se todos estão marcados para revisão")
+
+    s = sub.add_parser("classificar-juridica", help="marca cada questão como sim/revisar/nao quanto a ser de legislação")
+    s.add_argument("--refazer", action="store_true", help="reclassifica também as já classificadas")
+    args = ap.parse_args(argv)
+
+    data = Path(args.data)
+    if args.cmd == "listar":
+        banca, cliente = obter_adapter(args.banca), Cliente(delay=args.delay)
+        if not args.concurso:
+            for r in banca.listar_concursos(cliente):
+                print(f"{r.slug:20} {r.nome}")
+            return 0
+        ref = banca.obter_concurso(cliente, args.concurso)
+        print(ref.nome)
+        for d in banca.listar_documentos(cliente, ref):
+            if d.tipo_doc != "outro":
+                print(f"  {d.tipo_doc:16} cargo={d.cargo!r} tipo={d.caderno_tipo} "
+                      f"fase={d.fase} {d.rotulo[:50]}")
+        return 0
+
+    data.mkdir(parents=True, exist_ok=True)
+    db = Banco(data / "provas.db")
+    try:
+        if args.cmd == "coletar":
+            pol = Politica(todos_tipos=args.todos_tipos, tipo=args.tipo,
+                           cargos=tuple(args.cargo), gabarito=args.gabarito)
+            res = coletar(obter_adapter(args.banca), args.concurso, db, data, pol,
+                          Cliente(delay=args.delay))
+            ruins = [r for r in res if not r.ok]
+            print(f"\n{len(res)} caderno(s); {len(ruins)} com alerta/erro. "
+                  "Use exportar --incluir-revisar para incluí-los.")
+        elif args.cmd == "coletar-lote":
+            pol = Politica(todos_tipos=args.todos_tipos, cargos=tuple(args.cargo),
+                           gabarito=args.gabarito)
+            anos = parse_anos(args.anos) if args.anos else None
+            cliente, resumos = Cliente(delay=args.delay), []
+            for b in args.bancas:
+                try:
+                    resumos += coletar_lote(obter_adapter(b), db, data, args.n, pol, anos,
+                                            args.aleatorio, args.seed, args.refazer, cliente)
+                except Exception as exc:    # uma banca fora do ar não impede o relatório das outras
+                    print(f"[{b}] banca ignorada: {type(exc).__name__}: {exc}")
+                    resumos.append(ResumoConcurso(b, "-", "(banca inteira)", "erro",
+                                                  detalhe=f"{type(exc).__name__}: {exc}"))
+            imprimir_relatorio(resumos)
+            db.con.commit()
+            print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
+        elif args.cmd == "verificar":
+            for v in db.verificar_cruzado():
+                print(f"{v['concurso']} | {v['cargo']} | tipos {v['tipos']}: {v['comuns']} em comum, "
+                      f"divergências {v['divergentes'] or 'nenhuma'}")
+        elif args.cmd == "importar-legado":
+            cliente = Cliente(delay=args.delay)
+            for banca, slug, n in semear_cache(args.raiz, data):
+                print(f"\n== {banca}:{slug} ({n} PDF(s) reaproveitados do cache antigo)")
+                coletar(obter_adapter(banca), slug, db, data, Politica(), cliente)
+        elif args.cmd == "visualizar":
+            import subprocess
+            from .servidor import garantir_tabela, servir
+            garantir_tabela(data / "provas.db")
+            todas = data / "questoes_todas.jsonl"     # inclui as removidas, para dar para restaurar
+            n = db.exportar_jsonl(todas, incluir_revisar=True, incluir_removidas=True)
+            print(f"{n} questões; gerando visualizador.html…")
+            subprocess.run([sys.executable, "gerar_visualizador.py", str(todas), "visualizador.html"], check=True)
+            db.fechar()
+            servir(data / "provas.db", ".", args.porta)
+            return 0
+        elif args.cmd == "auditar":
+            from .auditoria import auditar
+            _, pior = auditar(data / "provas.db")
+            return 1 if pior else 0
+        elif args.cmd == "classificar-juridica":
+            print(classificar_banco(data / "provas.db", refazer=args.refazer))
+        else:
+            out = Path(args.out) if args.out else data / "questoes.jsonl"
+            filtro = "sim+revisar" if args.juridicas_e_duvidosas else "sim" if args.so_juridicas else None
+            n = db.exportar_jsonl(out, args.incluir_revisar, filtro, args.incluir_removidas)
+            print(f"{n} questões em {out.resolve()}")
+    finally:
+        db.fechar()
+    return 0

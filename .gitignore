@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+
+# gerados / reproduzíveis pelo pipeline
+data/
+visualizador.html
+visualizador_oab.html
+*.log

@@ -1,0 +1,13 @@
+{
+  "concurso": "Concurso Público para a Controladoria Geral do Município do Rio de Janeiro",
+  "url_concurso": "https://conhecimento.fgv.br/concursos/cgmrj23",
+  "tipo": "1",
+  "prova_objetiva": {
+    "titulo": "Tipo 1",
+    "url_oficial": "https://conhecimento.fgv.br/sites/default/files/concursos/contadorcgm-cont-tipo-1.pdf"
+  },
+  "gabarito_definitivo": {
+    "titulo": "Gabarito Oficial Definitivo da Prova Objetiva",
+    "url_oficial": "https://conhecimento.fgv.br/sites/default/files/concursos/edital-cgm-gabarito-definitivo.pdf"
+  }
+}

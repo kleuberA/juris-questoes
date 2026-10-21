@@ -1,0 +1,5 @@
+requests>=2.31
+beautifulsoup4>=4.12
+pypdf>=4.0
+pymupdf>=1.24  # leitor alternativo para PDFs com texto corrompido
+wordfreq>=3.0  # verifica se uma junção de palavras partidas é palavra real

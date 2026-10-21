@@ -1,0 +1,13 @@
+{
+  "concurso": "Concurso Público para o Tribunal de Justiça do Estado de Mato Grosso do Sul - Juiz Substituto",
+  "url_concurso": "https://conhecimento.fgv.br/concursos/tjmsjuiz23",
+  "tipo": "1",
+  "prova_objetiva": {
+    "titulo": "Tipo 1",
+    "url_oficial": "https://conhecimento.fgv.br/sites/default/files/concursos/juiz-substitutojsub-tipo-1.pdf"
+  },
+  "gabarito_definitivo": {
+    "titulo": "Edital nº 06/2023 - Do Resultado de Julgamento dos Recursos, do Gabarito Definitivo e do Resultado Preliminar da Prova Objetiva Seletiva",
+    "url_oficial": "https://conhecimento.fgv.br/sites/default/files/concursos/edital-6-23-p-pagina-concurso-e-fgv.pdf"
+  }
+}

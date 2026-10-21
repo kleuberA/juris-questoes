@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Questões OAB</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #6b7280;
+    --line: #e2e5ea; --accent: #2563eb; --ok: #15803d; --ok-bg: #dcfce7;
+    --bad: #b91c1c; --bad-bg: #fee2e2; --hover: #f0f3f8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1218; --card: #171c26; --text: #e6e9ef; --muted: #9aa3b2;
+      --line: #2a3140; --accent: #6ea8ff; --ok: #4ade80; --ok-bg: #123524;
+      --bad: #f87171; --bad-bg: #3b1717; --hover: #1d2431;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1218; --card: #171c26; --text: #e6e9ef; --muted: #9aa3b2;
+    --line: #2a3140; --accent: #6ea8ff; --ok: #4ade80; --ok-bg: #123524;
+    --bad: #f87171; --bad-bg: #3b1717; --hover: #1d2431;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--card);
+           border-bottom: 1px solid var(--line); padding: 12px 16px; }
+  h1 { font-size: 18px; margin: 0 0 10px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .toolbar input, .toolbar select, .toolbar button, .file label {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  .toolbar input[type=search] { flex: 1 1 200px; min-width: 0; }
+  .toolbar button { cursor: pointer; }
+  .toolbar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .file label { cursor: pointer; display: inline-block; }
+  .file input { display: none; }
+  .stats { color: var(--muted); font-size: 14px; margin-left: auto; }
+  main { max-width: 860px; margin: 0 auto; padding: 16px; }
+  .empty { color: var(--muted); text-align: center; padding: 48px 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 16px 18px; margin-bottom: 14px; }
+  .meta { font-size: 13px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap;
+          margin-bottom: 6px; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .enunciado { white-space: pre-line; margin: 6px 0 12px; }
+  .fund { border-left: 3px solid var(--accent); background: var(--bg); border-radius: 8px;
+          padding: 8px 12px; margin: 4px 0 12px; font-size: 14px; }
+  .fund-h { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .fund-lei { font-weight: 600; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+  .badge.ok { color: var(--ok); border-color: var(--ok); }
+  .badge.warn { color: #b45309; border-color: #b45309; }
+  .fund-obs { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .fund details { margin-top: 6px; }
+  .fund summary { cursor: pointer; color: var(--accent); }
+  .fund .texto { margin-top: 6px; max-height: 280px; overflow: auto; white-space: normal;
+                 color: var(--text); font-size: 13.5px; line-height: 1.5; }
+  .fund a { color: var(--accent); font-size: 13px; }
+  .alts { display: grid; gap: 8px; }
+  .alt { display: flex; gap: 10px; text-align: left; width: 100%; padding: 9px 12px;
+         background: var(--bg); color: var(--text); border: 1px solid var(--line);
+         border-radius: 8px; cursor: pointer; font: inherit; }
+  .alt:hover:not(:disabled) { background: var(--hover); }
+  .alt:disabled { cursor: default; }
+  .alt .l { font-weight: 700; min-width: 1.2em; }
+  .alt.certa { background: var(--ok-bg); border-color: var(--ok); }
+  .alt.errada { background: var(--bad-bg); border-color: var(--bad); }
+  .resultado { margin-top: 10px; font-size: 14px; }
+  .resultado.ok { color: var(--ok); }
+  .resultado.no { color: var(--bad); }
+  .resultado.neutro { color: var(--muted); }
+  .acoes { margin-top: 10px; display: flex; gap: 8px; }
+  .acoes button { font: inherit; font-size: 13px; color: var(--muted); background: none;
+                  border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+  .mais { display: block; margin: 16px auto; }
+  @media (max-width: 600px) {
+    .stats { width: 100%; margin-left: 0; }
+  }
+  @media print {
+    header, .mais, .acoes { display: none; }
+    .card { break-inside: avoid; border: 1px solid #999; }
+    body { background: #fff; color: #000; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Questões OAB</h1>
+  <div class="toolbar">
+    <span class="file"><label>Questões (.json)<input id="fQuestoes" type="file" accept=".json,application/json"></label></span>
+    <span class="file"><label>Gabarito (.json, opcional)<input id="fGabarito" type="file" accept=".json,application/json"></label></span>
+    <input id="busca" type="search" placeholder="Buscar no enunciado ou nas alternativas…" disabled>
+    <select id="fExame" disabled><option value="">Todos os exames</option></select>
+    <select id="fTipo" disabled><option value="">Todos os tipos</option></select>
+    <button id="btnGabarito" disabled title="Mostra a letra correta em todas as questões">Mostrar gabarito</button>
+    <button id="btnTema" title="Alternar tema claro/escuro">Tema</button>
+    <div class="stats" id="stats"></div>
+  </div>
+</header>
+<main>
+  <div class="empty" id="vazio">Carregue o arquivo <b>questoes.json</b> para começar.<br>
+    Se o gabarito estiver em outro arquivo, carregue também o <b>gabarito.json</b>.</div>
+  <div id="lista"></div>
+  <button class="mais" id="btnMais" hidden>Mostrar mais</button>
+</main>
+
+<script>
+(() => {
+  const PAGE = 60;
+  let questoes = [];
+  let gabarito = null;        // {numero: letra} ou {tipo: {numero: letra}}
+  let respostas = {};         // chave -> letra escolhida pelo usuário
+  let mostrarGab = false;
+  let filtradas = [];
+  let exibidas = 0;
+
+  const $ = id => document.getElementById(id);
+  const chave = q => `${q.exame_id ?? ""}|${q.tipo ?? ""}|${q.numero}`;
+
+  function respostaCorreta(q) {
+    if (q.resposta_correta) return q.resposta_correta;
+    if (!gabarito) return null;
+    const mapa = gabarito[q.tipo] && typeof gabarito[q.tipo] === "object" ? gabarito[q.tipo] : gabarito;
+    const v = mapa[q.numero];
+    return typeof v === "string" ? v : null;
+  }
+
+  function ler(file, cb) {
+    const r = new FileReader();
+    r.onload = () => {
+      try { cb(JSON.parse(r.result)); }
+      catch (e) { alert("Arquivo JSON inválido: " + e.message); }
+    };
+    r.readAsText(file, "utf-8");
+  }
+
+  $("fQuestoes").addEventListener("change", e => {
+    const f = e.target.files[0]; if (!f) return;
+    ler(f, data => {
+      if (!Array.isArray(data)) { alert("Esperava uma lista de questões (questoes.json)."); return; }
+      questoes = data;
+      respostas = {};
+      preencherFiltros();
+      ativarControles();
+      aplicarFiltros();
+    });
+  });
+
+  $("fGabarito").addEventListener("change", e => {
+    const f = e.target.files[0]; if (!f) return;
+    ler(f, data => { gabarito = data; aplicarFiltros(); });
+  });
+
+  function preencherFiltros() {
+    const exames = [...new Map(questoes.map(q => [q.exame_id ?? "", q.exame ?? q.exame_id ?? ""])).entries()];
+    fill($("fExame"), exames.filter(([k]) => k !== ""), "Todos os exames");
+    const tipos = [...new Set(questoes.map(q => q.tipo ?? ""))].filter(t => t !== "")
+      .sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
+    fill($("fTipo"), tipos.map(t => [t, `Tipo ${t}`]), "Todos os tipos");
+  }
+
+  function fill(sel, pares, todos) {
+    sel.innerHTML = "";
+    sel.append(new Option(todos, ""));
+    for (const [v, t] of pares) sel.append(new Option(t, v));
+  }
+
+  function ativarControles() {
+    for (const id of ["busca", "fExame", "fTipo", "btnGabarito"]) $(id).disabled = false;
+    $("vazio").hidden = true;
+  }
+
+  function aplicarFiltros() {
+    const termo = $("busca").value.trim().toLowerCase();
+    const ex = $("fExame").value, tp = $("fTipo").value;
+    filtradas = questoes.filter(q => {
+      if (ex && String(q.exame_id ?? "") !== ex) return false;
+      if (tp && String(q.tipo ?? "") !== tp) return false;
+      if (termo) {
+        const alts = Object.values(q.alternativas || {}).join(" ");
+        const texto = `${q.enunciado} ${alts}`.toLowerCase();
+        if (!texto.includes(termo)) return false;
+      }
+      return true;
+    });
+    exibidas = 0;
+    $("lista").innerHTML = "";
+    mostrarMais();
+    atualizarStats();
+  }
+
+  function mostrarMais() {
+    const fim = Math.min(exibidas + PAGE, filtradas.length);
+    const frag = document.createDocumentFragment();
+    for (let i = exibidas; i < fim; i++) frag.append(cartao(filtradas[i]));
+    $("lista").append(frag);
+    exibidas = fim;
+    $("btnMais").hidden = exibidas >= filtradas.length;
+    if (filtradas.length === 0 && questoes.length) {
+      $("lista").innerHTML = '<div class="empty">Nenhuma questão com esses filtros.</div>';
+    }
+  }
+
+  function el(tag, cls, texto) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (texto !== undefined) e.textContent = texto;
+    return e;
+  }
+
+  const STATUS = {
+    verificado_automaticamente: ["ok", "verificado no texto oficial"],
+    conferido_manualmente: ["ok", "conferido à mão"],
+    baixa_confianca: ["warn", "baixa confiança"],
+    nao_verificavel_online: ["", "não verificável online"],
+    revisar_gabarito: ["warn", "revisar gabarito"],
+    alternativas_incompletas: ["warn", "alternativas incompletas"]
+  };
+
+  function fundamento(q) {
+    const box = el("div", "fund");
+    const linha = el("div", "fund-h");
+    const ref = q.lei_nome || q.lei
+      ? (q.lei_nome || q.lei) + (q.artigo ? ` · art. ${q.artigo}` : "")
+      : (q.artigo || "Norma não identificada");
+    linha.append(el("span", "fund-lei", ref));
+    const st = STATUS[q.status_verificacao];
+    if (st) linha.append(el("span", "badge " + st[0], st[1]));
+    box.append(linha);
+    if (q.observacao) box.append(el("div", "fund-obs", q.observacao));
+    if (q.texto_artigo) {
+      const det = document.createElement("details");
+      det.append(el("summary", null, "Ver texto do artigo"));
+      det.append(el("div", "texto", q.texto_artigo));
+      box.append(det);
+    }
+    if (q.lei_url) {
+      const a = document.createElement("a");
+      a.href = q.lei_url; a.target = "_blank"; a.rel = "noopener";
+      a.textContent = "Texto oficial no Planalto ↗";
+      box.append(a);
+    }
+    return box;
+  }
+
+  function cartao(q) {
+    const correta = respostaCorreta(q);
+    const k = chave(q);
+    const escolhida = respostas[k];
+    const card = el("article", "card");
+
+    const meta = el("div", "meta");
+    meta.append(el("span", null, `Questão ${q.numero}`));
+    if (q.tipo) meta.append(el("span", null, `Tipo ${q.tipo}`));
+    if (q.exame) meta.append(el("span", null, q.exame));
+    card.append(meta);
+
+    card.append(el("div", "enunciado", q.enunciado || ""));
+    if (q.lei || q.artigo) card.append(fundamento(q));
+
+    const alts = el("div", "alts");
+    const bloqueado = escolhida !== undefined;
+    for (const [letra, texto] of Object.entries(q.alternativas || {})) {
+      const b = el("button", "alt");
+      b.type = "button";
+      b.disabled = bloqueado;
+      b.append(el("span", "l", letra + ")"), el("span", null, texto));
+      if (correta && (letra === correta) && (mostrarGab || bloqueado)) b.classList.add("certa");
+      if (bloqueado && letra === escolhida && letra !== correta) b.classList.add("errada");
+      b.addEventListener("click", () => {
+        respostas[k] = letra;
+        atualizarStats();
+        const nova = cartao(q);
+        card.replaceWith(nova);
+      });
+      alts.append(b);
+    }
+    card.append(alts);
+
+    const res = el("div", "resultado neutro");
+    if (bloqueado) {
+      if (!correta) { res.textContent = `Você marcou ${escolhida}. Gabarito não disponível.`; }
+      else if (escolhida === correta) { res.className = "resultado ok"; res.textContent = "Correta!"; }
+      else { res.className = "resultado no"; res.textContent = `Errada. Correta: ${correta}.`; }
+    } else if (mostrarGab && correta) {
+      res.textContent = `Gabarito: ${correta}`;
+    }
+    card.append(res);
+
+    if (bloqueado) {
+      const acoes = el("div", "acoes");
+      const refazer = el("button", null, "Responder de novo");
+      refazer.type = "button";
+      refazer.addEventListener("click", () => {
+        delete respostas[k];
+        atualizarStats();
+        card.replaceWith(cartao(q));
+      });
+      acoes.append(refazer);
+      card.append(acoes);
+    }
+    return card;
+  }
+
+  function atualizarStats() {
+    const total = filtradas.length;
+    const respondidas = filtradas.filter(q => respostas[chave(q)] !== undefined).length;
+    const acertos = filtradas.filter(q => {
+      const r = respostas[chave(q)], c = respostaCorreta(q);
+      return r !== undefined && c && r === c;
+    }).length;
+    const semGab = filtradas.filter(q => !respostaCorreta(q)).length;
+    let txt = `${total} questões · respondidas ${respondidas} · acertos ${acertos}`;
+    if (semGab) txt += ` · sem gabarito: ${semGab}`;
+    $("stats").textContent = questoes.length ? txt : "";
+  }
+
+  $("busca").addEventListener("input", aplicarFiltros);
+  $("fExame").addEventListener("change", aplicarFiltros);
+  $("fTipo").addEventListener("change", aplicarFiltros);
+  $("btnMais").addEventListener("click", mostrarMais);
+  $("btnGabarito").addEventListener("click", e => {
+    mostrarGab = !mostrarGab;
+    e.currentTarget.classList.toggle("on", mostrarGab);
+    e.currentTarget.textContent = mostrarGab ? "Ocultar gabarito" : "Mostrar gabarito";
+    $("lista").innerHTML = "";
+    exibidas = 0;
+    mostrarMais();
+  });
+  $("btnTema").addEventListener("click", () => {
+    const root = document.documentElement;
+    const escuro = root.dataset.theme === "dark" ||
+      (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+    root.dataset.theme = escuro ? "light" : "dark";
+  });
+})();
+</script>
+</body>
+</html>

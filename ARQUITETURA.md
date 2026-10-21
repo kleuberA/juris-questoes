@@ -1,0 +1,423 @@
+# Arquitetura do scraper de provas (multi-banca)
+
+Documento de projeto + auditoria do estado atual (FGV e OAB). Tudo que está na seção 1 e 2 foi verificado no código e nos dados que já estão em `D:\projetos\scraper`.
+
+---
+
+## 1. Auditoria: o que o código captura hoje
+
+### 1.1 Metadados por banca
+
+| Metadado | OAB (`scrape_oab.py`) | FGV (`scrape_fgv*.py`) |
+|---|---|---|
+| Banca | só implícito (nome do script) | só implícito |
+| Concurso / exame | `exame_id`, `exame` por questão | `concurso` só no topo do arquivo, **não na questão** |
+| Ano | o código calcula, mas **`todas_questoes.json` salvo não tem** | **não captura** |
+| Data de aplicação | idem (código calcula, arquivo salvo não tem) | **não captura** |
+| Fase | idem | **não captura** |
+| Órgão / instituição | não | embutido no texto do nome do concurso |
+| **Cargo** | n/a (prova única) | **não captura** (ver 1.3) |
+| Nível (médio/superior) | n/a | **não captura** |
+| Tipo de caderno | sim (`tipo`) | sim (`tipo`, no topo) |
+| Disciplina | **não** (só no arquivo enriquecido, como `categoria`) | `disciplina` + `disciplina_juridica` (do cabeçalho do PDF) |
+| Lei / artigo | só no arquivo avulso `questoes_13415_com_lei_texto.json` | `leis[]`, `artigos[]`, `sumulas[]`, `areas_direito[]` |
+| Texto de apoio | não | `texto_apoio` |
+| Imagens | não | `imagens[]` |
+| Proveniência (URL do PDF, hash, data da coleta) | não | URLs no topo; sem hash nem data |
+| Gabarito | letra; `ANULADA` tratada | letra; `ANULADA` tratada; **`B**` (gabarito alterado) vira `B`** e a informação se perde |
+
+### 1.2 Problemas de padronização encontrados
+
+1. **Dois esquemas diferentes para a mesma ideia.** OAB: `categoria / confianca / lei / artigo / lei_nome`. FGV: `leis[] / artigos[] / relacao_lei / areas_direito`. Uma consulta "todas as questões do CPC art. 300" hoje exige dois códigos.
+2. **Metadado no nível errado.** Na FGV, concurso/tipo/fontes ficam no cabeçalho do arquivo e a questão sozinha não sabe de onde veio. Se você juntar arquivos, perde a origem. Na OAB é por questão. Precisa ser sempre por questão (ou sempre relacional, ver seção 3).
+3. **Dado desatualizado vs. código.** `scrape_oab.py` calcula `ano`, `data_aplicacao` e `fase`, mas `oab_dados/todas_questoes.json` foi gerado antes disso e não tem esses campos. Nada força regenerar.
+4. **A FGV descarta as questões "que não são de lei"** (CGM-RJ: 72 de 100; PM-SP: 30 de 60). O texto delas some, só sobra número e motivo. Isso mistura *coleta* com *classificação*: se amanhã você quiser Português ou Contabilidade, terá que baixar tudo de novo. A regra correta é coletar tudo e marcar.
+5. **Sentinelas misturadas.** `"artigo": "não identificado"` (string) no arquivo OAB enriquecido vs. lista vazia na FGV vs. `null`. Padronize: ausente = `null`, lista vazia = `[]`.
+6. **Gabarito manual sem rastro.** `tjmsjuiz23_tipo_1_respostas.json` foi montado à mão (o "gabarito definitivo" daquele concurso está dentro de um edital de resultado, que o parser não lê). O campo `aviso` está em inglês e não há como reproduzir o processo.
+7. **Escolha silenciosa de arquivo.** `scrape_fgv.py` usa `provas[0]` e `gabaritos[0]`: pega o primeiro link que casa e ignora o resto sem avisar. É a causa do problema de cargo abaixo.
+8. **Código duplicado.** `robots.txt`+delay, `baixar`, `REGEX_LIXO`, parser de gabarito, normalização de texto estão copiados em 3 arquivos, e `scrape_fgv_questoes.baixar` nem checa robots.txt (os outros dois checam).
+9. **Número da questão é a identidade.** Hoje "questão 21" é o ID. Isso quebra assim que existir mais de um caderno (tipo ou cargo) do mesmo concurso.
+
+### 1.3 O problema do cargo (medido, não suposto)
+
+Abri a página do CGM-RJ 2023 (`conhecimento.fgv.br/concursos/cgmrj23`). Ela lista **quatro** PDFs de prova, todos com o rótulo genérico "Tipo 1"/"Tipo 2":
+
+```
+Tipo 1 | contadorcgm-cont-tipo-1.pdf
+Tipo 2 | contadorcgm-cont-tipo-2.pdf
+Tipo 1 | tecnico-de-controle-internocgm-tci-tipo-1.pdf
+Tipo 2 | tecnico-de-controle-internocgm-tci-tipo-2.pdf
+```
+
+O scraper atual pegou só o Contador; o Técnico de Controle Interno **foi ignorado sem nenhum aviso**, e o cargo só existe no nome do arquivo (o rótulo do link não diz). Baixei o Técnico T1 e o Contador T2 e comparei com o Contador T1 usando o próprio parser do projeto:
+
+| Comparação | Resultado |
+|---|---|
+| Contador **T1 × T2** (mesmo cargo, tipos diferentes) | **100 de 100 questões idênticas**, só em outra ordem (ex.: questão 1 do T1 é a 2 do T2, a 2 é a 5…) |
+| **Contador × Técnico** (cargos diferentes, mesmo concurso) | **0 questões em comum**, nem exatas nem com similaridade > 90%, inclusive em "Conhecimentos Gerais" |
+
+Conclusões que sustentam a arquitetura:
+
+- **Tipo ≠ conteúdo.** Tipo 1/2/3/4 é só embaralhamento do mesmo caderno. Coletar todos os tipos duplicaria cada questão 2 a 4 vezes. Coletar só um (como já fazem OAB e FGV) está certo, desde que o gabarito usado seja o do mesmo tipo.
+- **Cargo pode ou não mudar o conteúdo.** Neste concurso mudou tudo. Em outros, a banca reaproveita um bloco comum (ex.: Língua Portuguesa igual para todos os cargos de nível superior). Eu **não** consegui confirmar a frequência disso na FGV com os dados que tenho, e as buscas só trouxeram cadernos antigos e o fato de que cada cargo tem prova própria combinando conhecimentos gerais e específicos. Por isso o modelo não pode assumir nem um nem outro: precisa lidar com os dois casos pelo conteúdo, não por regra fixa.
+
+---
+
+## 2. Princípio central: a questão é uma entidade, o cargo é uma relação
+
+Hoje a questão está "dentro da prova" (número 21 de tal arquivo). Isso obriga a duplicar a questão quando ela aparece em dois cargos. A solução é separar três coisas:
+
+```
+Questão (conteúdo, única)  ←──  Aplicação (a questão "n° 21" no caderno X)  ──→  Caderno (concurso + cargo + tipo)
+```
+
+- **Questão**: enunciado + alternativas + texto de apoio + imagens. Identificada por **hash do conteúdo normalizado**, nunca por número.
+- **Caderno**: um PDF de prova = (concurso, cargo, fase, tipo).
+- **Aplicação**: liga uma questão a um caderno, com o número e a letra do gabarito *naquele caderno*.
+
+Efeitos:
+
+| Situação | O que acontece |
+|---|---|
+| Mesma questão nos Tipos 1, 2, 3, 4 | 1 questão, 4 aplicações (número e letra podem mudar entre elas) |
+| Mesma questão em Contador e Analista | 1 questão, 2 aplicações em cadernos de cargos diferentes. **Sem repetição.** |
+| Questões diferentes por cargo (caso CGM-RJ) | Questões distintas, cada uma ligada ao seu cargo. Nada a fazer. |
+| Cargo único (OAB, juiz) | `cargo` = `null`/"Único"; nada muda |
+| Mesma questão reaproveitada em outro ano/concurso | Mesmo hash, nova aplicação. Dá para detectar "questão repetida entre anos" de graça |
+
+**Como informar o cargo** (sua pergunta): o cargo fica no **caderno**, e a pergunta "em quais cargos caiu esta questão?" é uma consulta nas aplicações. Para filtrar rápido, o export denormaliza `cargos: ["Contador", "Técnico de Controle Interno"]` em cada questão.
+
+### Identidade da questão (hash)
+
+```
+id = sha256( normalizar(enunciado) + "\n" + normalizar(texto_apoio) + "\n" + sorted(normalizar(alternativas)) )[:16]
+```
+
+`normalizar` = minúsculas, sem acento, sem pontuação/espaços repetidos, sem marcadores `(A)`, sem `[[IMG:...]]`. As alternativas entram **ordenadas pelo texto, sem a letra**, porque entre tipos a banca pode embaralhar também as alternativas. Por isso:
+
+- O gabarito canônico guarda **o texto da alternativa correta**, não só a letra. A letra de cada caderno é derivada (`aplicacao.letra`).
+- Ao importar um 2º caderno com o mesmo hash, o sistema **verifica** se o texto correto coincide. Se não, grava um alerta (isso pega erro de parsing e gabarito trocado).
+- Quase-duplicatas (mesma questão com erro de extração diferente) são casadas por similaridade (≥ 0,95 sobre o enunciado normalizado) e ficam em fila de revisão em vez de fundir automaticamente.
+
+---
+
+## 3. Modelo de dados padronizado
+
+SQLite como fonte da verdade (um arquivo, transações, sem servidor; migra para Postgres sem mudar o modelo). JSON/JSONL são **exports**, nunca a fonte.
+
+```sql
+CREATE TABLE banca (
+  id TEXT PRIMARY KEY,            -- 'fgv', 'oab', 'cebraspe', 'vunesp'
+  nome TEXT NOT NULL
+);
+
+CREATE TABLE concurso (
+  id TEXT PRIMARY KEY,            -- 'fgv:cgmrj23', 'oab:xxxv'
+  banca_id TEXT NOT NULL REFERENCES banca(id),
+  slug TEXT NOT NULL,             -- identificador na fonte
+  nome TEXT NOT NULL,
+  orgao TEXT,                     -- 'CGM-RJ' (normalizado)
+  esfera TEXT,                    -- federal | estadual | municipal | conselho | nacional
+  ano INTEGER,
+  url_pagina TEXT NOT NULL,
+  url_edital TEXT,
+  UNIQUE (banca_id, slug)
+);
+
+CREATE TABLE cargo (
+  id INTEGER PRIMARY KEY,
+  concurso_id TEXT NOT NULL REFERENCES concurso(id),
+  nome TEXT NOT NULL,             -- como a banca escreve
+  nome_norm TEXT NOT NULL,        -- 'contador'
+  nivel TEXT,                     -- fundamental | medio | tecnico | superior
+  area TEXT,
+  UNIQUE (concurso_id, nome_norm)
+);                                -- concurso sem cargo: 1 linha 'Único'
+
+CREATE TABLE caderno (
+  id INTEGER PRIMARY KEY,
+  concurso_id TEXT NOT NULL REFERENCES concurso(id),
+  cargo_id INTEGER NOT NULL REFERENCES cargo(id),
+  fase TEXT NOT NULL,             -- objetiva | discursiva | pratica
+  tipo TEXT,                      -- '1','2','A'... (NULL se não houver)
+  data_aplicacao DATE,
+  n_questoes_esperado INTEGER,
+  url_prova TEXT NOT NULL,
+  url_gabarito TEXT,
+  gabarito_situacao TEXT,         -- preliminar | definitivo
+  pdf_sha256 TEXT NOT NULL,
+  coletado_em TIMESTAMP NOT NULL,
+  extrator_versao TEXT NOT NULL,
+  UNIQUE (concurso_id, cargo_id, fase, tipo)
+);
+
+CREATE TABLE questao (
+  id TEXT PRIMARY KEY,            -- hash de conteúdo (seção 2)
+  enunciado TEXT NOT NULL,
+  texto_apoio TEXT,
+  alt_correta_texto TEXT,         -- texto da alternativa certa; NULL se anulada em todas
+  disciplina_id TEXT REFERENCES disciplina(id),
+  disciplina_raw TEXT,            -- rótulo original do PDF
+  juridica BOOLEAN,
+  qa_status TEXT NOT NULL         -- ok | revisar | falha
+);
+
+CREATE TABLE alternativa (
+  questao_id TEXT NOT NULL REFERENCES questao(id),
+  ordem INTEGER NOT NULL,         -- ordem canônica (alfabética pelo texto normalizado)
+  texto TEXT NOT NULL,
+  PRIMARY KEY (questao_id, ordem)
+);
+
+CREATE TABLE aplicacao (          -- a questão dentro de um caderno
+  caderno_id INTEGER NOT NULL REFERENCES caderno(id),
+  numero INTEGER NOT NULL,
+  questao_id TEXT NOT NULL REFERENCES questao(id),
+  letra TEXT,                     -- letra no gabarito desse caderno
+  gabarito_status TEXT NOT NULL,  -- valido | anulada | alterada
+  letra_preliminar TEXT,          -- guarda o que o 'B**' alterou
+  PRIMARY KEY (caderno_id, numero)
+);
+
+CREATE TABLE imagem (questao_id TEXT REFERENCES questao(id), arquivo TEXT, sha256 TEXT);
+
+CREATE TABLE disciplina (         -- vocabulário controlado
+  id TEXT PRIMARY KEY,            -- 'direito_penal'
+  nome TEXT NOT NULL,
+  grupo TEXT,                     -- direito | portugues | exatas | ...
+  juridica BOOLEAN NOT NULL
+);
+
+CREATE TABLE norma (              -- catálogo único de leis
+  id TEXT PRIMARY KEY,            -- 'lei:10406:2002', 'cf88', 'dl:2848:1940'
+  nome TEXT, sigla TEXT, url_texto TEXT
+);
+
+CREATE TABLE questao_norma (
+  questao_id TEXT REFERENCES questao(id),
+  norma_id TEXT REFERENCES norma(id),
+  artigos TEXT,                   -- JSON ['205','206-A']
+  origem TEXT,                    -- numero | nome | ato_normativo | manual
+  confianca REAL,                 -- 0..1
+  PRIMARY KEY (questao_id, norma_id)
+);
+```
+
+### Campos padronizados (regras de ouro)
+
+- Toda coluna tem **um** tipo. `numero` é inteiro, `tipo` é texto, datas em ISO-8601 (`2023-05-17`).
+- Ausente = `NULL`. Nunca `"None"`, `"n/a"`, `"não identificado"`.
+- Vocabulários fechados (validados na carga, rejeita valor fora da lista): `fase`, `nivel`, `esfera`, `gabarito_status`, `gabarito_situacao`, `disciplina_id`, `origem`.
+- **Raw + normalizado lado a lado** (`nome` e `nome_norm`, `disciplina_raw` e `disciplina_id`): você nunca perde o que a banca escreveu e ainda consulta por um valor único.
+- Proveniência obrigatória no caderno: URL, SHA-256 do PDF, data da coleta, versão do extrator. Permite reprocessar e provar de onde veio cada questão.
+
+### Formato de export (um registro por questão, igual para qualquer banca)
+
+```json
+{
+  "id": "9f2c1a7e04b3d5a1",
+  "banca": "fgv",
+  "concurso": {"id": "fgv:cgmrj23", "nome": "...", "orgao": "CGM-RJ", "ano": 2023},
+  "cargos": ["Contador"],
+  "aplicacoes": [
+    {"cargo": "Contador", "fase": "objetiva", "tipo": "1", "numero": 21, "letra": "B", "gabarito_status": "valido"},
+    {"cargo": "Contador", "fase": "objetiva", "tipo": "2", "numero": 13, "letra": "D", "gabarito_status": "valido"}
+  ],
+  "disciplina": {"id": "direito_administrativo", "raw": "Conhecimentos Gerais"},
+  "enunciado": "...",
+  "texto_apoio": null,
+  "alternativas": {"A": "...", "B": "...", "C": "...", "D": "...", "E": "..."},
+  "normas": [{"id": "lei:10406:2002", "artigos": ["205"], "origem": "nome", "confianca": 0.9}],
+  "imagens": [],
+  "qa_status": "ok"
+}
+```
+
+---
+
+## 4. Estrutura do código
+
+O padrão é *adapter por banca* em volta de um núcleo comum. Adicionar a banca N+1 = escrever um adapter; o resto não muda.
+
+```
+scraper/
+├─ provas/
+│  ├─ core/
+│  │  ├─ models.py        # dataclasses/pydantic: Concurso, Cargo, Caderno, Questao, Aplicacao
+│  │  ├─ http.py          # sessão única: robots.txt, delay, retry, cache por URL  (hoje x3)
+│  │  ├─ pdf.py           # extração de texto/blocos, escolha pypdf×pymupdf, reparo de palavras partidas
+│  │  ├─ normalize.py     # limpeza de texto, normalização, hash da questão
+│  │  ├─ dedupe.py        # fusão por hash, quase-duplicatas, checagem de gabarito
+│  │  ├─ validate.py      # regras de QA (seção 5)
+│  │  └─ db.py            # SQLite + migrações + exports JSONL
+│  ├─ bancas/
+│  │  ├─ base.py          # interface BancaAdapter
+│  │  ├─ fgv.py           # descobrir concursos, listar documentos, ler cadernos/gabaritos
+│  │  ├─ oab.py
+│  │  └─ (cebraspe.py, vunesp.py, ...)
+│  ├─ enrich/
+│  │  ├─ disciplinas.py   # rótulo cru → disciplina_id (tabela de mapeamento)
+│  │  ├─ normas.py        # detecção de lei/artigo/súmula (o que já existe em scrape_fgv_questoes)
+│  │  └─ catalogo_normas.json
+│  ├─ pipeline.py         # orquestra as etapas
+│  └─ cli.py              # python -m provas coletar fgv --concurso cgmrj23
+├─ data/
+│  ├─ raw/<banca>/<concurso>/   # PDFs e HTML originais, imutáveis
+│  └─ provas.db
+├─ tests/                 # fixtures: 1 PDF pequeno por banca + JSON esperado
+└─ ARQUITETURA.md
+```
+
+### Interface do adapter (o contrato)
+
+```python
+class BancaAdapter(Protocol):
+    id: str
+
+    def listar_concursos(self) -> Iterable[ConcursoRef]: ...
+    def listar_documentos(self, concurso: ConcursoRef) -> list[Documento]: ...
+    def ler_caderno(self, doc: Documento, pdf: Path) -> CadernoBruto: ...   # questões + metadados
+    def ler_gabarito(self, doc: Documento, pdf: Path, caderno: Caderno) -> dict[int, GabaritoItem]: ...
+
+@dataclass
+class Documento:
+    tipo_doc: Literal["edital", "prova_objetiva", "gabarito_prelim", "gabarito_def", "discursiva", "outro"]
+    cargo: str | None      # DEVE vir preenchido quando o concurso tem vários cargos
+    caderno_tipo: str | None
+    url: str
+    rotulo: str            # texto do link, para auditoria
+```
+
+Regra importante: **`listar_documentos` devolve *todos* os documentos, classificados**, e quem decide o que baixar é o pipeline (por configuração). Isso elimina o `provas[0]` silencioso: se há 4 cadernos, o sistema vê 4, e a política decide "1 tipo por cargo, todos os cargos". O cargo vem do nome do arquivo, do rótulo ou do quadro de provas do edital (ver estratégia abaixo).
+
+### Como descobrir o cargo (por ordem de confiança)
+
+1. **Edital** (PDF anexo na página do concurso): lista cargos e o quadro de provas por cargo (nº de questões, disciplinas). É a fonte de verdade para nome, nível e estrutura.
+2. **Nome do arquivo / rótulo do link**: `contadorcgm-cont-tipo-1.pdf` → "Contador" casado com a lista do edital por similaridade.
+3. **Cabeçalho do próprio caderno** (primeira página do PDF costuma trazer o cargo).
+4. Se nenhum resolver: `cargo = "NÃO IDENTIFICADO"` + `qa_status = revisar`. Nunca descarta nem adivinha em silêncio.
+
+### Política de coleta de cadernos (config, não código)
+
+```yaml
+fgv:
+  fases: [objetiva]
+  tipos: um_por_cargo        # os demais tipos são só embaralhamento (medido: 100/100 idênticas)
+  cargos: todos
+  gabarito: definitivo       # cai para preliminar com status marcado
+```
+
+Os outros tipos só valem baixar como **verificação cruzada** opcional (confere que o parser achou as mesmas questões).
+
+---
+
+## 5. Pipeline e controle de qualidade
+
+```
+descobrir → classificar docs → baixar (raw, imutável, com sha256)
+   → extrair texto/figuras → parsear questões e gabarito
+   → normalizar → enriquecer (disciplina, normas) → validar
+   → deduplicar/fundir (hash) → gravar no DB → exportar JSONL
+```
+
+Cada etapa lê da anterior e é idempotente: reprocessar não rebaixa PDFs (cache por sha256) e não duplica linhas (chaves únicas acima). Mudou o parser? Reexecuta a partir do texto extraído, sem tocar na rede.
+
+### Portões de qualidade (falha ruidosa em vez de dado ruim)
+
+| Regra | Hoje |
+|---|---|
+| Nº de questões = esperado do edital/quadro (80, 100...) | OAB avisa; FGV só imprime |
+| Numeração sequencial 1..N sem buracos | só implícito no parser |
+| Todas as questões têm 4 ou 5 alternativas A..E, nenhuma vazia | só imprime |
+| Cobertura de gabarito = 100% (anuladas contam como `anulada`) | só imprime |
+| Letra do gabarito existe nas alternativas | não checa |
+| Mesmo hash em dois tipos ⇒ mesma alternativa correta | não existe |
+| Texto sem caracteres de controle / palavras partidas acima do limiar | parcial |
+| Cargo identificado | não existe |
+
+Cada caderno termina com um **relatório** (`ok / revisar / falha`, com a lista de itens). Só `ok` entra nos exports padrão; `revisar` vai para uma fila.
+
+---
+
+## 6. Como adicionar uma banca nova (checklist)
+
+1. Criar `bancas/<banca>.py` implementando `BancaAdapter` (4 métodos).
+2. Declarar `Documento.cargo` para cada caderno; se a banca não separa por cargo, `None`.
+3. Registrar o mapeamento de rótulos de disciplina em `enrich/disciplinas.py`.
+4. Colocar 1 PDF pequeno + JSON esperado em `tests/fixtures/<banca>/`.
+5. Rodar o pipeline; os portões da seção 5 dizem o que o parser errou.
+
+Nada de tocar no esquema, no DB ou nos exports.
+
+---
+
+## 7. Plano de migração (do que existe para isso)
+
+| Fase | Entrega | Reaproveita |
+|---|---|---|
+| **1** | `core/` (http, pdf, normalize, db) + modelo de dados + export JSONL | `get/permitido/baixar`, `texto_do_pdf`, `_reparar_palavras` do OAB; `fluxo_de_linhas` da FGV |
+| **2** | Adapters FGV (com **todos os cargos**) e OAB sobre o contrato novo; remover `provas[0]` | parsers de questão/gabarito atuais |
+| **3** | Hash + dedupe + portões de QA; reimportar os 4 concursos já baixados (inclui o Técnico CGM-RJ que estava faltando) | `fgv_dados/`, `oab_dados/` (sem rebaixar) |
+| **4** | `enrich/`: disciplinas canônicas e catálogo único de normas, unificando `leis[]` (FGV) com `categoria/lei/artigo` (OAB) | `NORMAS_NOMEADAS`, `AREAS`, `DISCIPLINAS` |
+| **5** | Descartar menos: coletar **todas** as questões e filtrar "só leis" na consulta, não na coleta | classificação atual vira só um atributo |
+
+## 8. Pontos que precisam da sua decisão
+
+1. **Guardar questões que não são de lei?** Hoje a FGV joga fora. A arquitetura assume que sim (recomendado: é só um filtro depois).
+2. **Banco de dados**: SQLite (recomendado) ou você prefere continuar só com JSON? JSON puro não faz o dedupe por cargo de forma confiável.
+3. **Provas discursivas/práticas** entram no escopo agora ou só objetivas?
+4. **Direitos autorais**: o enunciado completo das provas pertence à banca. Se o objetivo é uso pessoal de estudo, o desenho acima funciona como está; se for publicar ou revender, convém guardar só proveniência + link e revisar isso antes.
+
+---
+
+## 9. Estado da implementação
+
+**Fase 1 concluída** (`provas/core/`): `models.py` (vocabulários e dataclasses), `normalize.py` (hash de conteúdo), `http.py` (robots/delay/retry/sha256), `pdf.py` (extração de texto), `db.py` (esquema SQLite, `importar_caderno` idempotente com portões de QA, `exportar_jsonl`).
+
+```bash
+.venv/Scripts/python.exe -m unittest discover -s tests -t .
+```
+
+Desvios do desenho original: o export traz `bancas`, `concursos` e `cargos` como listas (uma questão pode aparecer em mais de um concurso), e `gabarito_status` ganhou o valor `ausente`. As letras de `alternativas` seguem a ordem do primeiro caderno; a letra correta de cada caderno está em `aplicacoes[].letra`, e `alt_correta_texto` é a referência independente de ordem.
+
+**Fase 2 concluída** (`provas/bancas/`, `provas/pipeline.py`, `provas/cli.py`):
+
+```bash
+.venv/Scripts/python.exe -m provas listar fgv --concurso cgmrj23     # documentos classificados (cargo, tipo, gabarito)
+.venv/Scripts/python.exe -m provas coletar fgv --concurso cgmrj23    # todos os cargos, 1 tipo por cargo
+.venv/Scripts/python.exe -m provas coletar fgv --concurso cgmrj23 --cargo contador --todos-tipos
+.venv/Scripts/python.exe -m provas coletar oab --concurso 13415
+.venv/Scripts/python.exe -m provas exportar [--incluir-revisar]      # data/questoes.jsonl
+```
+
+- **Cargo/nível/data da FGV vêm da estrutura da página** (cabeçalhos `Indent1..3` + links "Tipo N"), incluindo concursos com ~50 cargos (testado em `alema23`: 50+ cadernos classificados). O Técnico de Controle Interno do CGM-RJ, que o script antigo ignorava, agora é coletado.
+- **Gabarito por cargo e tipo**: lê a seção "Cargo – TIPO N" do PDF; `*` vira `anulada` e `B**` vira `alterada`. Se há várias seções e nenhuma casa com o cargo, não chuta (fica sem gabarito e o caderno vai para `revisar`). Gabaritos que vêm dentro de editais de resultado (caso TJMS, antes feito à mão) passam a ser lidos automaticamente.
+- **Gabarito preliminar x definitivo** é registrado no caderno; a OAB do exame 13415 só publica o preliminar na página.
+- **Questões não-jurídicas deixam de ser descartadas** (decisão 1 da seção 8 assumida como "sim").
+- Os parsers de PDF ainda são os dos scripts `scrape_fgv_questoes.py` e `scrape_oab.py`, importados sob demanda pelos adapters; mover para dentro de `provas/` fica para quando o enriquecimento (fase 4) for feito.
+
+Limitações conhecidas (vistas na coleta real):
+- (Resolvido na fase 3) A deduplicação era só por hash exato: ao coletar o Tipo 2 do CGM-RJ, 96–98 de 100 questões casavam com o Tipo 1; o restante diferia por erro de extração.
+- Contador T1, questão 18 (a anulada): a alternativa A sai vazia do PDF; o portão de QA marca o caderno como `revisar` e ele fica fora do export padrão até alguém olhar.
+- O hash das questões com figura inclui o conteúdo da imagem; se a mesma figura for re-rasterizada diferente entre cadernos, a questão não casa.
+
+**Fase 3 concluída** (`provas/core/dedupe.py`, `provas/legado.py`, esquema SQLite v2):
+
+```bash
+.venv/Scripts/python.exe -m provas importar-legado     # reaproveita os PDFs de fgv_dados/ e oab_dados/ e relê tudo
+.venv/Scripts/python.exe -m provas verificar           # confere os tipos de cada cargo entre si
+```
+
+- **Fusão por quase-duplicata**: se o hash não bate, compara com as questões do mesmo concurso (pré-filtro por palavras, depois enunciado ≥ 95 % parecido **e** mesmos números). As alternativas são alinhadas uma a uma por texto, com os mesmos números; só sobra casar alternativas vazias (leitura que falhou). O enunciado é comparado à parte porque uma alternativa vazia derrubava a similaridade do texto inteiro abaixo do limiar (descoberto nos testes). Todo hash visto vira um *alias* da questão, então reimportar é idempotente e o id da questão nunca muda.
+- **Leitura melhor vence**: se a nova leitura tem menos defeitos (alternativas vazias etc.) que a guardada, ela substitui o texto e o alerta antigo some na verificação cruzada. O gabarito agora é guardado como *ordem* da alternativa certa (`alt_correta_ordem`), não como texto, então ruído de extração não gera falsa divergência.
+- **Verificação cruzada** (`verificar_cruzado`, roda ao fim de todo `coletar`): para cada cargo/fase, os tipos devem ter as mesmas questões; quem tem questões que o outro não tem recebe `[cruzada] ...` e o caderno vai para `revisar`. É idempotente.
+- **Legado**: `importar-legado` copia os PDFs antigos para o cache do pipeline (mesmo nome de arquivo) e roda o `coletar` normal em cada concurso. Os JSONs antigos não são importados porque perderam informação (FGV só tinha questões de lei, OAB sem cargo/ano/fase). O enriquecimento de lei/artigo do `questoes_13415_com_lei_texto.json` fica para a fase 4.
+- **Migração** v1→v2 automática ao abrir um banco antigo (testada com um banco real da fase 2).
+
+Resultado medido com os dados reais (CGM-RJ com todos os tipos): Contador T1×T2 passou de 98 para **100 questões em comum**; o total de questões únicas do banco caiu de 446 para 442.
+
+Pendências que a verificação cruzada expôs:
+- **Técnico de Controle Interno, T1×T2**: 2 questões divergentes. Não é falha de deduplicação: no Tipo 2 o parser de texto-base colou o "Texto 2" ao enunciado da questão 7 e perdeu o texto de apoio da 3 no Tipo 1. É bug do segmentador de `texto_apoio` herdado de `scrape_fgv_questoes.py`; o caderno fica em `revisar` até corrigir.
+- **Contador, Q18/Q17 (anulada)**: a alternativa A sai vazia nos dois tipos, então nenhuma leitura cura a outra; os dois cadernos ficam em `revisar`.
+
+Os scrapers antigos (`scrape_*.py`) continuam intactos e funcionando.
