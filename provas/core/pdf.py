@@ -80,13 +80,84 @@ def _texto_pypdf(caminho):
     return "\n".join((p.extract_text() or "") for p in PdfReader(str(caminho)).pages)
 
 
+FAIXA_TOPO, FAIXA_BASE = 0.07, 0.88      # fração da altura da página onde moram cabeçalho e rodapé
+ROTULO_DE_QUESTAO = re.compile(r"^(?:quest[ãa]o|q\.?)\s*#$")     # "Questão 12" no topo da coluna é conteúdo
+FRACAO_REPETIDA = 0.6                     # presente em tantas páginas => elemento corrente, não conteúdo
+
+
+def _assinatura(texto):
+    """Forma de um bloco para comparar entre páginas: dígitos viram '#' ("Página 4" ~ "Página 5")."""
+    return " ".join(re.sub(r"\d+", "#", texto).split()).lower()
+
+
+def corpo_das_paginas(doc):
+    """Retângulo do corpo de cada página, sem cabeçalho e rodapé correntes (None = página inteira).
+
+    Técnica padrão de extração de PDF: o que se repete, na mesma faixa, na maior parte das páginas
+    (número da página, "EXAME ... TIPO 2 - VERDE", "PROVA APLICADA EM ...") não é conteúdo. Detecta
+    pela assinatura do bloco e recorta acima do rodapé e abaixo do cabeçalho. Um número solto que
+    não se repete (número de questão) fica. Com poucas páginas não há repetição confiável: não recorta."""
+    import pymupdf
+    n = len(doc)
+    blocos, paginas_com, deslocamentos = [], {}, {}
+    for pg in doc:
+        h = pg.rect.height
+        lista = []
+        for b in pg.get_text("blocks"):
+            if b[6] != 0 or not b[4].strip():
+                continue
+            faixa = "topo" if b[3] <= FAIXA_TOPO * h else "base" if b[1] >= FAIXA_BASE * h else None
+            if not faixa:
+                continue
+            lista.append((faixa, b))
+            sig = _assinatura(b[4])
+            if sig == "#":
+                # número solto: página ou número de questão (que também fica no topo das colunas)? O da
+                # página cresce 1 por página, então valor - índice é constante; o da questão não é.
+                if len(b[4].split()) == 1:
+                    deslocamentos.setdefault(faixa, {}).setdefault(int(b[4]) - pg.number, set()).add(pg.number)
+            elif not ROTULO_DE_QUESTAO.match(sig):
+                paginas_com.setdefault((faixa, sig), set()).add(pg.number)
+        blocos.append(lista)
+    if n < 4:
+        return [None] * n
+    minimo = max(3, FRACAO_REPETIDA * n)
+    correntes = {k for k, paginas in paginas_com.items() if len(paginas) >= minimo}
+    # (faixa, deslocamento) dos números de página: o deslocamento mais frequente, se cobre páginas suficientes
+    numeracao = {}
+    for faixa, por_desloc in deslocamentos.items():
+        desloc, paginas = max(por_desloc.items(), key=lambda kv: len(kv[1]))
+        if len(paginas) >= minimo:
+            numeracao[faixa] = desloc
+
+    def corrente(faixa, b):
+        if _assinatura(b[4]) == "#":
+            return faixa in numeracao and len(b[4].split()) == 1 and int(b[4]) - pg_atual == numeracao[faixa]
+        return (faixa, _assinatura(b[4])) in correntes
+
+    retangulos = []
+    for pg, lista in zip(doc, blocos):
+        pg_atual = pg.number
+        topo = max((b[3] for f, b in lista if f == "topo" and corrente(f, b)), default=None)
+        base = min((b[1] for f, b in lista if f == "base" and corrente(f, b)), default=None)
+        if topo is None and base is None:
+            retangulos.append(None)
+            continue
+        r = pg.rect
+        retangulos.append(pymupdf.Rect(r.x0, topo if topo is not None else r.y0,
+                                       r.x1, base if base is not None else r.y1))
+    return retangulos
+
+
 def _texto_pymupdf(caminho):
     """Flags padrão do PyMuPDF (mudá-las altera o vocabulário usado no reparo de palavras partidas e
     mexeu em ~140 espaços por exame). Os PDFs em que o recorte do mediabox descarta texto (OAB XV e
-    XVI) não passam por aqui: o sinal de duplicidade os manda para o leitor posicional."""
+    XVI) não passam por aqui: o sinal de duplicidade os manda para o leitor posicional.
+    Cabeçalho e rodapé correntes ficam de fora (ver corpo_das_paginas)."""
     import pymupdf
     with pymupdf.open(str(caminho)) as doc:
-        return "\n".join(p.get_text() for p in doc)
+        corpos = corpo_das_paginas(doc)
+        return "\n".join(p.get_text(clip=c) if c is not None else p.get_text() for p, c in zip(doc, corpos))
 
 
 def _sem_duplicadas(palavras):

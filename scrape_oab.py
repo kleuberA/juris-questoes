@@ -54,10 +54,11 @@ REGEX_CARACTERE_ILEGIVEL = re.compile(r"[\x00-\x08\x0e-\x1f]")
 # Só linhas inteiras que são cabeçalho/rodapé. Antes apagava qualquer linha que citasse "Ordem dos
 # Advogados do Brasil", o que removia alternativas reais (ex.: "a seccional da Ordem dos Advogados do Brasil...").
 REGEX_CABECALHO = re.compile(
-    r"(?im)^[^\n]{0,40}EXAME DE ORDEM UNIFICADO[^\n]{0,60}\b(?:TIPO|PROVA|\d{4}\.\d)\b[^\n]*$"
+    r"(?im)^[^\n]{0,40}EXAME D[EO] ORDEM UNIFICADO[^\n]{0,60}\b(?:TIPO|PROVA|\d{4}\.\d)\b[^\n]*$"
+    r"|^[ \t]*TIPO\b[^\n]{0,30}P[áa]gina[ \t]*\d+[ \t]*$"      # 2ª linha do rodapé: "Tipo Verde – Página 4"
     r"|^.*PROVA APLICADA EM.*$"
     r"|^[ \t]*(?:Conselho Federal da )?Ordem dos Advogados do Brasil[ \t]*$"
-    r"|^[ \t]*(?:[IVXL]+|\d+[ºo]?)[ \t]+EXAME DE ORDEM UNIFICADO[ \t]*$")
+    r"|^[ \t]*(?:[IVXL]+|\d+[ºo]?)[ \t]+EXAME D[EO] ORDEM UNIFICADO[ \t]*$")
 REGEX_INICIO_CADERNO = re.compile(r"(?i)EXAME DE ORDEM UNIFICADO\s*[–-]\s*TIPO\s*\d")
 
 # Gabarito em linha: "1 C", "1 - C", "1. C" (formato alternativo)

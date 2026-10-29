@@ -25,6 +25,35 @@ def _texto(pdf):
     return texto.replace("\xa0", " ")
 
 
+def separar_aplicacoes(docs):
+    """Alguns exames têm uma reaplicação da prova objetiva, com cadernos e gabaritos próprios, listada
+    junto da original. Sem separar, um caderno pode receber o gabarito da outra aplicação. A prova
+    reaplicada traz "Reaplicação" no rótulo. O gabarito (que quase nunca diz isso) vai para a aplicação
+    de data mais próxima da dele: a divulgação sai a poucos dias da prova, e as duas aplicações ficam
+    semanas uma da outra. Só se aplica a exames com reaplicação explícita; os demais ficam sem marca.
+    Qualquer engano aqui aparece na verificação cruzada entre os tipos de caderno."""
+    objetivos = [d for d in docs if d.tipo_doc in ("prova_objetiva", "gabarito_prelim", "gabarito_def")
+                 and d.fase == "objetiva"]
+    provas = [d for d in objetivos if d.tipo_doc == "prova_objetiva"]
+    reaplicadas = [d for d in provas if re.search(r"(?i)reaplica", d.rotulo)]
+    if not reaplicadas:
+        return docs
+    datas_reaplicadas = {d.data for d in reaplicadas if d.data}
+    datas_provas = {d.data for d in provas if d.data}
+    for d in reaplicadas:
+        d.aplicacao = "reaplicacao"
+    for d in objetivos:
+        if d.tipo_doc == "prova_objetiva":
+            continue
+        if re.search(r"(?i)reaplica", d.rotulo):
+            d.aplicacao = "reaplicacao"
+        elif d.data and datas_provas:
+            mais_proxima = min(datas_provas, key=lambda x: (abs((x - d.data).days), x in datas_reaplicadas))
+            if mais_proxima in datas_reaplicadas:
+                d.aplicacao = "reaplicacao"
+    return docs
+
+
 class Oab(BancaAdapter):
     id = "oab"
     nome = "OAB"
@@ -55,7 +84,10 @@ class Oab(BancaAdapter):
             categoria, tipo = legado.classificar(rotulo)
             m = REGEX_DATA.search(rotulo)
             data = date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else None
-            if categoria == "prova_objetiva":
+            if categoria == "prova_objetiva" and tipo is None and re.search(r"(?i)\(\s*Direito", rotulo):
+                # "Caderno de Prova (Direito Civil)": prova da 2ª fase (peça/questões discursivas por área)
+                docs.append(Documento("prova_outra", url, rotulo, fase="pratica", data=data))
+            elif categoria == "prova_objetiva":
                 docs.append(Documento("prova_objetiva", url, rotulo, caderno_tipo=tipo, data=data))
             elif categoria == "prova_pratica":
                 docs.append(Documento("prova_outra", url, rotulo, caderno_tipo=tipo,
@@ -66,7 +98,7 @@ class Oab(BancaAdapter):
                                       url, rotulo, data=data))
             else:
                 docs.append(Documento("outro", url, rotulo, data=data))
-        return docs
+        return separar_aplicacoes(docs)
 
     def ler_caderno(self, doc, pdf, pasta_saida):
         import scrape_oab as legado

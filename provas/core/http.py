@@ -1,9 +1,11 @@
 """Cliente HTTP único: robots.txt, pausa entre requisições, retry e cache de PDFs."""
 import hashlib
+import random
+import re
 import time
 from pathlib import Path
 from urllib import robotparser
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -54,13 +56,44 @@ class Cliente:
         rp = self._robots[raiz]
         return rp is None or rp.can_fetch(self.user_agent, url)
 
+    def _espera(self, tentativa, resposta=None):
+        """Recuo exponencial com jitter; respeita Retry-After quando o servidor manda."""
+        if resposta is not None:
+            ra = (getattr(resposta, "headers", None) or {}).get("Retry-After", "")
+            if ra.isdigit():
+                return min(int(ra), 120)
+        return self.delay * (2 ** tentativa) * (0.5 + random.random())
+
+    def arquivado(self, url):
+        """URL de uma cópia do arquivo no Internet Archive (Wayback Machine), ou None.
+
+        Usado só quando o original deu 404: links de prova morrem quando a banca reorganiza o site.
+        Tenta a API de disponibilidade e, se vier vazia, o índice CDX (só capturas 200 em PDF).
+        O sufixo `id_` no carimbo de tempo devolve os bytes originais, sem a barra do Wayback."""
+        alvo = quote(url, safe="")
+        try:
+            r = self.session.get(f"https://archive.org/wayback/available?url={alvo}", timeout=30)
+            if r.status_code == 200:
+                snap = (r.json().get("archived_snapshots") or {}).get("closest") or {}
+                if snap.get("available") and snap.get("status") == "200":
+                    return re.sub(r"/web/(\d+)/", r"/web/\1id_/", snap["url"], count=1)
+            r = self.session.get("https://web.archive.org/cdx/search/cdx?output=json&limit=1&fl=timestamp"
+                                 f"&filter=statuscode:200&filter=mimetype:application/pdf&url={alvo}", timeout=30)
+            if r.status_code == 200:
+                linhas = r.json()
+                if len(linhas) > 1:
+                    return f"https://web.archive.org/web/{linhas[1][0]}id_/{url}"
+        except (requests.RequestException, ValueError):
+            pass
+        return None
+
     def get(self, url):
         url = _normalizar_url(url)
         if not self.permitido(url):
             raise Bloqueado(f"robots.txt bloqueia {url}")
         ultimo = None
         for i in range(self.tentativas):
-            time.sleep(self.delay * (i + 1))
+            time.sleep(self.delay if i == 0 else self._espera(i - 1, getattr(ultimo, "response", None)))
             try:
                 r = self.session.get(url, timeout=60)
                 r.raise_for_status()
@@ -74,17 +107,30 @@ class Cliente:
                 ultimo = exc
         raise ultimo
 
-    def baixar_pdf(self, url, destino):
-        """Baixa (ou reaproveita) o PDF e devolve o sha256. Valida a assinatura %PDF."""
+    def baixar_pdf(self, url, destino, usar_arquivo=True):
+        """Baixa (ou reaproveita) o PDF e devolve o sha256. Valida a assinatura %PDF.
+
+        Se o original der 404/410, tenta o Internet Archive e deixa ao lado do PDF um arquivo
+        `.arquivado` com a URL usada (proveniência: o conteúdo não veio do site da banca)."""
         destino = Path(destino)
         if not (destino.exists() and destino.stat().st_size):
-            conteudo = self.get(url).content
+            origem = None
+            try:
+                conteudo = self.get(url).content
+            except requests.HTTPError as exc:
+                codigo = exc.response.status_code if exc.response is not None else 0
+                origem = self.arquivado(url) if usar_arquivo and codigo in (404, 410) else None
+                if origem is None:
+                    raise
+                conteudo = self.get(origem).content
             if not conteudo.startswith(b"%PDF"):
                 raise RuntimeError(f"{url} não devolveu um PDF")
             destino.parent.mkdir(parents=True, exist_ok=True)
             parcial = destino.with_name(destino.name + ".parcial")
             parcial.write_bytes(conteudo)           # grava e renomeia: queda no meio não deixa PDF truncado
             parcial.replace(destino)
+            if origem:
+                destino.with_name(destino.name + ".arquivado").write_text(origem, encoding="utf-8")
         return sha256_arquivo(destino)
 
 

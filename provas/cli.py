@@ -7,6 +7,7 @@
     python -m provas exportar --out data/questoes.jsonl [--incluir-revisar] [--so-juridicas | --juridicas-e-duvidosas]
     python -m provas visualizar [--porta 8765]        # navegar, remover questões/disciplinas (salvo no banco)
     python -m provas auditar                          # defeitos nos dados, por banca (rode após a 1ª coleta de uma fonte nova)
+    python -m provas regressao [--atualizar]          # reparseia os PDFs em cache e compara com a linha de base
     python -m provas classificar-juridica [--refazer]  # marca o que é legislação (roda sozinho após coletar)
     python -m provas verificar                        # confere os tipos de cada cargo entre si
     python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
@@ -80,6 +81,10 @@ def main(argv=None):
 
     sub.add_parser("auditar", help="conta defeitos de leitura por banca e confere se todos estão marcados para revisão")
 
+    s = sub.add_parser("regressao", help="relê os PDFs em cache e compara com a linha de base (rede de segurança dos parsers)")
+    s.add_argument("--atualizar", action="store_true", help="grava o estado atual como nova linha de base")
+    s.add_argument("--base", default="tests/baseline/questoes.json")
+
     s = sub.add_parser("classificar-juridica", help="marca cada questão como sim/revisar/nao quanto a ser de legislação")
     s.add_argument("--refazer", action="store_true", help="reclassifica também as já classificadas")
     args = ap.parse_args(argv)
@@ -150,6 +155,9 @@ def main(argv=None):
             from .auditoria import auditar
             _, pior = auditar(data / "provas.db")
             return 1 if pior else 0
+        elif args.cmd == "regressao":
+            from .regressao import executar
+            return 1 if executar(data, args.base, args.atualizar) else 0
         elif args.cmd == "classificar-juridica":
             print(classificar_banco(data / "provas.db", refazer=args.refazer))
         else:

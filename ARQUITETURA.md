@@ -421,3 +421,41 @@ Pendências que a verificação cruzada expôs:
 - **Contador, Q18/Q17 (anulada)**: a alternativa A sai vazia nos dois tipos, então nenhuma leitura cura a outra; os dois cadernos ficam em `revisar`.
 
 Os scrapers antigos (`scrape_*.py`) continuam intactos e funcionando.
+
+## 10. Endurecimento para produção (2026-10-28)
+
+Auditoria dos dados reais (FGV: 23 concursos; OAB: 47 exames) com **verificação cruzada entre os 4 tipos de caderno da OAB** — a única checagem independente de gabarito que o sistema tem. Ela encontrou falhas que o status `ok` de um tipo só escondia.
+
+| Problema | Causa | Correção |
+|---|---|---|
+| FGV: 496 questões sem gabarito (19 cadernos em `revisar`) | cargo da página ("Único", "Edital nº 02", "Brailista (NM)") não bate com o título da seção no PDF do gabarito | `pontuar_cargo` (`bancas/fgv.py`): casamento por palavras com tolerância de grafia, siglas de nível (NM/NS) e **capa da prova** como pista; empate com respostas diferentes → não adivinha |
+| FGV: questões 34+ perdidas (Nova Iguaçu) | linha `34 (reescrever opções)` não era reconhecida como número de questão | `REGEX_NUMERO` aceita anotação entre parênteses, nunca o marcador `(A)` |
+| FGV: alternativas com fração empilhada vazias | o PDF emite numerador/denominador **antes** do marcador `(A)` | `alternativas_invertidas` (`scrape_fgv_questoes.py`): só reescreve quando todos os trechos têm o mesmo nº de linhas curtas e nada sobra após o `(E)`; tabelas e layouts normais passam intactos |
+| FGV: título de seção dentro da alternativa E | título desconhecido pelo parser caía no fim da última alternativa | `_tirar_titulo_solto`: A–D terminam em pontuação, a E tem linha final sem pontuação/dígitos |
+| FGV: caderno discursivo (FAMEMA) importava questões-lixo | nada exigia múltipla escolha | `_descartar_se_nao_for_objetiva` (`pipeline.py`) |
+| **OAB: ~35 de 80 questões divergiam entre os tipos** | rodapé (`46o EXAME DO ORDEM UNIFICADO / Tipo Verde – Página 4`) e número de página vazavam para a última alternativa; o rodapé muda por tipo ("Verde"/"Branca"), então o mesmo conteúdo virava questões diferentes | `corpo_das_paginas` (`core/pdf.py`): remove cabeçalho/rodapé **por geometria + repetição entre páginas**; número de página reconhecido por crescer 1/página (não confunde com número de questão); rótulos "Questão N" preservados |
+| **OAB: gabarito da aplicação errada** | exames com **reaplicação** (VI, IX, XX) misturavam cadernos e gabaritos das duas aplicações | `separar_aplicacoes` (`bancas/oab.py`): prova reaplicada pelo rótulo; gabarito vai para a aplicação de data mais próxima |
+| Links mortos (404) da FGV (seplag, tjro21, segep-ro) | a banca tirou os PDFs do ar | `Cliente.arquivado`: Internet Archive (API de disponibilidade → CDX), bytes originais via `id_`; a origem fica em `<pdf>.arquivado` |
+| Rede | espera fixa, ignorava `Retry-After` | recuo exponencial com jitter; respeita `Retry-After` (teto 120 s) |
+| Auditor não via o rodapé da OAB | regex só conhecia "EXAME **DE** ORDEM" | auditoria reconhece "DO" e "Tipo X – Página N" |
+
+**Resultado medido** (banco real, após as correções):
+
+| | OAB | FGV |
+|---|---|---|
+| Questões distintas | 4.200 | 3.620 |
+| `ok` (entram no export padrão) | 4.189 | 3.547 |
+| `revisar` | 11 | 73 |
+| Sem resposta marcada, **exceto anuladas** | 5 | 1 |
+
+- OAB: exames cujos 4 tipos de caderno concordam (≤ 3 divergências): **9 → 42 de 46** depois da correção de rodapé; os dois exames que concentravam conflito de gabarito (VI e IX, com reaplicação) caíram de 79 e 66 questões em `revisar` para poucas.
+- FGV: cadernos em `revisar` 19 → 5; aplicações sem gabarito 496 → 81 (80 eram o seplag, recuperado depois via Internet Archive).
+- O auditor (`python -m provas auditar`) termina com "todo defeito está marcado para revisão".
+- Os cadernos `revisar` da OAB (192) quase todos têm só 1–3 questões divergentes entre tipos; o filtro de export é **por questão**, não por caderno.
+
+**Rede de segurança de parsers**: `python -m provas regressao` relê todos os PDFs em cache (sem rede) e compara o hash de cada questão com `tests/baseline/questoes.json`. Qualquer mudança de parser mostra, em português, quais questões mudaram. Se a mudança é intencional: `--atualizar`. Esta ferramenta teria evitado duas regressões que apareceram hoje (um recorte de rodapé que engolia números de questão; uma regra de reordenar alternativas que engolia questões seguintes).
+
+**Limites conhecidos (fora do alcance de texto)**:
+- Alternativas **desenhadas** (fluxogramas, TCE-BA q.64) ou em **fonte de símbolos** (SEE-PE matemática): não há texto. Ficam em `revisar` com o alerta; a saída correta é guardar o recorte da página como imagem.
+- Questão com **quadro** no lugar das alternativas (PrefSJC q.59).
+- CI: `.github/workflows/ci.yml` roda lint (ruff) e os testes a cada push.

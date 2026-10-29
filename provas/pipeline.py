@@ -78,6 +78,19 @@ def _alertas_de_fidelidade(caminho, questoes):
     return []
 
 
+def _descartar_se_nao_for_objetiva(lido, minimo=0.5):
+    """Caderno em que menos da metade das questões tem alternativas não é de múltipla escolha
+    (questões abertas, discursiva classificada como objetiva): importar geraria questões sem
+    alternativas e sem gabarito. Fica com zero questões e um alerta, e o QA marca o caderno."""
+    if not lido.questoes:
+        return
+    com_alternativas = sum(1 for q in lido.questoes if len(q.alternativas) >= 2)
+    if com_alternativas / len(lido.questoes) < minimo:
+        lido.alertas.append(f"só {com_alternativas} de {len(lido.questoes)} itens têm alternativas: "
+                            "caderno sem questões de múltipla escolha (discursivo?), nada importado")
+        lido.questoes = []
+
+
 def _situacao(g):
     return "definitivo" if g.tipo_doc == "gabarito_def" else "preliminar"
 
@@ -151,6 +164,7 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     saida = pasta / "cadernos" / nome_pasta
                     saida.mkdir(parents=True, exist_ok=True)
                     lido = adapter.ler_caderno(doc, caminho, saida)
+                    _descartar_se_nao_for_objetiva(lido)
                     completo = len(lido.questoes) > 0 and (
                         lido.n_esperado is None or len(lido.questoes) == lido.n_esperado)
                     if escolhido is None or completo or len(lido.questoes) > len(escolhido[2].questoes):

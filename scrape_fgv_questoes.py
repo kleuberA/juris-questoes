@@ -36,7 +36,8 @@ import pymupdf
 import requests
 
 USER_AGENT = "Mozilla/5.0 (pesquisa pessoal; localizador de provas FGV)"
-REGEX_NUMERO = re.compile(r"^\s*(\d{1,3})\s*$")
+# aceita anotação solta depois do número ("34 (reescrever opções)"), mas não o marcador "(A)"
+REGEX_NUMERO = re.compile(r"^\s*(\d{1,3})\s*(?:\((?![A-Ea-e]\))[^)]{1,40}\))?\s*$")
 REGEX_ALTERNATIVA = re.compile(r"^\s*\(([A-E])\)\s*(.*)$")
 REGEX_LIXO = re.compile(r"[-̶\x00-\x08\x0e-\x1f]")
 REGEX_RODAPE = re.compile(r"Tipo\s*\d*\s*\w*\s*\W+\s*P.gina\s*\d+")
@@ -558,7 +559,95 @@ def _tem_alternativa_adiante(linhas, i, numero):
     return False
 
 
+REGEX_MARCADOR_SOLO = re.compile(r"^\s*\(([A-E])\)\s*$")
+REGEX_NUMERADOR = re.compile(r"^[-−+]?\d{1,4}(?:[.,]\d+)?$")
+
+
+def _unir_fracao(partes):
+    """["12", "11."] -> "12/11."; ["1", "6 ∙(x)"] -> "1/6 ∙(x)"; o resto só junta com espaço."""
+    if len(partes) == 2 and REGEX_NUMERADOR.match(partes[0].strip()):
+        return f"{partes[0].strip()}/{partes[1].strip()}"
+    return " ".join(p.strip() for p in partes)
+
+
+def alternativas_invertidas(linhas):
+    """Fração empilhada (numerador sobre denominador) faz o PDF emitir o conteúdo da alternativa
+    ANTES do marcador: "12 / 11. / (A) / 24 / 11. / (B) ...", às vezes misturado com alternativas
+    comuns na mesma linha do marcador ("(C) 4."). Quando há marcador sozinho, cada um deles tem o
+    conteúdo logo antes, e nada sobra depois do último (a questão seguinte começa logo), o conteúdo
+    pertence ao marcador que vem DEPOIS dele. Reescreve o bloco como "(A) 12/11." etc.; qualquer
+    outro layout passa intacto."""
+    saida, i, n = [], 0, len(linhas)
+    while i < n:
+        m0 = REGEX_ALTERNATIVA.match(linhas[i])
+        if not (m0 and m0.group(1) == "A" and not m0.group(2).strip()):
+            saida.append(linhas[i])
+            i += 1
+            continue
+        marcas = [i]
+        for j in range(i + 1, min(i + 60, n)):
+            m = REGEX_ALTERNATIVA.match(linhas[j])
+            if not m:
+                continue
+            if m.group(1) != "ABCDE"[len(marcas)]:
+                break                                   # marcador fora de ordem: outro layout
+            marcas.append(j)
+            if len(marcas) == 5:
+                break
+        proprio = [REGEX_ALTERNATIVA.match(linhas[k]).group(2).strip() for k in marcas]
+        trechos = [[l for l in linhas[a + 1:b] if l.strip()] for a, b in zip(marcas, marcas[1:])]
+        resto = [l for l in linhas[marcas[-1] + 1:marcas[-1] + 14] if l.strip() and not eh_cabecalho(l)]
+        depois = resto[0] if resto else None
+        if depois is not None and REGEX_NUMERO.match(depois) and not (len(resto) > 1 and len(resto[1]) > 30):
+            depois = "conteúdo"     # "2 / 1 ." depois do (E) é o conteúdo dele, não o número da questão seguinte
+        sozinhos = [trechos[k - 1] for k in range(1, len(marcas)) if not proprio[k]]
+        tamanhos = {len(t) for t in sozinhos}
+        cabe = (len(marcas) >= 4 and sozinhos and len(tamanhos) == 1 and 1 <= min(tamanhos) <= 3
+                and all(len(l) <= 40 for t in sozinhos for l in t)     # fração/expressão, não frase nem tabela
+                and all(not (proprio[k] and trechos[k - 1]) for k in range(1, len(marcas)))
+                and (depois is None or (depois != "conteúdo" and REGEX_NUMERO.match(depois))
+                     or REGEX_SECAO.match(depois)
+                     or re.match(r"\s*Aten[çc][ãa]o\s*:", depois) or cabecalho_de_disciplina(depois)))
+        if not cabe:
+            saida.append(linhas[i])
+            i += 1
+            continue
+        tam = tamanhos.pop()
+        corpo = [k for k, l in enumerate(saida) if l.strip()]
+        primeiro = [saida[k] for k in corpo[-tam:]] if tam and not proprio[0] else []
+        if primeiro:
+            for k in corpo[-tam:]:
+                saida[k] = None
+            saida[:] = [l for l in saida if l is not None]
+        for k, letra in enumerate("ABCDE"[:len(marcas)]):
+            conteudo = [proprio[k]] if proprio[k] else (primeiro if k == 0 else trechos[k - 1])
+            saida.append(f"({letra}) {_unir_fracao(conteudo)}")
+        i = marcas[-1] + 1
+    return saida
+
+
+TERMINA_FRASE = re.compile(r"[.?!;:…”\")]\s*$")
+
+
+def _tirar_titulo_solto(alternativas):
+    """Título de seção que o parser não conhece ("Vigilância Sanitária - Ciências Biológicas") cai
+    no fim da última alternativa. Sinal: A..D terminam em pontuação e a última tem uma linha final
+    sem pontuação, depois de uma linha que termina em pontuação. Essa linha final é descartada."""
+    if len(alternativas) < 4:
+        return
+    letras = sorted(alternativas)
+    *demais, ultima = letras
+    texto = lambda l: [x for x in alternativas[l] if x.strip()]
+    linhas = texto(ultima)
+    if (len(linhas) >= 2 and all(texto(l) and TERMINA_FRASE.search(texto(l)[-1]) for l in demais)
+            and TERMINA_FRASE.search(linhas[-2]) and not TERMINA_FRASE.search(linhas[-1])
+            and len(linhas[-1]) <= 80 and linhas[-1].strip()[0].isupper()
+            and not REGEX_IMG.search(linhas[-1]) and not re.search(r"[\d=:]", linhas[-1])):
+        alternativas[ultima] = linhas[:-1]
+
+
 def parse_questoes(linhas):
+    linhas = alternativas_invertidas(linhas)
     inicios, esperado = [], 1
     for i, linha in enumerate(linhas):
         m = REGEX_NUMERO.match(linha)
@@ -632,6 +721,7 @@ def parse_questoes(linhas):
         elif extra is not None:
             apoio_pendente = None
         disc, jur, lista_disc = disciplina_na_linha.get(ini, (None, None, None))
+        _tirar_titulo_solto(alternativas)
         alts = {l: limpar(" ".join(t)) for l, t in alternativas.items()}
         texto_q = " ".join(corpo + [" ".join(v) for v in alternativas.values()])
         imagens = list(dict.fromkeys(REGEX_IMG.findall(texto_q)))

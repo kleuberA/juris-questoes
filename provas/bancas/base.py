@@ -28,6 +28,7 @@ class Documento:
     fase: str = "objetiva"
     data: date | None = None
     aplicacao: str | None = None     # 'reaplicacao' quando a página separa uma 2ª aplicação da prova
+    capa: str | None = None          # texto da capa do caderno, preenchido por ler_caderno (ajuda a achar o gabarito)
 
 
 @dataclass

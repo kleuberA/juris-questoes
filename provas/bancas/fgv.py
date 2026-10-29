@@ -4,6 +4,7 @@ Cargo e nível vêm da estrutura da página do concurso: cada bloco de data traz
 ("Prova Objetiva"), cabeçalhos recuados (`Indent1..3`: nível/cargo) e os links "Tipo N".
 O parser de PDF ainda é o de `scrape_fgv_questoes.py` (importado sob demanda).
 """
+import difflib
 import hashlib
 import re
 import unicodedata
@@ -174,10 +175,59 @@ REGEX_CABECALHO_GAB = re.compile(
     re.I | re.M)
 
 
-def gabarito_do_texto(texto, tipo, cargo):
-    """Seção "<cargo> – TIPO N" do gabarito; escolhe pelo cargo quando há vários."""
+PALAVRAS_VAZIAS = {"de", "da", "do", "das", "dos", "e", "em", "a", "o", "para", "com", "nivel", "prova",
+                   "tipo", "cargo", "especialidade", "ed", "edital"}
+SIGLAS_NIVEL = {"nm": "medio", "ns": "superior", "nf": "fundamental", "nt": "tecnico"}
+REGEX_FIM_CAPA = re.compile(r"(?i)al[ée]m deste|as quest[õo]es|instru[çc][õo]es|verifique se")
+
+
+def _tokens_cargo(texto):
+    """Palavras que identificam um cargo: sem acento, sem artigos/rótulos, "NM" -> "medio"."""
+    brutos = normalizar(re.sub(r"\(.*?\)", lambda m: " " + m.group(0)[1:-1] + " ", texto or "")).split()
+    return [SIGLAS_NIVEL.get(t, t) for t in brutos if t not in PALAVRAS_VAZIAS and not re.fullmatch(r"\d+", t)]
+
+
+def _parecidos(a, b):
+    """Mesma palavra a menos de um erro de grafia ("Brailista"/"Braillista")."""
+    return a == b or (min(len(a), len(b)) >= 6 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.88)
+
+
+def _contido(tokens, em):
+    return bool(tokens) and all(any(_parecidos(t, o) for o in em) for t in tokens)
+
+
+def pontuar_cargo(rotulo, alvo, capa):
+    """Quanto o cargo escrito num título de seção do gabarito corresponde ao caderno em mãos.
+    `alvo`: nomes do cargo vindos da página; `capa`: texto da capa da prova (traz o cargo real)."""
+    c = normalizar(rotulo)
+    tk = _tokens_cargo(rotulo)
+    if not tk:
+        return 0.5
+    melhor = 0
+    for nome in alvo:
+        n = normalizar(nome)
+        if c == n:
+            melhor = max(melhor, 3)
+        elif c and n and (c in n or n in c):
+            melhor = max(melhor, 1)
+        nt = _tokens_cargo(nome)
+        if nt and sorted(tk) == sorted(nt):
+            melhor = max(melhor, 3)
+        elif _contido(tk, nt) and _contido(nt, tk):
+            melhor = max(melhor, 2.5)
+    if capa and _contido(tk, capa):
+        melhor = max(melhor, 2 + 0.01 * len(tk))     # o mais específico vence ("Analista Jurídico" > "Analista")
+    return melhor
+
+
+def gabarito_do_texto(texto, tipo, cargo, capa=None):
+    """Seção "<cargo> – TIPO N" do gabarito; escolhe pelo cargo quando há vários.
+    `cargo`: nome (ou lista de nomes) do cargo; `capa`: texto da capa da prova, para quando o nome
+    da página não é o do gabarito ("Único", "Edital nº 02", grafia diferente)."""
     marcas = list(REGEX_CABECALHO_GAB.finditer(texto))
-    alvo, candidatos = normalizar(cargo), []
+    alvo = [cargo] if isinstance(cargo, str) else list(cargo)
+    capa_tokens = _tokens_cargo(REGEX_FIM_CAPA.split(capa or "", 1)[0][:800]) if capa else []
+    candidatos = []
     for k, m in enumerate(marcas):
         if (m.group("tipo") or "").upper() != str(tipo).upper():
             continue
@@ -185,14 +235,16 @@ def gabarito_do_texto(texto, tipo, cargo):
         respostas = _ler_respostas(texto[m.end():fim])
         if not respostas:
             continue
-        c = normalizar(re.sub(r"^\s*cn[sm]\d+\s*[-–—]\s*", "", m.group("cargo") or "", flags=re.I))
-        pontos = 2 if c and c == alvo else 1 if c and (c in alvo or alvo in c) else 0.5 if not c else 0
-        candidatos.append((pontos, -k, respostas))
+        rotulo = re.sub(r"^\s*cn[sm]\d+\s*[-–—]\s*", "", m.group("cargo") or "", flags=re.I)
+        candidatos.append((pontuar_cargo(rotulo, alvo, capa_tokens), -k, respostas))
     if not candidatos:
         return None
     melhor = max(candidatos, key=lambda c: c[:2])
     if melhor[0] == 0 and len(candidatos) > 1:
         return None     # várias seções, nenhuma casa com o cargo: melhor não adivinhar
+    empatados = [c for c in candidatos if c[0] == melhor[0]]
+    if len(empatados) > 1 and melhor[0] >= 1 and any(c[2] != melhor[2] for c in empatados):
+        return None     # duas seções igualmente boas e com respostas diferentes: não adivinha
     return melhor[2]
 
 
@@ -255,6 +307,7 @@ class Fgv(BancaAdapter):
             if usadas:
                 legado.salvar_imagens(d, figuras, usadas, pasta_img)
             capa = d[0].get_text()
+        doc.capa = capa
         questoes = []
         # nº usual de alternativas do caderno (4 ou 5), para as questões cujas opções são só imagem
         tamanhos = [len(q["alternativas"]) for q in brutas if len(q["alternativas"]) in (4, 5)]
@@ -279,7 +332,7 @@ class Fgv(BancaAdapter):
         for _, pdf in textos:
             with pymupdf.open(str(pdf)) as d:
                 texto = "\n".join(p.get_text() for p in d)
-            resp = gabarito_do_texto(texto, doc.caderno_tipo, cargo)
+            resp = gabarito_do_texto(texto, doc.caderno_tipo, [cargo, doc.cargo or cargo], doc.capa)
             if resp:
                 return resp
         return {}

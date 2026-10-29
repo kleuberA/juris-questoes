@@ -1,0 +1,309 @@
+"""Regressões de extração de questões FGV e de gabarito por cargo (casos reais dos PDFs)."""
+import unittest
+from types import SimpleNamespace
+
+import scrape_fgv_questoes as legado
+from provas.bancas.fgv import gabarito_do_texto, pontuar_cargo, _tokens_cargo
+from provas.pipeline import _descartar_se_nao_for_objetiva
+
+
+def _linhas(texto):
+    return texto.strip("\n").split("\n")
+
+
+class NumeroComAnotacao(unittest.TestCase):
+    def test_aceita_anotacao_solta_depois_do_numero(self):
+        self.assertEqual(legado.REGEX_NUMERO.match("34 (reescrever opções) ").group(1), "34")
+        self.assertEqual(legado.REGEX_NUMERO.match("7 ").group(1), "7")
+
+    def test_nao_confunde_com_marcador_de_alternativa(self):
+        self.assertIsNone(legado.REGEX_NUMERO.match("34 (A)"))
+        self.assertIsNone(legado.REGEX_NUMERO.match("34 pessoas foram"))
+
+
+class FracaoEmpilhada(unittest.TestCase):
+    INVERTIDA = _linhas("""
+Considere os números 2, 4 e 6. A média harmônica é
+12
+11.
+(A)
+24
+11.
+(B)
+36
+11.
+(C)
+48
+11.
+(D)
+54
+11.
+(E)
+14
+O texto da questão seguinte, longo o bastante para ser enunciado.
+""")
+
+    def test_conteudo_antes_do_marcador_vira_alternativa(self):
+        saida = legado.alternativas_invertidas(self.INVERTIDA)
+        self.assertEqual([l for l in saida if l.startswith("(")],
+                         ["(A) 12/11.", "(B) 24/11.", "(C) 36/11.", "(D) 48/11.", "(E) 54/11."])
+        self.assertEqual(saida[0], "Considere os números 2, 4 e 6. A média harmônica é")
+        self.assertIn("14", saida)
+
+    def test_layout_misto_com_alternativa_inteira(self):
+        linhas = _linhas("""
+Enunciado da questão.
+5
+2.
+(A)
+3
+2.
+(B)
+(C) 4.
+4
+3.
+(D)
+7
+3.
+(E)
+16
+Texto da questão seguinte, bastante longo para valer como enunciado.
+""")
+        alts = [l for l in legado.alternativas_invertidas(linhas) if l.startswith("(")]
+        self.assertEqual(alts, ["(A) 5/2.", "(B) 3/2.", "(C) 4.", "(D) 4/3.", "(E) 7/3."])
+
+    def test_layout_normal_nao_e_tocado(self):
+        normal = _linhas("""
+Enunciado.
+(A)
+12
+11.
+(B)
+13
+12.
+(C)
+14
+13.
+(D)
+15
+14.
+(E)
+2
+1 .
+""")
+        self.assertEqual(legado.alternativas_invertidas(normal), normal)
+
+    def test_tabela_com_linhas_irregulares_nao_e_tocada(self):
+        tabela = _linhas("""
+Enunciado.
+Apenas Eco RI
+Apenas Hind II
+Eco RI e Hind II
+(A)
+3
+4
+8
+(B)
+4
+5
+(C)
+4
+5
+10
+(D)
+5
+(E)
+14
+Questão seguinte com texto suficientemente longo para ser enunciado.
+""")
+        self.assertEqual(legado.alternativas_invertidas(tabela), tabela)
+
+
+class TituloSolto(unittest.TestCase):
+    def test_titulo_de_secao_no_fim_da_ultima_alternativa(self):
+        alts = {"A": ["preparação."], "B": ["alerta."], "C": ["ação."], "D": ["recurso."],
+                "E": ["resposta.", "Vigilância Sanitária - Ciências Biológicas"]}
+        legado._tirar_titulo_solto(alts)
+        self.assertEqual(alts["E"], ["resposta."])
+
+    def test_nao_corta_texto_com_numero_ou_dois_pontos(self):
+        alts = {"A": ["a."], "B": ["b."], "C": ["c."], "D": ["d."], "E": ["e.", "Dados: massas molares"]}
+        legado._tirar_titulo_solto(alts)
+        self.assertEqual(len(alts["E"]), 2)
+
+    def test_alternativas_sem_pontuacao_nao_sao_tocadas(self):
+        alts = {"A": ["Maria"], "B": ["João"], "C": ["Ana"], "D": ["Pedro"], "E": ["Carlos", "da Silva"]}
+        legado._tirar_titulo_solto(alts)
+        self.assertEqual(alts["E"], ["Carlos", "da Silva"])
+
+
+class CargoDoGabarito(unittest.TestCase):
+    TEXTO = """Analista Contábil – Tipo 1
+1 2 3 4 5
+A B C D E
+Analista Jurídico – Tipo 1
+1 2 3 4 5
+E E E E E
+"""
+
+    def test_grafia_diferente_e_sigla_de_nivel(self):
+        self.assertEqual(_tokens_cargo("Professor Braillista (Nível Médio)"), ["professor", "braillista", "medio"])
+        self.assertEqual(_tokens_cargo("Professor Brailista (NM)"), ["professor", "brailista", "medio"])
+        self.assertGreaterEqual(pontuar_cargo("Professor Braillista (Nível Médio)",
+                                              ["Professor Brailista (NM)"], []), 2.5)
+
+    def test_cargo_da_pagina_generico_usa_a_capa(self):
+        r = gabarito_do_texto(self.TEXTO, "1", ["Único"], "MINISTÉRIO PÚBLICO ANALISTA JURÍDICO NÍVEL SUPERIOR")
+        self.assertIsNotNone(r)
+        self.assertEqual({v.letra for v in r.values()}, {"E"})
+
+    def test_sem_pista_nenhuma_nao_adivinha(self):
+        self.assertIsNone(gabarito_do_texto(self.TEXTO, "1", ["Único"], "ABC DEF"))
+
+    def test_secao_mais_especifica_vence(self):
+        texto = ("Analista – Tipo 1\n1 2 3 4 5\nA A A A A\n"
+                 "Analista Jurídico – Tipo 1\n1 2 3 4 5\nB B B B B\n")
+        r = gabarito_do_texto(texto, "1", ["Único"], "ANALISTA JURÍDICO NÍVEL SUPERIOR")
+        self.assertEqual({v.letra for v in r.values()}, {"B"})
+
+
+class CadernoNaoObjetivo(unittest.TestCase):
+    def _lido(self, n_com, n_sem):
+        qs = [SimpleNamespace(alternativas={l: "x" for l in "ABCDE"}) for _ in range(n_com)]
+        qs += [SimpleNamespace(alternativas={}) for _ in range(n_sem)]
+        return SimpleNamespace(questoes=qs, alertas=[])
+
+    def test_caderno_sem_alternativas_nao_importa_nada(self):
+        lido = self._lido(1, 14)
+        _descartar_se_nao_for_objetiva(lido)
+        self.assertEqual(lido.questoes, [])
+        self.assertTrue(lido.alertas)
+
+    def test_caderno_objetivo_com_poucas_falhas_fica(self):
+        lido = self._lido(58, 2)
+        _descartar_se_nao_for_objetiva(lido)
+        self.assertEqual(len(lido.questoes), 60)
+        self.assertFalse(lido.alertas)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class AplicacoesDaOab(unittest.TestCase):
+    def _doc(self, tipo_doc, rotulo, data, tipo=None):
+        from datetime import date
+        from provas.bancas.base import Documento
+        return Documento(tipo_doc, f"http://x/{rotulo}", rotulo, caderno_tipo=tipo, data=date(*data))
+
+    def test_reaplicacao_separa_provas_e_gabaritos_pela_data(self):
+        from provas.bancas.oab import separar_aplicacoes
+        docs = [self._doc("prova_objetiva", "Tipo 1 (Reaplicação)", (2016, 8, 14), "1"),
+                self._doc("gabarito_prelim", "Gabaritos Preliminares", (2016, 8, 14)),
+                self._doc("prova_objetiva", "Tipo 1", (2016, 7, 24), "1"),
+                self._doc("gabarito_prelim", "Gabaritos Preliminares", (2016, 7, 24))]
+        r = separar_aplicacoes(docs)
+        self.assertEqual([d.aplicacao for d in r], ["reaplicacao", "reaplicacao", None, None])
+
+    def test_gabarito_vai_para_a_aplicacao_de_data_mais_proxima(self):
+        from provas.bancas.oab import separar_aplicacoes
+        docs = [self._doc("prova_objetiva", "Caderno 01 (Reaplicação)", (2012, 3, 1), "1"),
+                self._doc("prova_objetiva", "Caderno 01", (2012, 2, 5), "1"),
+                self._doc("gabarito_prelim", "Gabarito Preliminar", (2012, 2, 26)),     # 3 dias da reaplicação
+                self._doc("gabarito_prelim", "Gabarito Preliminar", (2012, 2, 5))]      # mesmo dia da original
+        r = separar_aplicacoes(docs)
+        self.assertEqual([d.aplicacao for d in r], ["reaplicacao", None, "reaplicacao", None])
+
+    def test_exame_com_uma_so_data_nao_muda(self):
+        from provas.bancas.oab import separar_aplicacoes
+        docs = [self._doc("prova_objetiva", "Tipo 1", (2016, 7, 24), "1"),
+                self._doc("gabarito_def", "Gabarito", (2016, 7, 24))]
+        self.assertEqual([d.aplicacao for d in separar_aplicacoes(docs)], [None, None])
+
+
+class RodapeDaOab(unittest.TestCase):
+    def test_rodape_com_erro_de_digitacao_da_oab_e_removido(self):
+        import scrape_oab as oab
+        texto = "ok\n46o EXAME DO ORDEM UNIFICADO Tipo Branca – Página 4\nfim"
+        self.assertNotIn("Página", oab.REGEX_CABECALHO.sub("", texto))
+
+    def test_auditor_reconhece_as_duas_grafias_do_rodape(self):
+        from provas.auditoria import CABECALHO
+        self.assertTrue(CABECALHO.search("inscrição. 46o EXAME DO ORDEM UNIFICADO Tipo Verde – Página 4"))
+        self.assertTrue(CABECALHO.search("EXAME DE ORDEM UNIFICADO – TIPO 1"))
+        self.assertFalse(CABECALHO.search("O Exame de Ordem é aplicado pela OAB."))
+
+
+class CabecalhoERodapeCorrentes(unittest.TestCase):
+    def _pdf(self, tmp, paginas=6):
+        import pymupdf
+        doc = pymupdf.open()
+        for i in range(1, paginas + 1):
+            pg = doc.new_page()
+            pg.insert_text((50, 200), "Questao %d texto do corpo da prova numero %d." % (i, i))
+            pg.insert_text((50, 700), "(E) ultima alternativa %d." % i)
+            pg.insert_text((290, 760), str(i))                                  # número de página
+            pg.insert_text((200, 790), "46o EXAME DO ORDEM UNIFICADO Tipo Verde - Pagina %d" % i)
+        doc.save(tmp)
+        doc.close()
+        return tmp
+
+    def test_rodape_repetido_sai_e_corpo_fica(self):
+        import os
+        import tempfile
+        from provas.core.pdf import _texto_pymupdf
+        with tempfile.TemporaryDirectory() as d:
+            texto = _texto_pymupdf(self._pdf(os.path.join(d, "p.pdf")))
+        self.assertIn("ultima alternativa 3", texto)
+        self.assertIn("Questao 6 texto do corpo", texto)
+        self.assertNotIn("Verde", texto)
+        self.assertNotIn("EXAME", texto)
+
+    def test_documento_curto_nao_e_recortado(self):
+        import os
+        import tempfile
+        from provas.core.pdf import _texto_pymupdf
+        with tempfile.TemporaryDirectory() as d:
+            texto = _texto_pymupdf(self._pdf(os.path.join(d, "p.pdf"), paginas=2))
+        self.assertIn("Verde", texto)       # sem repetição suficiente, não arrisca cortar conteúdo
+
+    def test_numero_de_questao_no_topo_da_coluna_nao_e_numero_de_pagina(self):
+        import os
+        import tempfile
+        import pymupdf
+        from provas.core.pdf import _texto_pymupdf
+        with tempfile.TemporaryDirectory() as d:
+            caminho = os.path.join(d, "p.pdf")
+            doc = pymupdf.open()
+            numeros = [(1, 3), (4, 6), (7, 9), (10, 12), (13, 15), (16, 18)]   # não crescem 1 por página
+            for i, (esq, dir_) in enumerate(numeros, start=1):
+                pg = doc.new_page()
+                pg.insert_text((30, 40), "Questão %d" % esq)
+                pg.insert_text((150, 18), str(100 + esq))
+                pg.insert_text((300, 40), "Questão %d" % dir_)
+                pg.insert_text((50, 300), "corpo da pagina %d com texto suficiente." % i)
+                pg.insert_text((290, 770), str(i))                       # esse sim cresce 1 por página
+            doc.save(caminho)
+            doc.close()
+            texto = _texto_pymupdf(caminho)
+        self.assertIn("Questão 16", texto)
+        self.assertIn("116", texto)
+        self.assertIn("Questão 18", texto)
+        self.assertIn("corpo da pagina 4", texto)
+
+
+class SegundaFaseDaOab(unittest.TestCase):
+    def test_caderno_por_area_de_direito_nao_e_prova_objetiva(self):
+        from unittest import mock
+        import scrape_oab
+        from provas.bancas.oab import Oab
+        links = {"http://x/a.pdf": "25/08/2011 - Caderno de Prova (Direito Civil)",
+                 "http://x/b.pdf": "19/07/2011 - Caderno de Prova 01"}
+        with mock.patch.object(scrape_oab, "pdfs_da_pagina", return_value=links):
+            cliente = mock.Mock()
+            cliente.get.return_value.text = ""
+            docs = Oab().listar_documentos(cliente, mock.Mock(url="http://x"))
+        por_url = {d.url: d for d in docs}
+        self.assertEqual(por_url["http://x/a.pdf"].tipo_doc, "prova_outra")
+        self.assertEqual(por_url["http://x/b.pdf"].tipo_doc, "prova_objetiva")
+        self.assertEqual(por_url["http://x/b.pdf"].caderno_tipo, "1")
