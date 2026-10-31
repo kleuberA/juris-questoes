@@ -40,6 +40,7 @@ def aplicacao(a):
 
 MOTIVOS = {"alternativas": "leitura das alternativas suspeita (vazia, repetida, gigante ou fora de 4-5)",
            "gabarito": "gabarito inconsistente (letra inexistente ou diverge de outro caderno)",
+           "enunciado": "enunciado quase vazio (texto perdido na leitura, sem figura que o explique)",
            "legado": "veio do formato antigo, sem revisão"}
 motivos_q = {r["id"]: r["qa_motivo"] for r in con.execute("SELECT id, qa_motivo FROM questao")}
 

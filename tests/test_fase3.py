@@ -188,3 +188,106 @@ class TestLegado(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDefinitivoSubstituiPreliminar(unittest.TestCase):
+    """O gabarito definitivo corrige respostas após recursos: não é "divergência" com o preliminar."""
+
+    def _importar(self, db, cargo, letra, situacao):
+        from datetime import date
+        from provas.core.models import Caderno, GabaritoItem, QuestaoLida
+        q = QuestaoLida(1, "Qual é a capital do Brasil e por que ela foi escolhida?",
+                        {"A": "São Paulo", "B": "Rio", "C": "Brasília", "D": "Salvador"})
+        cad = Caderno("fgv:x", f"http://x/{cargo}.pdf", "0" * 64, cargo, data_aplicacao=date(2026, 1, 1),
+                      gabarito_situacao=situacao)
+        return db.importar_caderno(cad, [q], {1: GabaritoItem(letra)})
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from provas.core.db import Banco
+        from provas.core.models import Concurso
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Banco(Path(self.tmp.name) / "p.db")
+        self.db.upsert_banca("fgv", "FGV")
+        self.db.upsert_concurso(Concurso("fgv:x", "fgv", "x", "X", "http://x"))
+
+    def tearDown(self):
+        self.db.fechar()
+        self.tmp.cleanup()
+
+    def test_definitivo_substitui_resposta_vinda_do_preliminar(self):
+        self._importar(self.db, "A", "B", "preliminar")
+        rel = self._importar(self.db, "A", "C", "definitivo")       # mesmo caderno, resposta corrigida
+        self.assertEqual(rel.status, "ok")
+        self.assertEqual(self.db.con.execute("SELECT alt_correta_texto FROM questao").fetchone()[0], "Brasília")
+
+    def test_cargo_novo_definitivo_tambem_nao_acusa(self):
+        self._importar(self.db, "A", "B", "preliminar")
+        self._importar(self.db, "B", "C", "definitivo")
+        self.assertEqual(self.db.con.execute("SELECT alt_correta_texto FROM questao").fetchone()[0], "Brasília")
+
+    def test_dois_definitivos_que_discordam_ainda_alertam(self):
+        self._importar(self.db, "A", "C", "definitivo")
+        rel = self._importar(self.db, "B", "B", "definitivo")
+        self.assertEqual(rel.status, "revisar")
+        self.assertTrue(any("diverge" in a for a in rel.alertas))
+
+    def test_preliminar_contra_definitivo_alerta(self):
+        self._importar(self.db, "A", "C", "definitivo")
+        rel = self._importar(self.db, "B", "B", "preliminar")
+        self.assertEqual(rel.status, "revisar")
+
+
+class TestCuraDoMotivoGabarito(TestDefinitivoSubstituiPreliminar):
+    """O motivo 'gabarito' nasce de leituras antigas; sai sozinho quando tudo hoje concorda."""
+
+    def test_flag_velha_com_aplicacoes_consistentes_e_curada(self):
+        self._importar(self.db, "A", "C", "definitivo")
+        self._importar(self.db, "B", "C", "definitivo")
+        self.db.con.execute("UPDATE questao SET qa_status='revisar', qa_motivo='gabarito'")
+        self.db.verificar_cruzado()
+        self.assertEqual(self.db.con.execute("SELECT qa_status, qa_motivo FROM questao").fetchone()[:], ("ok", ""))
+
+    def test_conflito_real_nao_e_curado(self):
+        self._importar(self.db, "A", "C", "definitivo")
+        self._importar(self.db, "B", "B", "definitivo")       # discorda de A: a questão fica marcada
+        self.db.verificar_cruzado()
+        self.assertEqual(self.db.con.execute("SELECT qa_status FROM questao").fetchone()[0], "revisar")
+
+    def test_alerta_do_caderno_sai_junto(self):
+        self._importar(self.db, "A", "C", "definitivo")
+        self._importar(self.db, "B", "B", "definitivo")
+        self._importar(self.db, "B", "C", "definitivo")       # B reimportado, agora concorda
+        self.db.con.execute("UPDATE questao SET qa_status='revisar', qa_motivo='gabarito'")
+        self.db.verificar_cruzado()
+        self.assertEqual(self.db.con.execute("SELECT COUNT(*) FROM caderno WHERE qa_status!='ok'").fetchone()[0], 0)
+
+
+class TestLimparOrfas(TestDefinitivoSubstituiPreliminar):
+    def test_apaga_so_a_que_ninguem_usa_e_nao_mexe_na_removida(self):
+        self._importar(self.db, "A", "C", "definitivo")
+        usada = self.db.con.execute("SELECT id FROM questao").fetchone()[0]
+        for qid, removida in (("orfa1", False), ("orfa2", True)):
+            self.db.con.execute("INSERT INTO questao (id, enunciado, qa_status) VALUES (?, 'x', 'ok')", (qid,))
+            self.db.con.execute("INSERT INTO alternativa VALUES (?, 0, 'a')", (qid,))
+            self.db.con.execute("INSERT INTO questao_alias VALUES (?, ?)", (f"h-{qid}", qid))
+            if removida:
+                self.db.con.execute("INSERT INTO questao_removida (questao_id, motivo) VALUES (?, 'minha')", (qid,))
+        self.assertEqual(self.db.limpar_orfas(), 1)
+        ids = {r[0] for r in self.db.con.execute("SELECT id FROM questao")}
+        self.assertEqual(ids, {usada, "orfa2"})
+        self.assertEqual(self.db.con.execute("SELECT COUNT(*) FROM questao_alias WHERE questao_id='orfa1'").fetchone()[0], 0)
+
+
+class TestEnunciadoQuaseVazio(TestDefinitivoSubstituiPreliminar):
+    def test_marca_so_a_questao_e_nao_o_caderno(self):
+        from datetime import date
+        from provas.core.models import Caderno, GabaritoItem, QuestaoLida
+        alts = {"A": "um", "B": "dois", "C": "três", "D": "quatro"}
+        qs = [QuestaoLida(1, "1", alts), QuestaoLida(2, "Qual é o resultado da soma indicada a seguir?", alts)]
+        cad = Caderno("fgv:x", "http://x/e.pdf", "0" * 64, "A", data_aplicacao=date(2026, 1, 1))
+        rel = self.db.importar_caderno(cad, qs, {1: GabaritoItem("A"), 2: GabaritoItem("B")})
+        self.assertEqual(rel.status, "ok")
+        self.assertEqual(self.db.con.execute(
+            "SELECT qa_motivo FROM questao WHERE enunciado='1'").fetchone()[0], "enunciado")

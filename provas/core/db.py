@@ -251,12 +251,16 @@ class Banco:
             motivos = set()
             if not enunciado:
                 alerta(f"{rotulo}: enunciado vazio")
+            elif len(enunciado) < 15 and not q.imagens:
+                motivos.add("enunciado")      # só uma questão ruim, não o caderno: sai do export padrão
+                rel.avisos.append(f"{rotulo}: enunciado quase vazio ({enunciado!r}): texto perdido na leitura?")
             if len(alts) not in (4, 5) or any(not v for v in alts.values()):
                 alerta(f"{rotulo}: alternativas inválidas ({sorted(alts)})")
             else:
                 # Defeito de conteúdo de UMA questão: ela sai do export padrão (qa 'revisar'), mas o
                 # caderno não é rebaixado, senão uma questão ruim esconderia as outras 99.
-                if len({normalizar(v) for v in alts.values()}) < len(alts):
+                # repetida = texto idêntico; normalizar() apaga sinais ("1." e "-1.", "y = 0" e "y ≠ 0")
+                if len({v.casefold() for v in alts.values()}) < len(alts):
                     motivos.add("alternativas")
                     rel.avisos.append(f"{rotulo}: alternativas repetidas (símbolos perdidos na leitura?)")
                 if max(len(v) for v in alts.values()) > LIMITE_ALTERNATIVA:
@@ -326,8 +330,17 @@ class Banco:
                         letra, status = None, "ausente"
                         motivos.add("gabarito")
                     elif guardada["alt_correta_ordem"] is not None and guardada["alt_correta_ordem"] != mapa[letra]:
-                        alerta(f"{rotulo}: gabarito diverge de outro caderno com a mesma questão")
-                        motivos.add("gabarito")
+                        if cad.gabarito_situacao == "definitivo" and not self._apoiada_por_definitivo(
+                                alvo, guardada["alt_correta_ordem"]):
+                            # a resposta guardada veio só de gabarito preliminar: o definitivo (que corrige
+                            # respostas após recursos) manda. Dois definitivos que discordam ainda alertam.
+                            self.con.execute(
+                                """UPDATE questao SET alt_correta_ordem=?, alt_correta_texto=(
+                                   SELECT texto FROM alternativa WHERE questao_id=? AND ordem=?) WHERE id=?""",
+                                (mapa[letra], alvo, mapa[letra], alvo))
+                        else:
+                            alerta(f"{rotulo}: gabarito diverge de outro caderno com a mesma questão")
+                            motivos.add("gabarito")
                     elif guardada["alt_correta_ordem"] is None:
                         self.con.execute(
                             """UPDATE questao SET alt_correta_ordem=?, alt_correta_texto=(
@@ -353,6 +366,18 @@ class Banco:
         return rel
 
     # ----------------------------------------------- apoio à fusão / QA ---
+    def _apoiada_por_definitivo(self, qid, ordem):
+        """Algum caderno com gabarito DEFINITIVO já marca esta alternativa (ordem canônica) como certa?"""
+        for r in self.con.execute(
+                """SELECT a.letra, a.letras_json FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id
+                   WHERE a.questao_id=? AND k.gabarito_situacao='definitivo' AND a.letra IS NOT NULL
+                   AND a.gabarito_status IN ('valido','alterada')""", (qid,)):
+            ordens = json.loads(r["letras_json"])
+            i = ord(r["letra"]) - 65
+            if 0 <= i < len(ordens) and ordens[i] == ordem:
+                return True
+        return False
+
     def _candidatas(self, concurso_id, caderno_id):
         """Questões já vistas neste concurso (em outros cadernos): alvo da fusão por similaridade."""
         linhas = self.con.execute(
@@ -392,9 +417,63 @@ class Banco:
         atual = self.con.execute("SELECT qa_motivo FROM questao WHERE id=?", (qid,)).fetchone()[0]
         conjunto = {m for m in atual.split(",") if m}
         conjunto.discard("alternativas")
+        conjunto.discard("enunciado")
         conjunto |= set(motivos)
         self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
                          (",".join(sorted(conjunto)), "revisar" if conjunto else "ok", qid))
+
+    def limpar_orfas(self):
+        """Apaga questão que nenhum caderno usa mais (leitura antiga que uma recoleta substituiu).
+        Fica a que você removeu ou corrigiu à mão: a decisão é sua e não pode sumir. Devolve quantas."""
+        ids = [r[0] for r in self.con.execute(
+            """SELECT q.id FROM questao q
+               WHERE NOT EXISTS (SELECT 1 FROM aplicacao a WHERE a.questao_id = q.id)
+               AND NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = q.id)
+               AND NOT EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = q.id)""")]
+        for tabela in ("questao_alias", "alternativa", "imagem", "questao_norma"):
+            self.con.executemany(f"DELETE FROM {tabela} WHERE questao_id=?", [(i,) for i in ids])
+        self.con.executemany("DELETE FROM questao WHERE id=?", [(i,) for i in ids])
+        return len(ids)
+
+    def curar_gabaritos(self, concurso_id=None):
+        """Tira o motivo 'gabarito' de questão que hoje está consistente. O motivo é pegajoso de
+        propósito (só a revisão manual o tirava), mas ele nasce de leituras antigas: gabarito casado
+        com o cargo errado, preliminar contra definitivo. Cura quando TODAS as aplicações têm
+        resposta, concordam entre si (anuladas à parte) e batem com a resposta guardada; o alerta
+        correspondente também sai do caderno. Questão corrigida à mão não é tocada. Devolve quantas."""
+        filtro, args = ("AND k.concurso_id = ?", (concurso_id,)) if concurso_id else ("", ())
+        candidatas = self.con.execute(
+            f"""SELECT DISTINCT q.id, q.alt_correta_ordem, q.qa_motivo FROM questao q
+                JOIN aplicacao a ON a.questao_id = q.id JOIN caderno k ON k.id = a.caderno_id
+                WHERE q.qa_motivo LIKE '%gabarito%' AND q.alt_correta_ordem IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = q.id) {filtro}""",
+            args).fetchall()
+        curadas = 0
+        for q in candidatas:
+            aps = self.con.execute(
+                "SELECT caderno_id, numero, letra, gabarito_status, letras_json FROM aplicacao WHERE questao_id=?",
+                (q["id"],)).fetchall()
+            ordens = set()
+            for a in aps:
+                if a["gabarito_status"] == "ausente":
+                    ordens.add(None)
+                elif a["gabarito_status"] != "anulada":
+                    mapa, i = json.loads(a["letras_json"]), ord(a["letra"]) - 65
+                    ordens.add(mapa[i] if 0 <= i < len(mapa) else None)
+            if ordens != {q["alt_correta_ordem"]}:
+                continue
+            restantes = sorted(m for m in q["qa_motivo"].split(",") if m and m != "gabarito")
+            self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
+                             (",".join(restantes), "revisar" if restantes else "ok", q["id"]))
+            for a in aps:
+                alerta = f"questão {a['numero']}: gabarito diverge de outro caderno com a mesma questão"
+                antigos = json.loads(self.con.execute(
+                    "SELECT qa_alertas FROM caderno WHERE id=?", (a["caderno_id"],)).fetchone()[0])
+                if alerta in antigos:
+                    self.con.execute("UPDATE caderno SET qa_alertas=? WHERE id=?", (
+                        json.dumps([x for x in antigos if x != alerta], ensure_ascii=False), a["caderno_id"]))
+            curadas += 1
+        return curadas
 
     def verificar_cruzado(self, concurso_id=None):
         """Compara os tipos (cadernos) de um mesmo cargo/fase: devem conter as mesmas questões.
@@ -402,6 +481,7 @@ class Banco:
         - quem tem questões que o outro tipo não tem recebe um alerta "[cruzada]";
         - alertas de "alternativas inválidas" já curados por outra leitura são removidos;
         - o status do caderno é recalculado. Devolve um resumo por (concurso, cargo, fase)."""
+        self.curar_gabaritos(concurso_id)
         filtro, args = ("WHERE k.concurso_id = ?", (concurso_id,)) if concurso_id else ("", ())
         cadernos = self.con.execute(
             f"""SELECT k.id, k.concurso_id, k.fase, k.tipo, k.qa_status, k.qa_alertas, g.id AS cargo_id,

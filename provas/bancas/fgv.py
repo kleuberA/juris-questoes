@@ -199,10 +199,19 @@ SIGLAS_NIVEL = {"nm": "medio", "ns": "superior", "nf": "fundamental", "nt": "tec
 REGEX_FIM_CAPA = re.compile(r"(?i)al[ée]m deste|as quest[õo]es|instru[çc][õo]es|verifique se")
 
 
+SIGLAS_AREA = {"ti": ["tecnologia", "informacao"], "tic": ["tecnologia", "informacao", "comunicacao"],
+               "rh": ["recursos", "humanos"]}       # "Analista de Sistemas (TI)" x "Tecnologia da Informação" na capa
+
+
 def _tokens_cargo(texto):
-    """Palavras que identificam um cargo: sem acento, sem artigos/rótulos, "NM" -> "medio"."""
+    """Palavras que identificam um cargo: sem acento, sem artigos/rótulos, "NM" -> "medio", "TI" -> "tecnologia informacao"."""
     brutos = normalizar(re.sub(r"\(.*?\)", lambda m: " " + m.group(0)[1:-1] + " ", texto or "")).split()
-    return [SIGLAS_NIVEL.get(t, t) for t in brutos if t not in PALAVRAS_VAZIAS and not re.fullmatch(r"\d+", t)]
+    saida = []
+    for t in brutos:
+        if t in PALAVRAS_VAZIAS or re.fullmatch(r"\d+", t):
+            continue
+        saida.extend(SIGLAS_AREA.get(t) or [SIGLAS_NIVEL.get(t, t)])
+    return saida
 
 
 def _parecidos(a, b):
@@ -238,22 +247,129 @@ def pontuar_cargo(rotulo, alvo, capa):
     return melhor
 
 
-def gabarito_do_texto(texto, tipo, cargo, capa=None):
-    """Seção "<cargo> – TIPO N" do gabarito; escolhe pelo cargo quando há vários.
-    `cargo`: nome (ou lista de nomes) do cargo; `capa`: texto da capa da prova, para quando o nome
-    da página não é o do gabarito ("Único", "Edital nº 02", grafia diferente)."""
-    marcas = list(REGEX_CABECALHO_GAB.finditer(texto))
-    alvo = [cargo] if isinstance(cargo, str) else list(cargo)
-    capa_tokens = _tokens_cargo(REGEX_FIM_CAPA.split(capa or "", 1)[0][:800]) if capa else []
-    candidatos = []
-    for k, m in enumerate(marcas):
-        if (m.group("tipo") or "").upper() != str(tipo).upper():
+REGEX_MARCA = re.compile(r"[A-E]\*{0,2}|\*")
+REGEX_PAGINA = re.compile(r"(?i)p[áa]gina\s+\d+\s+de\s+\d+")
+REGEX_FORA_DO_CABECALHO = re.compile(r"(?i)gabarito|aplicadas?\b|anulad|^\(\*\)")
+REGEX_TURNO_CAB = re.compile(r"(?i)\s*[-–—]\s*turno\s*:?\s*(manh[ãa]|tarde|noite)\s*$")
+REGEX_TURNO_CAPA = re.compile(r"(?i)[-–—]\s*(manh[ãa]|tarde|noite)\b")
+REGEXES_TIPO_CAB = [      # do mais explícito ao mais frouxo; o tipo é número ou uma letra (não "Tipografia")
+    re.compile(r"(?i)[-–—\s]*\b(?:prova\s+)?tipo\s*[:_]?\s*(\d+|[a-z])\b(?:\s*[-–—]\s*[^-–—]*)?$"),
+    re.compile(r"(?i)[-–—\s]*\bprova\s+(\d+|[a-z])\b(?:\s*[-–—]\s*[^-–—]*)?$"),
+    re.compile(r"[-–—]\s*(\d+)\s*$"),
+]
+
+
+def _item_do_gabarito(t):
+    if t == "*":
+        return GabaritoItem(None, "anulada")
+    return GabaritoItem(t[0], "alterada") if t.endswith("**") else GabaritoItem(t[0])
+
+
+def _linhas_do_gabarito(texto):
+    """Linhas sem vazias; "1 A" numa linha só vira duas ("1", "A")."""
+    saida = []
+    for bruta in texto.split("\n"):
+        linha = " ".join(bruta.split())
+        if not linha:
             continue
+        m = re.fullmatch(r"(\d+) ([A-E]\*{0,2}|\*)", linha)
+        saida.extend(m.groups() if m else [linha])
+    return saida
+
+
+def _inicio_de_secao(L, i):
+    """Na linha i (que é "1") começa uma tabela de respostas? 'intercalada' ("1 A 2 C 3 B": o gabarito
+    definitivo de 2026) | 'blocos' (todos os números, depois todas as letras) | None."""
+    if L[i] != "1" or i + 4 >= len(L):
+        return None
+    if REGEX_MARCA.fullmatch(L[i + 1]):
+        return "intercalada" if L[i + 2] == "2" and REGEX_MARCA.fullmatch(L[i + 3]) else None
+    return "blocos" if L[i:i + 5] == ["1", "2", "3", "4", "5"] else None
+
+
+def _cabecalho_antes(L, i):
+    """Até 3 linhas de texto logo acima da tabela (o cargo pode quebrar em duas): para na última
+    resposta da tabela anterior, no "Página N de M" e nas linhas de título do documento."""
+    partes = []
+    for j in range(i - 1, max(-1, i - 4), -1):
+        if L[j].isdigit() or REGEX_MARCA.fullmatch(L[j]) or REGEX_PAGINA.fullmatch(L[j]) \
+                or REGEX_FORA_DO_CABECALHO.search(L[j]):
+            break
+        partes.insert(0, L[j])
+    return partes
+
+
+def decompor_cabecalho(partes):
+    """(cargo, tipo, turno) de "Cargo – Tipo 1", "Cargo - PROVA 2", "Cargo - 1 - Turno Manhã"..."""
+    h = " ".join(" ".join(partes).split())
+    turno = None
+    m = REGEX_TURNO_CAB.search(h)
+    if m:
+        turno, h = _sem_acento(m.group(1)), h[:m.start()]
+    tipo = None
+    for rx in REGEXES_TIPO_CAB:
+        m = rx.search(h)
+        if m:
+            tipo, h = m.group(1).upper(), h[:m.start()]
+            break
+    cargo = re.sub(r"^\s*cn[sm]\d+\s*[-–—]\s*", "", h.strip(" -–—"), flags=re.I)
+    return cargo, tipo, turno
+
+
+def secoes_do_gabarito(texto):
+    """[(cargo, tipo, turno, {número: GabaritoItem})] de um PDF de gabarito, nos dois layouts:
+    "Cargo – Tipo 1" com as respostas em blocos, e "Cargo - 1 - Turno Manhã" com número e letra
+    intercalados. O cargo e o tipo vêm do título acima de cada tabela."""
+    L = _linhas_do_gabarito(texto)
+    achadas = []
+    for i in range(len(L)):
+        forma = _inicio_de_secao(L, i)
+        if forma:
+            partes = _cabecalho_antes(L, i)
+            achadas.append((i - len(partes), i, forma, partes))
+    secoes = []
+    for k, (_, i, forma, partes) in enumerate(achadas):
+        if forma == "intercalada":
+            respostas, esperado, j = {}, 1, i
+            while j + 1 < len(L) and L[j] == str(esperado) and REGEX_MARCA.fullmatch(L[j + 1]):
+                respostas[esperado] = _item_do_gabarito(L[j + 1])
+                esperado, j = esperado + 1, j + 2
+        else:
+            fim = achadas[k + 1][0] if k + 1 < len(achadas) else len(L)
+            respostas = _ler_respostas("\n".join(L[i:fim]))
+        if respostas and len(respostas) >= 5:
+            secoes.append((*decompor_cabecalho(partes), respostas))
+    return secoes
+
+
+def _secoes_pelo_regex(texto):
+    """Leitor antigo (só "PROVA TIPO N" com respostas em blocos): rede de segurança."""
+    marcas = list(REGEX_CABECALHO_GAB.finditer(texto))
+    secoes = []
+    for k, m in enumerate(marcas):
         fim = marcas[k + 1].start() if k + 1 < len(marcas) else len(texto)
         respostas = _ler_respostas(texto[m.end():fim])
-        if not respostas:
-            continue
-        rotulo = re.sub(r"^\s*cn[sm]\d+\s*[-–—]\s*", "", m.group("cargo") or "", flags=re.I)
+        if respostas:
+            rotulo = re.sub(r"^\s*cn[sm]\d+\s*[-–—]\s*", "", m.group("cargo") or "", flags=re.I)
+            secoes.append((rotulo, (m.group("tipo") or "").upper(), None, respostas))
+    return secoes
+
+
+def gabarito_do_texto(texto, tipo, cargo, capa=None):
+    """Seção do gabarito deste caderno; escolhe pelo cargo, tipo e turno quando há vários.
+    `cargo`: nome (ou lista de nomes) do cargo; `capa`: texto da capa da prova, para quando o nome
+    da página não é o do gabarito ("Único", "Edital nº 02", grafia diferente) e para o turno."""
+    alvo = [cargo] if isinstance(cargo, str) else list(cargo)
+    capa_tokens = _tokens_cargo(REGEX_FIM_CAPA.split(capa or "", 1)[0][:800]) if capa else []
+    m_turno = REGEX_TURNO_CAPA.search((capa or "")[:1200])
+    turno_capa = _sem_acento(m_turno.group(1)) if m_turno else None
+    candidatos = []
+    secoes = secoes_do_gabarito(texto) or _secoes_pelo_regex(texto)
+    for k, (rotulo, tipo_sec, turno, respostas) in enumerate(secoes):
+        if tipo is not None and str(tipo_sec or "").upper() != str(tipo).upper():
+            continue        # caderno sem tipo na página (reaplicação): aceita qualquer; o desempate abaixo não adivinha
+        if turno and turno_capa and turno != turno_capa:
+            continue        # mesmo cargo e tipo, mas a prova do outro turno
         candidatos.append((pontuar_cargo(rotulo, alvo, capa_tokens), -k, respostas))
     if not candidatos:
         return None

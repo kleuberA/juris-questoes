@@ -307,3 +307,113 @@ class SegundaFaseDaOab(unittest.TestCase):
         self.assertEqual(por_url["http://x/a.pdf"].tipo_doc, "prova_outra")
         self.assertEqual(por_url["http://x/b.pdf"].tipo_doc, "prova_objetiva")
         self.assertEqual(por_url["http://x/b.pdf"].caderno_tipo, "1")
+
+
+class FimDaProvaObjetiva(unittest.TestCase):
+    """A última alternativa da última questão não pode engolir a prova discursiva que vem depois."""
+    PROVA = _linhas("""
+1
+Qual a capital do Brasil?
+(A) São Paulo.
+(B) Rio de Janeiro.
+(C) Brasília.
+(D) Salvador.
+(E) Recife.
+2
+Qual é o maior oceano?
+(A) Atlântico.
+(B) Pacífico.
+(C) Índico.
+(D) Ártico.
+(E) Antártico.
+""")
+
+    def _alt_e(self, depois):
+        return legado.parse_questoes(self.PROVA + depois)[-1]["alternativas"]["E"]
+
+    def test_corta_antes_da_prova_discursiva(self):
+        for titulo in ("Prova Discursiva", "QUESTÃO DISCURSIVA", "Questões Discursivas (Geografia)", "REDAÇÃO",
+                       "Questão 1"):
+            depois = [titulo, "Leia o texto a seguir e responda ao que se pede com no máximo trinta linhas."]
+            self.assertEqual(self._alt_e(depois), "Antártico.", titulo)
+
+    def test_sem_discursiva_nada_muda(self):
+        self.assertEqual(self._alt_e(["(sem mais texto)"]), "Antártico. (sem mais texto)")
+
+    def test_redacao_como_cabecalho_antes_das_alternativas_nao_corta(self):
+        linhas = _linhas("""
+1
+Redação
+Qual a capital do Brasil?
+(A) São Paulo.
+(B) Rio de Janeiro.
+(C) Brasília.
+(D) Salvador.
+(E) Recife.
+""")
+        q = legado.parse_questoes(linhas)
+        self.assertEqual(q[0]["alternativas"]["E"], "Recife.")
+
+    def test_bloco_read_text_nao_vai_para_a_alternativa_e_vira_apoio(self):
+        linhas = self.PROVA[:7] + _linhas("""
+READ TEXT I AND ANSWER QUESTIONS 2 TO 3:
+TEXT I How music is the real language of emotions and travels far.
+2
+Qual é o maior oceano?
+(A) Atlântico.
+(B) Pacífico.
+(C) Índico.
+(D) Ártico.
+(E) Antártico.
+""")
+        q = legado.parse_questoes(linhas)
+        self.assertEqual(q[0]["alternativas"]["E"], "Recife.")
+        self.assertIn("How music", q[1]["texto_apoio"] or "")
+
+
+class GabaritoDefinitivo2026(unittest.TestCase):
+    """Layout novo do definitivo: "Cargo - 1 - Turno Manhã", número e letra intercalados."""
+    @staticmethod
+    def _tabela(letras):
+        return "\n".join(f"{i}\n{letra}" for i, letra in enumerate(letras, 1))
+
+    def test_le_intercalado_e_separa_cargo_tipo_e_turno(self):
+        txt = ("GABARITO DEFINITIVO\n(provas aplicadas no dia 08/02/2026)\nPágina 1 de 2\n"
+               "Procurador Legislativo - 1 - Turno Tarde\n" + self._tabela("ABCDE") + "\n"
+               "Procurador Legislativo - 2 - Turno Tarde\n" + self._tabela("EDCBA") + "\n* Questão anulada\n")
+        self.assertEqual(gabarito_do_texto(txt, "1", "Procurador Legislativo")[1].letra, "A")
+        self.assertEqual(gabarito_do_texto(txt, "2", "Procurador Legislativo")[1].letra, "E")
+
+    def test_cabecalho_quebrado_em_duas_linhas(self):
+        txt = ("Página 1 de 2\nAnalista em Desenvolvimento - Analista de Negócios (CBO: 142330) - 1 -\n"
+               "Turno Manhã\n" + self._tabela("ABCDE"))
+        self.assertEqual(gabarito_do_texto(txt, "1", "Analista de Negócios")[1].letra, "A")
+
+    def test_mesmo_cargo_e_tipo_em_dois_turnos_usa_o_da_capa(self):
+        txt = ("Página 1 de 2\nAgente Técnico - 1 - Turno Manhã\n" + self._tabela("AAAAA") + "\n"
+               "Agente Técnico - 1 - Turno Tarde\n" + self._tabela("BBBBB"))
+        capa = "CONCURSO PÚBLICO\nNÍVEL SUPERIOR – TARDE\nAGENTE TÉCNICO\nPROVA OBJETIVA\nTIPO 1"
+        self.assertEqual(gabarito_do_texto(txt, "1", "Agente Técnico", capa)[1].letra, "B")
+
+    def test_tipo_nao_e_confundido_com_parte_do_cargo(self):
+        from provas.bancas.fgv import decompor_cabecalho
+        self.assertEqual(decompor_cabecalho(["Técnico em Tipografia - Tipo 2"]), ("Técnico em Tipografia", "2", None))
+        self.assertEqual(decompor_cabecalho(["Professor I - 1 - Turno Manhã"]), ("Professor I", "1", "manha"))
+
+
+class RodapeComPagina(unittest.TestCase):
+    def test_tipo_e_pagina_sao_rodape(self):
+        for linha in ("TIPO 1 – PÁGINA 17 ", "Tipo 2 - Página 3", "TIPO A – PÁGINA 120"):
+            self.assertTrue(legado.eh_cabecalho(linha), linha)
+        self.assertFalse(legado.eh_cabecalho("Tipo de contrato firmado na página 3"))
+
+
+class SiglaDeAreaNoCargo(unittest.TestCase):
+    def test_ti_casa_com_tecnologia_da_informacao_e_vence_o_rotulo_generico(self):
+        capa = _tokens_cargo("ANALISTA JUDICIÁRIO - TECNOLOGIA DA INFORMAÇÃO - ANALISTA DE SISTEMAS")
+        alvo = ["analista-judiciario-tecnologia-da-informacao-analista-de-sistemas-ns-a14"]
+        especifico = pontuar_cargo("Analista Judiciário - Analista de Sistemas (TI)", alvo, capa)
+        generico = pontuar_cargo("Analista Judiciário", alvo, capa)
+        outro = pontuar_cargo("Analista Judiciário - Analista de Negócios (TI)", alvo, capa)
+        self.assertGreater(especifico, generico)
+        self.assertGreater(especifico, outro)

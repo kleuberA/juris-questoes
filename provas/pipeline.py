@@ -223,6 +223,7 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
     for v in db.verificar_cruzado(concurso.id):
         div = f", divergências {v['divergentes']}" if v["divergentes"] else ""
         log(f"  [cruzada] {v['cargo']}: tipos {v['tipos']} -> {v['comuns']} questões em comum{div}")
+    db.limpar_orfas()       # leituras antigas que esta coleta substituiu
     for r in resultados:    # a verificação pode ter curado (ou acusado) cadernos
         if r.relatorio:
             linha = db.con.execute("SELECT qa_status, qa_alertas FROM caderno WHERE id=?",

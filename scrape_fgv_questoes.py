@@ -42,13 +42,22 @@ REGEX_ALTERNATIVA = re.compile(r"^\s*\(([A-E])\)\s*(.*)$")
 REGEX_LIXO = re.compile(r"[-̶\x00-\x08\x0e-\x1f]")
 REGEX_RODAPE = re.compile(r"Tipo\s*\d*\s*\w*\s*\W+\s*P.gina\s*\d+")
 REGEX_SECAO = re.compile(r"\s*Objetiva\s+P\d+")
+# Depois da última questão objetiva vem a prova discursiva/redação, e a última alternativa engolia tudo
+# ("Prova Discursiva", "Questões Discursivas (Geografia)", "QUESTÃO DISCURSIVA", "Questão 1" reiniciando)
+REGEX_FIM_OBJETIVA = re.compile(
+    r"(?i)^\s*(?:prova\s+(?:discursiva|pr[áa]tica|de\s+reda[çc][ãa]o)|quest(?:[õo]es|[ãa]o)\s+discursivas?"
+    r"|discursivas?|reda[çc][ãa]o)\b|^\s*quest[ãa]o\s+0?1\s*$")
+# Bloco de texto de inglês entre duas questões: "READ TEXT I AND ANSWER QUESTIONS 21 TO 30"
+REGEX_LEIA_TEXTO = re.compile(r"(?i)^\s*read\s+text\b")
 REGEX_IMG = re.compile(r"\[\[IMG:([^\]]+)\]\]")
 # Cabeçalho/rodapé conhecidos (além da regra de margem)
 CABECALHOS = ("tribunal de justi", "fgv conhecimento", "juiz substituto", "realiza")
 TOPO_CABECALHO, BASE_RODAPE = 57, 790  # texto/imagem nessas margens é cabeçalho/rodapé
 
 NUMEROS_POR_EXTENSO = {"uma": 1, "duas": 2, "dois": 2, "três": 3, "tres": 3, "quatro": 4,
-                       "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10}
+                       "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10,
+                       "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                       "nine": 9, "ten": 10}
 
 
 # ------------------------------------------------------------- download -----
@@ -196,6 +205,7 @@ def eh_cabecalho(linha):
     return (
         any(s.startswith(c) for c in CABECALHOS)
         or re.fullmatch(r"tipo\s*\d*\s*[-–]?\s*\w*", s) is not None
+        or re.fullmatch(r"tipo\s*\w+\s*[-–—]\s*p[áa]gina\s*\d+", s) is not None    # rodapé "TIPO 1 – PÁGINA 17"
         or not REGEX_LIXO.sub("", s).strip()
     )
 
@@ -530,7 +540,13 @@ def ajustar_por_contexto(questoes):
 
 # -------------------------------------------------------------- questões ----
 def _quantas_questoes(linhas_apoio):
-    m = re.search(r"(?i)(\w+)\s+(?:pr[óo]ximas|seguintes)\s+quest", " ".join(linhas_apoio[:4]))
+    m = re.search(r"(?i)questions?\s+(\d+)\s+(?:to|through|-)\s+(\d+)", " ".join(linhas_apoio[:4]))
+    if m and int(m.group(2)) >= int(m.group(1)):
+        return int(m.group(2)) - int(m.group(1)) + 1
+    m = re.search(r"(?i)(\w+)\s+(?:pr[óo]ximas|seguintes)\s+quest|answer\s+the\s+()(\w+)\s+questions",
+                  " ".join(linhas_apoio[:4]))
+    if m and m.group(3):
+        return NUMEROS_POR_EXTENSO.get(m.group(3).lower()) or 1
     if m:
         n = NUMEROS_POR_EXTENSO.get(m.group(1).lower()) or (int(m.group(1)) if m.group(1).isdigit() else None)
         if n:
@@ -646,6 +662,18 @@ def _tirar_titulo_solto(alternativas):
         alternativas[ultima] = linhas[:-1]
 
 
+def _fim_da_ultima(linhas, ini):
+    """Onde termina a última questão objetiva: antes da prova discursiva/redação, que vem a seguir
+    no mesmo PDF. Só vale depois da alternativa (A) (um "Redação" antes dela é cabeçalho de seção)."""
+    viu_alternativa = False
+    for j in range(ini + 1, len(linhas)):
+        if REGEX_ALTERNATIVA.match(linhas[j]):
+            viu_alternativa = True
+        elif viu_alternativa and REGEX_FIM_OBJETIVA.match(linhas[j]):
+            return j
+    return len(linhas)
+
+
 def parse_questoes(linhas):
     linhas = alternativas_invertidas(linhas)
     inicios, esperado = [], 1
@@ -687,7 +715,7 @@ def parse_questoes(linhas):
             trecho = [l for l in linhas[antes[-1]:inicios[0]] if not eh_cabecalho(l)]
             apoio_pendente = [trecho, _quantas_questoes(trecho)]
     for k, ini in enumerate(inicios):
-        fim = inicios[k + 1] if k + 1 < len(inicios) else len(linhas)
+        fim = inicios[k + 1] if k + 1 < len(inicios) else _fim_da_ultima(linhas, ini)
         enunciado, alternativas, atual, extra = [], {}, None, None
         for idx in range(ini + 1, fim):
             linha = linhas[idx]
@@ -698,8 +726,8 @@ def parse_questoes(linhas):
                 continue
             if alternativas and (re.match(r"\s*Aten[çc][ãa]o\s*:", linha)
                                  or (cabecalho_de_disciplina(linha) and _linha_isolada(linhas, idx))
-                                 or REGEX_SECAO.match(linha)):
-                extra = [linha] if re.match(r"\s*Aten[çc][ãa]o\s*:", linha) else []
+                                 or REGEX_SECAO.match(linha) or REGEX_LEIA_TEXTO.match(linha)):
+                extra = [linha] if (re.match(r"\s*Aten[çc][ãa]o\s*:", linha) or REGEX_LEIA_TEXTO.match(linha)) else []
                 continue
             m = REGEX_ALTERNATIVA.match(linha)
             if m:
@@ -716,7 +744,7 @@ def parse_questoes(linhas):
             apoio_pendente[1] -= 1
         # "Atenção: o texto a seguir refere-se às N próximas questões" no começo do enunciado
         corpo = [l for l in enunciado if not eh_cabecalho(l) or REGEX_IMG.fullmatch(l.strip())]
-        if extra and extra[0].lstrip().startswith("Aten"):
+        if extra and (extra[0].lstrip().startswith("Aten") or REGEX_LEIA_TEXTO.match(extra[0])):
             apoio_pendente = [extra, _quantas_questoes(extra)]
         elif extra is not None:
             apoio_pendente = None

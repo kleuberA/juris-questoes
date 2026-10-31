@@ -105,9 +105,10 @@ class TestImportacao(Base):
 
 class TestExport(Base):
     def test_export_unico_com_todos_os_cargos(self):
-        self.db.importar_caderno(self.cad("Contador", "1"), [q(1, "Comum", A)], {1: GabaritoItem("C")})
-        self.db.importar_caderno(self.cad("Analista", "1"), [q(1, "Comum", A[::-1])], {1: GabaritoItem("C")})
-        self.db.importar_caderno(self.cad("Analista", "2", esperado=9), [q(1, "Outra", B)], {1: GabaritoItem("A")})
+        comum, outra = "Questão comum aos dois cargos", "Questão que só o tipo dois traz"
+        self.db.importar_caderno(self.cad("Contador", "1"), [q(1, comum, A)], {1: GabaritoItem("C")})
+        self.db.importar_caderno(self.cad("Analista", "1"), [q(1, comum, A[::-1])], {1: GabaritoItem("C")})
+        self.db.importar_caderno(self.cad("Analista", "2", esperado=9), [q(1, outra, B)], {1: GabaritoItem("A")})
         saida = Path(self.tmp.name) / "o.jsonl"
         n = self.db.exportar_jsonl(saida)  # o 3º caderno está em 'revisar'
         regs = [json.loads(l) for l in saida.read_text(encoding="utf-8").splitlines()]

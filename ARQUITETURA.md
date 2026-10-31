@@ -499,3 +499,24 @@ Agora: vocabulário fechado de 60 disciplinas (tabela `disciplina`, com `grupo`)
 Export: `disciplina` ganhou `nome`, `grupo`, `status`, `confianca`, `origem`, `motivos`, `alternativa`; cada aplicação ganhou `data_aplicacao`.
 
 Limites: classificar a subárea quando o PDF não traz cabeçalho (provas de juiz, OAB) exige entender o enunciado; palavra-chave não chega lá com confiança. O caminho para reduzir a fila `revisar` é um classificador por modelo de linguagem restrito ao vocabulário fechado, validado contra as questões `ok` (que servem de gabarito).
+
+## 12. Por que havia tantas questões "com defeito" (2026-10-31)
+
+Revisando a coleta de 2026, o usuário notou que quase toda questão marcada como defeituosa estava certa, e que o gabarito traz o cargo e o tipo no título da tabela. Medimos: das 6 que ele revisou, 5 eram falso positivo. As causas, todas corrigidas:
+
+| Causa | Efeito | Correção |
+|---|---|---|
+| **Gabarito definitivo de 2026 em formato novo** (`Cargo - 1 - Turno Manhã`, respostas intercaladas `1 A 2 C`; cabeçalho às vezes quebrado em 2 linhas). O leitor só entendia `PROVA TIPO 1` com respostas em blocos | 138 cadernos só com o preliminar e 242 aplicações sem resposta | `secoes_do_gabarito` (`bancas/fgv.py`): lê os dois layouts, separa cargo/tipo/turno; o turno da capa (`NÍVEL SUPERIOR – TARDE`) desempata cargo+tipo iguais. Resultado: definitivo em 2026 de 58 para 190 cadernos; sem resposta, 242 para 5. 294 de 296 cadernos conferem com o gravado |
+| **Última questão objetiva engolindo a prova discursiva** (`Prova Discursiva`, `Questões Discursivas`, `QUESTÃO DISCURSIVA`, `REDAÇÃO`, `Questão 1` reiniciando): alternativa E de até 14 mil caracteres | 68 dos 92 casos de alternativa gigante | `_fim_da_ultima` (`scrape_fgv_questoes.py`): corta antes desses títulos, só depois da alternativa (A), para não confundir com cabeçalho de seção |
+| **Bloco `READ TEXT` entre questões de inglês** caía na alternativa da questão anterior | alternativa gigante e a questão seguinte sem texto de apoio | vira `texto_apoio` das N questões seguintes (`QUESTIONS 21 TO 30`) |
+| **Sigla no rótulo do gabarito** (`Analista de Sistemas (TI)` x capa `Tecnologia da Informação`) | o rótulo genérico `Analista Judiciário` ganhava e entregava as respostas de outro cargo (TJRJ) | `SIGLAS_AREA`: TI, TIC e RH expandem antes de comparar |
+| **Resposta guardada vinda do preliminar** | o definitivo, que corrige respostas após recursos, acusava "gabarito diverge" em todos os cadernos que dividem a questão (6 questões geraram 61 cadernos em revisar) | `_apoiada_por_definitivo`: se a guardada só tem apoio de preliminar, o definitivo a substitui. Dois definitivos que discordam ainda alertam |
+| **Motivo `gabarito` pegajoso** (só saía por revisão manual) | 37 questões marcadas por leituras antigas e já consistentes | `curar_gabaritos`: sai sozinho quando todas as aplicações concordam com a resposta guardada. Questão corrigida à mão não é tocada |
+| **Checagem de "alternativas repetidas" usava texto normalizado** (apaga sinais) | `1.` e `-1.`, `y = 0` e `y ≠ 0` contavam como iguais | só texto idêntico conta |
+| **Rodapé `TIPO 1 – PÁGINA N`** vazava no texto (ENAM) sem marca de revisão | 29 defeitos silenciosos | `eh_cabecalho` reconhece o rodapé |
+| **Enunciado quase vazio** sem figura passava como ok | defeito silencioso | motivo `enunciado`: só a questão sai do export padrão, não o caderno |
+| **Leituras antigas ficavam órfãs** a cada recoleta | 281 questões sem caderno sujando auditor e contagens | `limpar_orfas` (roda ao fim de todo `coletar`): preserva as removidas e as corrigidas por você |
+
+**Resultado medido (FGV):** questões em `revisar` de 194 (1,6%) para 44 (0,4%); em 2026, de 250 para 57. Os 22 cadernos que sobram em `revisar` são, quase todos, limites reais: alternativas desenhadas como figura (TCE-BA q.64, ALERJ q.79, PC-PI q.14), PDF sem camada de texto (IBGE, FAMEMA), questão faltando (SJC História), e as duas reaplicações da NAV Brasil, que têm gabarito próprio.
+
+Conferência dos parsers: `python -m provas regressao` mostrou só 7 cadernos antigos alterados, todos nos casos corrigidos (última questão e blocos de inglês). Para refazer a coleta de um concurso: `python -m provas coletar fgv --concurso <slug>`; de um ano inteiro: `python -m provas buscar fgv --ano 2026 --refazer`.
