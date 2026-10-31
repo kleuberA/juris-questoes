@@ -9,7 +9,7 @@ Escuta só em 127.0.0.1; os POSTs exigem JSON (o navegador não os envia de outr
 import json
 import sqlite3
 
-from . import correcao
+from . import correcao, pagina
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -75,7 +75,47 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
                     return self._json(correcao.corrigidas(con))
                 finally:
                     con.close()
+            if self.path.split("?")[0] in ("/api/localizar", "/api/pagina", "/api/pdf"):
+                return self._pdf()
             return super().do_GET()
+
+        def _pdf(self):
+            """Página da questão no PDF em cache (ver provas/pagina.py)."""
+            import pymupdf
+            from urllib.parse import parse_qs, urlparse
+            url = urlparse(self.path)
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            try:
+                cad = int(q.get("cad", ""))
+            except ValueError:
+                return self._json({"erro": "cad inválido"}, 400)
+            con = abrir()
+            try:
+                caminho = pagina.pdf_local(con, cad, caminho_db.parent)
+                if caminho is None:
+                    return self._json({"erro": "PDF deste caderno não está no cache local"}, 404)
+                if url.path == "/api/pdf":
+                    return self._bytes(caminho.read_bytes(), "application/pdf")
+                with pymupdf.open(str(caminho)) as doc:
+                    if url.path == "/api/localizar":
+                        n = int(q.get("n", "0") or 0)
+                        return self._json(pagina.localizar(doc, n, *pagina.dados_da_questao(con, cad, n)))
+                    hl = [float(x) for x in q["hl"].split(",")] if q.get("hl") else None
+                    return self._bytes(pagina.png_da_pagina(doc, int(q.get("pg", "0") or 0),
+                                                            hl if hl and len(hl) == 4 else None), "image/png")
+            except (ValueError, RuntimeError) as exc:
+                return self._json({"erro": f"{type(exc).__name__}: {exc}"}, 422)
+            finally:
+                con.close()
+
+        def _bytes(self, corpo, tipo):
+            self.send_response(200)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Disposition", "inline")      # abre no navegador, não baixa
+            self.send_header("Content-Length", str(len(corpo)))
+            self.send_header("Cache-Control", "max-age=3600")
+            self.end_headers()
+            self.wfile.write(corpo)
 
         def do_POST(self):
             if not self._host_ok():

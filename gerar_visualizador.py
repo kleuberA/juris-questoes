@@ -34,6 +34,7 @@ def aplicacao(a):
     return {**a, "banca": bancas.get(banca_id, banca_id.upper()), "banca_id": banca_id,
             "exame": conc.get("nome"), "ano": conc.get("ano"), "orgao": conc.get("orgao"),
             "esfera": conc.get("esfera"), "pagina": conc.get("url_pagina"), "edital": conc.get("url_edital"),
+            "caderno_id": cad.get("id"),
             **{k: cad.get(k) for k in CAMPOS_CAD}}
 
 
@@ -107,6 +108,12 @@ button.perigo{border-color:var(--warn);color:var(--warn)}button.rm{font-size:12p
 .q.corrigida{border-left:6px solid var(--ok)}
 .aviso-def{background:#fef3f2;border:1px solid #fda29b;color:#912018;border-radius:8px;padding:8px 12px;margin:0 0 12px;font-size:13px}
 @media(prefers-color-scheme:dark){.aviso-def{background:#3b1a17;border-color:#7a2e26;color:#fda29b}}
+.pdfv{border:1px solid var(--bd);border-radius:8px;margin:0 0 12px;overflow:hidden}
+.pdfbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--bd);font-size:13px}
+.pdfbar a{margin-left:auto}
+.pdfv .pdfimg{max-height:80vh;overflow:auto;background:#fff}
+.pdfv img{display:block;width:100%;height:auto}
+.pdfv .info{padding:10px;font-size:13px}
 .aviso-def ul{margin:4px 0 6px 18px;padding:0}.aviso-def .acoes{display:flex;gap:8px;flex-wrap:wrap}
 .tag.d{background:#d92d20;color:#fff;border-color:transparent;font-weight:600}.tag.ok{background:var(--okbg);color:var(--ok);border-color:transparent}
 button.prim{background:var(--ac);color:#fff;border-color:transparent}
@@ -133,6 +140,27 @@ mark{background:#ffe58a;color:#000;border-radius:3px}
 <main><p class="info" id="info"></p><div id="lista"></div><div class="pg"><button id="ant">← Anterior</button><span id="pag"></span><button id="prox">Próxima →</button></div></main>
 <script>
 const DADOS=__DADOS__;
+/* ---- página do PDF ao lado da questão (servidor local; o PDF vem do cache, sem baixar) ---- */
+const PDFV={};          // id da questão -> {cad, n, pg, total, rect, carregando, erro}
+async function alternarPdf(id){
+  if(PDFV[id]){delete PDFV[id];render(true);return}
+  const q=DADOS.find(x=>x.id===id),a=A(q);
+  PDFV[id]={cad:a.caderno_id,n:a.numero,pg:0,total:1,rect:null,carregando:true};render(true);
+  try{const r=await fetch(`/api/localizar?cad=${a.caderno_id}&n=${a.numero}`);const j=await r.json();
+    if(!r.ok)throw new Error(j.erro||r.status);
+    Object.assign(PDFV[id],{pg:j.pagina,achada:j.pagina,total:j.total,rect:j.rect,carregando:false})}
+  catch(e){if(PDFV[id])Object.assign(PDFV[id],{carregando:false,erro:String(e.message||e)})}
+  render(true)}
+function painelPdf(q){
+  const v=PDFV[q.id];if(!v)return "";
+  if(v.carregando)return `<div class="pdfv"><div class="info">Localizando a questão no PDF…</div></div>`;
+  if(v.erro)return `<div class="pdfv"><div class="info">Não deu para abrir o PDF: ${esc(v.erro)}</div></div>`;
+  const hl=v.rect&&v.pg===v.achada?"&hl="+v.rect.join(","):"";
+  const aviso=v.rect?"":` · <b>questão não localizada automaticamente</b>, navegue pelas páginas`;
+  return `<div class="pdfv"><div class="pdfbar"><button data-q="${esc(q.id)}" data-pdfpg="-1" ${v.pg?"":"disabled"}>‹</button>
+    Página ${v.pg+1} de ${v.total}<button data-q="${esc(q.id)}" data-pdfpg="1" ${v.pg<v.total-1?"":"disabled"}>›</button>${aviso}
+    <a href="/api/pdf?cad=${v.cad}#page=${v.pg+1}" target="_blank" rel="noopener">Abrir PDF inteiro</a></div>
+    <div class="pdfimg"><img loading="lazy" src="/api/pagina?cad=${v.cad}&pg=${v.pg}${hl}" alt="página ${v.pg+1} do caderno"></div></div>`}
 const POR=25;let pagina=0,vis=[];
 const $=i=>document.getElementById(i);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -240,7 +268,7 @@ function cabecalho(a,q,ocultar){
     ${it("Concurso",link2(a.pagina,esc(a.exame)))}${it("Cargo",!UNICO(a.cargo)&&esc(a.cargo))}${it("Disciplina",disc)}
     ${it("Fase",esc(a.fase))}${it("Caderno","Tipo "+esc(a.tipo))}${it("Aplicação",fd(a.data_aplicacao))}${it("Nº na prova",a.numero)}
     <div><span>Gabarito:</span> <b>${esc(a.gabarito_situacao||"—")}</b> ${link2(a.url_gabarito,"(PDF)")}</div>
-    <div><span>Arquivo:</span> ${link2(a.url_prova,"caderno em PDF")}${a.edital?" · "+link2(a.edital,"edital"):""}</div></div>`;
+    <div><span>Arquivo:</span> ${servidor&&a.caderno_id?`<a href="/api/pdf?cad=${a.caderno_id}" target="_blank" rel="noopener">caderno em PDF</a> · ${link2(a.url_prova,"original no site")}`:link2(a.url_prova,"caderno em PDF")}${a.edital?" · "+link2(a.edital,"edital"):""}</div></div>`;
 }
 const linha=(k,v)=>v===null||v===undefined||v===""?`<tr><td>${k}</td><td style="color:var(--mut)">—</td></tr>`:`<tr><td>${k}</td><td>${v}</td></tr>`;
 function meta(q){
@@ -314,11 +342,12 @@ function render(manter){
     const rem=REM[q.id]!==undefined,cor=COR[q.id]!==undefined,defs=q.d||[],editando=!!EDIT[q.id];
     const btn=servidor?`<button class="rm${rem?"":" perigo"}" data-id="${esc(q.id)}" data-acao="${rem?"restaurar":"remover"}">${rem?"Restaurar":"Remover"}</button>`:"";
     const btnEd=servidor&&!editando?`<button class="rm" data-ed="${esc(q.id)}">Editar</button>`:"";
+    const btnPdf=servidor&&a0.caderno_id?`<button class="rm" data-pdf="${esc(q.id)}">${PDFV[q.id]?"Fechar PDF":"Ver no PDF"}</button>`:"";
     const tagDef=defs.length?'<span class="tag d">⚠ defeito</span>':(cor?'<span class="tag ok">corrigida por você</span>':"");
-    const topo=`<div class="qh"><div class="qt"><span class="qn">Q${a0.numero}</span><span class="qid">${esc(a0.banca)} · ${a0.ano||"?"}</span><span class="qd">id ${esc(q.id)}</span>${tagDef}${cor&&defs.length?'<span class="tag ok">corrigida</span>':""}${jT}${st}${qaT}${!ocultar&&q.ok?`<span class="tag">resposta: ${esc(q.ok)}</span>`:""}${rem?'<span class="tag w">removida</span>':""}<span style="margin-left:auto;display:flex;gap:6px">${btnEd}${btn}</span></div>
+    const topo=`<div class="qh"><div class="qt"><span class="qn">Q${a0.numero}</span><span class="qid">${esc(a0.banca)} · ${a0.ano||"?"}</span><span class="qd">id ${esc(q.id)}</span>${tagDef}${cor&&defs.length?'<span class="tag ok">corrigida</span>':""}${jT}${st}${qaT}${!ocultar&&q.ok?`<span class="tag">resposta: ${esc(q.ok)}</span>`:""}${rem?'<span class="tag w">removida</span>':""}<span style="margin-left:auto;display:flex;gap:6px">${btnPdf}${btnEd}${btn}</span></div>
       ${cabecalho(a0,q,ocultar)}${lista?`<div class="also">Também aparece em: ${lista}</div>`:""}</div>`;
     const banner=defs.length&&!editando?`<div class="aviso-def"><b>⚠ Esta questão tem ${defs.length} problema(s):</b><ul>${defs.map(m=>`<li>${esc(m)}</li>`).join("")}</ul>
-      <div>Confira com o PDF do caderno (link “caderno em PDF” acima).</div>
+      <div>Confira com a página do PDF (botão “Ver no PDF”).</div>
       ${servidor?`<div class="acoes" style="margin-top:8px"><button class="prim" data-ed="${esc(q.id)}">Corrigir…</button><button data-certa="${esc(q.id)}">Está certa — marcar como revisada</button></div>`:""}</div>`:"";
     let corpo;
     if(editando){corpo=editorHtml(q)}
@@ -330,7 +359,7 @@ function render(manter){
       const imgs=soltas.length?`<div class="imgs">${soltas.map(i=>`<img loading="lazy" src="data/raw/${esc(i)}" alt="imagem da questão">`).join("")}</div>`:"";
       corpo=`${apoioH}${imgs}<p class="en">${enH}</p>${altsH}`;
     }
-    return `<article class="q${rem?" removida":""}${defs.length?" defeito":cor?" corrigida":""}">${topo}${banner}${corpo}${meta(q)}</article>`}).join("")||'<p class="info">Nenhuma questão encontrada.</p>';
+    return `<article class="q${rem?" removida":""}${defs.length?" defeito":cor?" corrigida":""}">${topo}${banner}${painelPdf(q)}${corpo}${meta(q)}</article>`}).join("")||'<p class="info">Nenhuma questão encontrada.</p>';
   const lote=$("lote"),modoRest=$("sit").value==="removidas";
   lote.textContent=(modoRest?"Restaurar":"Remover")+" todas as filtradas ("+vis.length+")";
   lote.disabled=!servidor||!vis.length;lote.className=modoRest?"":"perigo";
@@ -346,7 +375,9 @@ $("abrir").onchange=render;$("ocultar").onchange=render;
 $("ant").onclick=()=>{pagina--;render()};$("prox").onclick=()=>{pagina++;render()};
 $("lista").addEventListener("click",e=>{
   const t=e.target,box=t.closest(".ed");
-  const ed=t.closest("[data-ed]");if(ed){EDIT[ed.dataset.ed]=true;render(true);return}
+  const bp=t.closest("[data-pdf]");if(bp){alternarPdf(bp.dataset.pdf);return}
+  const pp=t.closest("[data-pdfpg]");if(pp){const v=PDFV[pp.dataset.q];v.pg=Math.max(0,Math.min(v.total-1,v.pg+Number(pp.dataset.pdfpg)));render(true);return}
+  const ed=t.closest("[data-ed]");if(ed){EDIT[ed.dataset.ed]=true;if(!PDFV[ed.dataset.ed])alternarPdf(ed.dataset.ed);render(true);return}
   const certa=t.closest("[data-certa]");
   if(certa){                                      // revisei e está certa: grava a questão como está
     const q=DADOS.find(x=>x.id===certa.dataset.certa);
