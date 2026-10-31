@@ -459,3 +459,43 @@ Auditoria dos dados reais (FGV: 23 concursos; OAB: 47 exames) com **verificaçã
 - Alternativas **desenhadas** (fluxogramas, TCE-BA q.64) ou em **fonte de símbolos** (SEE-PE matemática): não há texto. Ficam em `revisar` com o alerta; a saída correta é guardar o recorte da página como imagem.
 - Questão com **quadro** no lugar das alternativas (PrefSJC q.59).
 - CI: `.github/workflows/ci.yml` roda lint (ruff) e os testes a cada push.
+
+## 11. Busca por ano e disciplina confiável (2026-10-31)
+
+### Busca por ano
+
+```bash
+.venv/Scripts/python.exe -m provas buscar fgv --ano 2026 --listar   # só mostra o que achou
+.venv/Scripts/python.exe -m provas buscar fgv --ano 2026            # coleta: todos os concursos, cargos, questões e gabaritos
+.venv/Scripts/python.exe -m provas exportar --ano 2026 --out data/fgv_2026.jsonl
+```
+
+- **Vale para qualquer banca com adapter**, exceto a OAB (`busca_por_ano = False`: exame unificado, coleta-se por exame).
+- **O ano vem da data de aplicação de cada prova** (o `<time>` do bloco da página), não do nome. O nome engana nos dois sentidos: `dnit23`, `tjgo2025` e `psutjrs25` tiveram prova em 2026; a página do CPNU 2 está cheia de editais de 2026, mas as provas foram em 2025. O nome só descarta de antemão o que é antigo demais (`busca.candidato`: de ano−4 a ano+1; ano desconhecido sempre é conferido).
+- Dentro de um concurso, só entram os cadernos aplicados no ano (`Politica.ano`); caderno sem data passa.
+- O site da FGV tem duas abas, e **quase todos os concursos do ano corrente estão em "Em andamento"** (o adapter só lia "Realizados"). Concursos fora de `/concursos/` (`/exames/cfc/2026.3`, `/processoseletivo/inb2026`) ganham slug com o caminho (`exames__cfc__2026.3`): o último trecho sozinho colidia (`2026.1` existe no CFC e no EQT).
+- Reexecutar é incremental: pula o concurso já no banco **com gabarito definitivo**; quem ainda está sem gabarito ou só com o preliminar é revisitado (a banca publica o definitivo semanas depois). `--refazer` força tudo.
+- Concurso do ano cuja prova ainda não saiu aparece no relatório como `--` ("nenhuma prova objetiva publicada"), em vez de sumir.
+
+Medido em 31/10/2026: 384 concursos no site, 315 conferidos, **42 com prova em 2026** e 16 de 2026 ainda sem prova publicada.
+
+### Disciplina (`provas/enrich/disciplinas.py`)
+
+Antes: `disciplina_raw` era o cabeçalho cru do PDF, e `disciplina_id` estava vazio em 100% das questões. Auditoria dos dados reais mostrou que o cabeçalho, sozinho, **erra em blocos inteiros**: quando o parser não lê o título da seção seguinte, o anterior "vaza" (201 questões de saúde sob "Raciocínio Lógico" em Nova Iguaçu; 84 de agropecuária sob "Direito Constitucional" na ADAB; CPC sob "Direito da Criança" no CSJT).
+
+Agora: vocabulário fechado de 60 disciplinas (tabela `disciplina`, com `grupo`), e uma decisão por questão em `questao_disciplina` com `status` (`ok`|`revisar`), `confianca`, `origem`, `motivos` e `alternativa` (2ª opção, para quem revisa). Roda sozinho depois de `buscar`, `coletar` e `coletar-lote`; manual: `classificar-disciplinas [--refazer]`.
+
+| Origem | Quando é `ok` |
+|---|---|
+| `cabecalho` | rótulo canonizado (caixa, acento, "Noções de", rótulo cortado na quebra de linha) **e** confirmado pelo texto; texto neutro só se a questão está entre confirmadas do mesmo bloco ou colada a uma. Bloco ≥ 6 questões com < 40% confirmadas é suspeito inteiro. Texto forte de outro grupo derruba o cabeçalho (vira `revisar`, com o cabeçalho em `alternativa`). |
+| `cabecalho+conteudo` | rótulo composto ("Direito Civil e Processual Civil") e o texto desempata com folga |
+| `cargo` | "Conhecimentos Específicos" de cargo de área única ("Professor de Biologia") **e** o texto confirma |
+| `vizinhas` | até 3 questões indecisas entre duas âncoras `ok` da mesma disciplina, sem texto contrário |
+
+**O texto sozinho nunca dá `ok`.** Medido nas 819 questões com cabeçalho conferido: o vocabulário acerta ~62% da disciplina exata (87% do grupo) e a lei citada, 42% (Administração cita a Lei 14.133; Legislação Educacional cita o ECA). Sem cabeçalho/cargo, a questão fica `revisar` com a sugestão do texto. Cargos jurídicos e policiais (Juiz, Procurador, Cabo PM) dizem que é Direito, mas não a subárea: também `revisar`.
+
+**Resultado medido** (banco anterior à coleta de 2026): FGV 1.545 `ok`; conferência manual de 60 sorteadas entre as `ok`: **57 certas (~95%)**; os 3 erros são vizinhos de área (Luckesi/avaliação sob "Legislação Educacional" é Pedagogia). A versão anterior desta mesma lógica, que aceitava cabeçalho com texto neutro, dava 47/60 (78%): por isso a regra de confirmação. OAB: tudo `revisar` (o PDF da OAB não tem cabeçalho de disciplina).
+
+Export: `disciplina` ganhou `nome`, `grupo`, `status`, `confianca`, `origem`, `motivos`, `alternativa`; cada aplicação ganhou `data_aplicacao`.
+
+Limites: classificar a subárea quando o PDF não traz cabeçalho (provas de juiz, OAB) exige entender o enunciado; palavra-chave não chega lá com confiança. O caminho para reduzir a fila `revisar` é um classificador por modelo de linguagem restrito ao vocabulário fechado, validado contra as questões `ok` (que servem de gabarito).

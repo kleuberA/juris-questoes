@@ -43,6 +43,7 @@ class CadernoLido:
 class BancaAdapter(ABC):
     id: str
     nome: str
+    busca_por_ano = True             # participa de `buscar --ano` (todos os concursos aplicados no ano)
 
     @abstractmethod
     def listar_concursos(self, cliente: Cliente) -> list[ConcursoRef]: ...

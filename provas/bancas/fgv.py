@@ -12,6 +12,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
+import requests
 from bs4 import BeautifulSoup
 
 from ..core.http import Cliente
@@ -19,7 +20,10 @@ from ..core.models import GabaritoItem, QuestaoLida
 from ..core.normalize import normalizar
 from .base import BancaAdapter, CadernoLido, ConcursoRef, Documento
 
-URL_CONCURSOS = "https://conhecimento.fgv.br/concursos"
+RAIZ = "https://conhecimento.fgv.br"
+URL_CONCURSOS = f"{RAIZ}/concursos"
+ABAS = {"andamento": "#tab-text-127-content .view-concursos-em-andamento",
+        "realizados": "#tab-text-129-content .view-concursos-realizados"}
 REGEX_TIPO_ROTULO = re.compile(r"^\s*tipo\s*0*(\w+)\s*$", re.I)
 REGEX_TIPO_ARQUIVO = re.compile(r"tipo[\s_\-]*0*([a-z0-9]+?)(?:[\s_\-.]|$)", re.I)
 REGEX_NIVEL = re.compile(r"(?i)\bn[íi]vel\s+(superior|m[ée]dio|fundamental|t[ée]cnico)\b")
@@ -35,6 +39,20 @@ def _sem_acento(t):
 def _nivel(texto):
     m = REGEX_NIVEL.search(texto or "")
     return NIVEIS[_sem_acento(m.group(1))] if m else None
+
+
+def slug_da_url(url):
+    """'/concursos/tjpb26' -> 'tjpb26'; fora de /concursos/ o caminho inteiro, com '__' no lugar
+    de '/' ('/exames/cfc/2026.3' -> 'exames__cfc__2026.3'): o último trecho sozinho colide
+    ('2026.1' existe no CFC e no EQT)."""
+    partes = urlparse(url).path.strip("/").split("/")
+    if len(partes) == 2 and partes[0] == "concursos":
+        return partes[1]
+    return "__".join(partes) if len(partes) > 1 else partes[0]
+
+
+def url_do_slug(slug):
+    return f"{RAIZ}/{slug.replace('__', '/')}" if "__" in slug else f"{URL_CONCURSOS}/{slug}"
 
 
 # ------------------------------------------------------------ página HTML ---
@@ -254,24 +272,29 @@ class Fgv(BancaAdapter):
     nome = "FGV"
 
     def listar_concursos(self, cliente: Cliente):
+        """Abas "Em andamento" e "Realizados". Concurso com prova já aplicada e gabarito publicado
+        continua em "Em andamento" até a homologação (é onde estão quase todos os do ano corrente)."""
         soup = BeautifulSoup(cliente.get(URL_CONCURSOS).text, "html.parser")
-        ultima = self._ultima_pagina(soup)
-        refs = []
+        if soup.select_one(ABAS["realizados"]) is None:
+            raise RuntimeError("Aba Realizados da FGV não encontrada; o HTML do site mudou.")
+        ultima = max(self._ultima_pagina(soup, aba) for aba in ABAS.values())
+        refs, vistos = [], set()
         for pagina in range(ultima + 1):
             if pagina:
                 soup = BeautifulSoup(cliente.get(f"{URL_CONCURSOS}?page={pagina}").text, "html.parser")
-            aba = soup.select_one("#tab-text-129-content .view-concursos-realizados")
-            if aba is None:
-                raise RuntimeError("Aba Realizados da FGV não encontrada; o HTML do site mudou.")
-            for a in aba.select(".view-content .views-row a[href]"):
-                url = urljoin(URL_CONCURSOS, a["href"])
-                refs.append(ConcursoRef(urlparse(url).path.rstrip("/").rsplit("/", 1)[-1],
-                                        " ".join(a.get_text(" ", strip=True).split()), url))
+            for seletor in ABAS.values():
+                aba = soup.select_one(seletor)
+                for a in (aba.select(".view-content .views-row a[href]") if aba else []):
+                    url = urljoin(URL_CONCURSOS, a["href"]).split("#", 1)[0].split("?", 1)[0].rstrip("/")
+                    if url in vistos or urlparse(url).netloc != urlparse(URL_CONCURSOS).netloc:
+                        continue
+                    vistos.add(url)
+                    refs.append(ConcursoRef(slug_da_url(url), " ".join(a.get_text(" ", strip=True).split()), url))
         return refs
 
     @staticmethod
-    def _ultima_pagina(soup):
-        aba = soup.select_one("#tab-text-129-content .view-concursos-realizados")
+    def _ultima_pagina(soup, seletor):
+        aba = soup.select_one(seletor)
         paginas = [0]
         for a in (aba.select(".pager a[href]") if aba else []):
             v = parse_qs(urlparse(a["href"]).query).get("page", [])
@@ -280,9 +303,15 @@ class Fgv(BancaAdapter):
         return max(paginas)
 
     def obter_concurso(self, cliente, slug):
-        url = f"{URL_CONCURSOS}/{slug}"
-        soup = BeautifulSoup(cliente.get(url).text, "html.parser")
-        h1 = soup.find("h1")
+        url = url_do_slug(slug)
+        try:
+            html = cliente.get(url).text
+        except requests.HTTPError as exc:     # 'cpnu2': página na raiz do site, não em /concursos/
+            if "__" in slug or exc.response is None or exc.response.status_code != 404:
+                raise
+            url = f"{RAIZ}/{slug}"
+            html = cliente.get(url).text
+        h1 = BeautifulSoup(html, "html.parser").find("h1")
         return ConcursoRef(slug, " ".join(h1.get_text(" ", strip=True).split()) if h1 else slug, url)
 
     def listar_documentos(self, cliente, ref):

@@ -22,6 +22,7 @@ class Politica:
     tipo: str | None = None          # força um tipo específico
     cargos: tuple = ()               # filtro por trecho do nome; vazio = todos
     gabarito: str = "definitivo"     # 'definitivo' (cai para preliminar, marcado) | 'preliminar'
+    ano: int | None = None           # só cadernos aplicados neste ano (os sem data passam)
 
 
 @dataclass
@@ -113,6 +114,8 @@ def selecionar(docs, politica):
     grupos = {}
     for d in docs:
         if d.tipo_doc != "prova_objetiva" or d.fase not in politica.fases:
+            continue
+        if politica.ano and d.data and d.data.year != politica.ano:
             continue
         cargo = d.cargo or CARGO_UNICO
         if politica.cargos and not any(normalizar(c) in normalizar(cargo) for c in politica.cargos):

@@ -22,3 +22,4 @@ ignore = ["E741", "B905"]     # nomes curtos (l) e zip sem strict são idiomáti
 [tool.ruff.lint.per-file-ignores]
 "scrape_*.py" = ["E501"]      # scripts originais, em migração para provas/
 "tests/*" = ["E501"]
+"provas/enrich/disciplinas.py" = ["E501"]   # tabela de vocabulário: um regex por linha lógica

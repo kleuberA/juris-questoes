@@ -57,6 +57,7 @@ def separar_aplicacoes(docs):
 class Oab(BancaAdapter):
     id = "oab"
     nome = "OAB"
+    busca_por_ano = False          # exame unificado: coleta-se por exame (coletar oab --concurso)
 
     def listar_concursos(self, cliente):
         html = cliente.get(PAGINA.format(0)).text

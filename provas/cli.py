@@ -3,12 +3,14 @@
     python -m provas listar fgv --concurso cgmrj23    # documentos classificados
     python -m provas coletar fgv --concurso cgmrj23 [--cargo contador] [--tipo 1] [--todos-tipos]
     python -m provas coletar oab --concurso 13415
+    python -m provas buscar fgv --ano 2026 [--listar] [--refazer]   # todas as provas aplicadas no ano (não vale p/ OAB)
     python -m provas coletar-lote fgv oab -n 10 [--anos 2021-2024] [--aleatorio --seed 1] [--refazer]
     python -m provas exportar --out data/questoes.jsonl [--incluir-revisar] [--so-juridicas | --juridicas-e-duvidosas]
     python -m provas visualizar [--porta 8765]        # navegar, remover questões/disciplinas (salvo no banco)
     python -m provas auditar                          # defeitos nos dados, por banca (rode após a 1ª coleta de uma fonte nova)
     python -m provas regressao [--atualizar]          # reparseia os PDFs em cache e compara com a linha de base
     python -m provas classificar-juridica [--refazer]  # marca o que é legislação (roda sozinho após coletar)
+    python -m provas classificar-disciplinas [--refazer]  # disciplina de cada questão, com confiança (idem)
     python -m provas verificar                        # confere os tipos de cada cargo entre si
     python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
 """
@@ -18,6 +20,7 @@ from pathlib import Path
 
 from .bancas import adapter as obter_adapter
 from .core.db import Banco
+from .enrich.disciplinas import classificar_banco as classificar_disciplinas
 from .enrich.juridica import classificar_banco
 from .core.http import Cliente
 from .legado import semear_cache
@@ -62,6 +65,17 @@ def main(argv=None):
     s.add_argument("--gabarito", choices=["definitivo", "preliminar"], default="definitivo")
     s.add_argument("--delay", type=float, default=1.5)
 
+    s = sub.add_parser("buscar", help="coleta as provas objetivas aplicadas num ano (todos os concursos e cargos)")
+    s.add_argument("bancas", nargs="+", help="ex.: fgv (a OAB não participa: use coletar oab --concurso)")
+    s.add_argument("--ano", type=int, required=True)
+    s.add_argument("--listar", action="store_true", help="só mostra os concursos achados, sem baixar provas")
+    s.add_argument("--refazer", action="store_true",
+                   help="recoleta também os concursos já no banco com gabarito definitivo")
+    s.add_argument("--cargo", action="append", default=[], help="filtra por trecho do nome (repetível)")
+    s.add_argument("--todos-tipos", action="store_true")
+    s.add_argument("--gabarito", choices=["definitivo", "preliminar"], default="definitivo")
+    s.add_argument("--delay", type=float, default=1.5)
+
     sub.add_parser("verificar")
 
     s = sub.add_parser("importar-legado")
@@ -75,6 +89,7 @@ def main(argv=None):
     s.add_argument("--juridicas-e-duvidosas", action="store_true", help="legislação + as que pedem revisão")
 
     s.add_argument("--incluir-removidas", action="store_true", help="inclui as questões que você removeu no visualizador")
+    s.add_argument("--ano", type=int, help="só questões aplicadas neste ano")
 
     s = sub.add_parser("visualizar", help="abre o visualizador (com remoção de questões) em http://127.0.0.1:<porta>")
     s.add_argument("--porta", type=int, default=8765)
@@ -86,6 +101,9 @@ def main(argv=None):
     s.add_argument("--base", default="tests/baseline/questoes.json")
 
     s = sub.add_parser("classificar-juridica", help="marca cada questão como sim/revisar/nao quanto a ser de legislação")
+    s.add_argument("--refazer", action="store_true", help="reclassifica também as já classificadas")
+
+    s = sub.add_parser("classificar-disciplinas", help="disciplina de cada questão (ok/revisar, com confiança e motivo)")
     s.add_argument("--refazer", action="store_true", help="reclassifica também as já classificadas")
     args = ap.parse_args(argv)
 
@@ -131,6 +149,22 @@ def main(argv=None):
             imprimir_relatorio(resumos)
             db.con.commit()
             print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
+            print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
+        elif args.cmd == "buscar":
+            from .busca import buscar_ano
+            bancas = [obter_adapter(b) for b in args.bancas]
+            fora = [b.id for b in bancas if not b.busca_por_ano]
+            if fora:
+                raise SystemExit(f"{', '.join(fora)}: fora da busca por ano (use coletar <banca> --concurso).")
+            pol = Politica(todos_tipos=args.todos_tipos, cargos=tuple(args.cargo), gabarito=args.gabarito)
+            cliente, resumos = Cliente(delay=args.delay), []
+            for b in bancas:
+                resumos += buscar_ano(b, db, data, args.ano, pol, cliente, args.refazer, args.listar)
+            imprimir_relatorio(resumos)
+            if not args.listar:
+                db.con.commit()
+                print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
+                print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
         elif args.cmd == "verificar":
             for v in db.verificar_cruzado():
                 print(f"{v['concurso']} | {v['cargo']} | tipos {v['tipos']}: {v['comuns']} em comum, "
@@ -160,10 +194,13 @@ def main(argv=None):
             return 1 if executar(data, args.base, args.atualizar) else 0
         elif args.cmd == "classificar-juridica":
             print(classificar_banco(data / "provas.db", refazer=args.refazer))
+        elif args.cmd == "classificar-disciplinas":
+            db.con.commit()
+            print(classificar_disciplinas(data / "provas.db", refazer=args.refazer))
         else:
             out = Path(args.out) if args.out else data / "questoes.jsonl"
             filtro = "sim+revisar" if args.juridicas_e_duvidosas else "sim" if args.so_juridicas else None
-            n = db.exportar_jsonl(out, args.incluir_revisar, filtro, args.incluir_removidas)
+            n = db.exportar_jsonl(out, args.incluir_revisar, filtro, args.incluir_removidas, args.ano)
             print(f"{n} questões em {out.resolve()}")
     finally:
         db.fechar()

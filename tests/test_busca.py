@@ -1,0 +1,112 @@
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+from provas.bancas.base import BancaAdapter, ConcursoRef, Documento
+from provas.bancas.fgv import slug_da_url, url_do_slug
+from provas.bancas.oab import Oab
+from provas.busca import buscar_ano, candidato, classificar_concurso, pendente
+from provas.core.db import Banco
+from provas.core.models import Caderno, Concurso
+from provas.pipeline import Politica, selecionar
+
+
+def ref(slug, nome=None):
+    return ConcursoRef(slug, nome or slug, "http://x/" + slug)
+
+
+def prova(cargo, data, tipo="1"):
+    return Documento("prova_objetiva", f"http://x/{cargo}-{tipo}-{data}.pdf", f"Tipo {tipo}", cargo,
+                     caderno_tipo=tipo, data=data)
+
+
+class TestSlug(unittest.TestCase):
+    def test_ida_e_volta(self):
+        for url in ("https://conhecimento.fgv.br/concursos/tjpb26",
+                    "https://conhecimento.fgv.br/exames/cfc/2026.3",
+                    "https://conhecimento.fgv.br/processoseletivo/inb2026"):
+            self.assertEqual(url_do_slug(slug_da_url(url)), url)
+        self.assertEqual(slug_da_url("https://conhecimento.fgv.br/concursos/tjpb26"), "tjpb26")
+        # o último trecho sozinho colidiria entre CFC e EQT
+        self.assertNotEqual(slug_da_url("https://conhecimento.fgv.br/exames/cfc/2026.1"),
+                            slug_da_url("https://conhecimento.fgv.br/exames/cfceqt/2026.1"))
+
+
+class TestAno(unittest.TestCase):
+    def test_candidato_pelo_nome(self):
+        self.assertTrue(candidato(ref("dnit23"), 2026))       # prova aplicada 3 anos depois do slug
+        self.assertTrue(candidato(ref("fempar27"), 2026))     # processo seletivo do ano de ingresso
+        self.assertTrue(candidato(ref("mpsp"), 2026))         # ano desconhecido: abre a página
+        self.assertFalse(candidato(ref("tjam13"), 2026))
+
+    def test_decide_pela_data_da_prova_nao_pelo_nome(self):
+        r = ref("cpnu2", "Concurso Público Nacional Unificado 2")
+        docs = [prova("Bloco 1", date(2025, 10, 6)),
+                Documento("edital", "http://x/e.pdf", "Edital nº 273, de 2026", data=date(2026, 10, 5))]
+        self.assertEqual(classificar_concurso(r, docs, 2026)[0], "nao")
+        self.assertEqual(classificar_concurso(ref("dnit23"), [prova("Analista", date(2026, 3, 1))], 2026)[0], "sim")
+        self.assertEqual(classificar_concurso(ref("tjpb26"), [], 2026)[0], "sem_prova")
+        self.assertEqual(classificar_concurso(ref("x26"), [prova("A", None)], 2026)[0], "sem_data")
+
+    def test_politica_filtra_cadernos_de_outro_ano(self):
+        docs = [prova("Analista", date(2025, 11, 1)), prova("Técnico", date(2026, 2, 1)), prova("Juiz", None)]
+        grupos = selecionar(docs, Politica(ano=2026))
+        self.assertEqual(sorted(c for c, _ in grupos), ["Juiz", "Técnico"])
+
+
+class Falso(BancaAdapter):
+    id, nome = "falsa", "Falsa"
+
+    def __init__(self, paginas):
+        self.paginas = paginas
+
+    def listar_concursos(self, cliente):
+        return [ref(s) for s in self.paginas]
+
+    def obter_concurso(self, cliente, slug):
+        return ref(slug)
+
+    def listar_documentos(self, cliente, r):
+        return self.paginas[r.slug]
+
+    def ler_caderno(self, doc, pdf, pasta_saida):
+        raise AssertionError("modo --listar não baixa provas")
+
+    def ler_gabarito(self, doc, cargo, textos):
+        return {}
+
+
+class TestBuscar(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Banco(Path(self.tmp.name) / "p.db")
+
+    def tearDown(self):
+        self.db.fechar()
+        self.tmp.cleanup()
+
+    def test_listar_acha_so_o_ano(self):
+        banca = Falso({"a26": [prova("A", date(2026, 5, 1))], "b24": [prova("B", date(2024, 5, 1))],
+                       "c26": []})
+        res = buscar_ano(banca, self.db, self.tmp.name, 2026, so_listar=True, log=lambda *_: None)
+        self.assertEqual({(r.slug, r.status) for r in res}, {("a26", "listado"), ("c26", "vazio")})
+
+    def test_oab_fica_de_fora(self):
+        with self.assertRaises(SystemExit):
+            buscar_ano(Oab(), self.db, self.tmp.name, 2026, so_listar=True, log=lambda *_: None)
+
+    def test_pendente_ate_ter_gabarito_definitivo(self):
+        self.db.upsert_banca("falsa", "Falsa")
+        self.db.upsert_concurso(Concurso("falsa:a26", "falsa", "a26", "A", "http://x/a26"))
+        self.assertTrue(pendente(self.db, "falsa:a26", 2026))          # nada coletado ainda
+        cad = Caderno("falsa:a26", "http://x/p.pdf", "0" * 64, "Analista", data_aplicacao=date(2026, 5, 1),
+                      gabarito_situacao="preliminar")
+        self.db.importar_caderno(cad, [], {})
+        self.assertTrue(pendente(self.db, "falsa:a26", 2026))          # só o preliminar
+        self.db.con.execute("UPDATE caderno SET gabarito_situacao='definitivo'")
+        self.assertFalse(pendente(self.db, "falsa:a26", 2026))
+
+
+if __name__ == "__main__":
+    unittest.main()

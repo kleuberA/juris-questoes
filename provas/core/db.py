@@ -458,15 +458,21 @@ class Banco:
         return resumo
 
     # ------------------------------------------------------------- export ---
-    def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False):
+    def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False, ano=None):
         """Um registro por questão, no mesmo formato para qualquer banca.
         Por padrão só questões ok, de cadernos sem alertas; devolve quantas gravou.
         `juridica`: None = todas; "sim" = só as de legislação; "sim+revisar" = também as duvidosas
-        (classificação em `questao_juridica`, ver provas/enrich/juridica.py)."""
+        (classificação em `questao_juridica`, ver provas/enrich/juridica.py).
+        `ano`: só questões aplicadas nesse ano (data do caderno; sem data, o ano do concurso)."""
         niveis = {}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_juridica'").fetchone():
             niveis = {r["questao_id"]: (r["nivel"], r["regra"]) for r in
                       self.con.execute("SELECT questao_id, nivel, regra FROM questao_juridica")}
+        disciplinas = {}
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_disciplina'").fetchone():
+            disciplinas = {r["questao_id"]: r for r in self.con.execute(
+                """SELECT x.*, d.nome, d.grupo FROM questao_disciplina x
+                   LEFT JOIN disciplina d ON d.id = x.disciplina_id""")}
         corrigidas = {r[0] for r in self.con.execute("SELECT questao_id FROM questao_corrigida")}
         removidas = {}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_removida'").fetchone():
@@ -483,7 +489,7 @@ class Banco:
             imagens[r["questao_id"]].append(r["arquivo"])
         aplic = defaultdict(list)
         for r in self.con.execute(
-            """SELECT a.*, c.tipo, c.fase, c.qa_status AS cad_status, g.nome AS cargo, g.nivel,
+            """SELECT a.*, c.tipo, c.fase, c.qa_status AS cad_status, c.data_aplicacao, g.nome AS cargo, g.nivel,
                       k.id AS concurso_id, k.nome AS concurso_nome, k.ano, k.orgao, k.banca_id
                FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id
                JOIN cargo g ON g.id = c.cargo_id JOIN concurso k ON k.id = c.concurso_id
@@ -505,6 +511,9 @@ class Banco:
                     continue
                 if not incluir_revisar and any(a["cad_status"] != "ok" for a in aps):
                     continue
+                if ano and not any(int((a["data_aplicacao"] or "")[:4] or a["ano"] or 0) == ano for a in aps):
+                    continue
+                dsc = disciplinas.get(q["id"])
                 primeira = aps[0]
                 ordens = json.loads(primeira["letras_json"])
                 alternativas = {chr(65 + i): textos[q["id"]][o] for i, o in enumerate(ordens)}
@@ -523,12 +532,21 @@ class Banco:
                     "cargos": sorted({a["cargo"] for a in aps}),
                     "aplicacoes": [
                         {"concurso": a["concurso_id"], "cargo": a["cargo"], "fase": a["fase"],
+                         "data_aplicacao": a["data_aplicacao"],
                          "tipo": a["tipo"], "numero": a["numero"], "letra": a["letra"],
                          "gabarito_status": a["gabarito_status"],
                          "letra_preliminar": a["letra_preliminar"]}
                         for a in aps
                     ],
-                    "disciplina": {"id": q["disciplina_id"], "raw": q["disciplina_raw"]},
+                    "disciplina": {
+                        "id": q["disciplina_id"], "raw": q["disciplina_raw"],
+                        "nome": dsc["nome"] if dsc else None, "grupo": dsc["grupo"] if dsc else None,
+                        "status": dsc["status"] if dsc else None,          # ok | revisar (ver enrich/disciplinas.py)
+                        "confianca": dsc["confianca"] if dsc else None,
+                        "origem": dsc["origem"] if dsc else None,
+                        "motivos": json.loads(dsc["motivos"]) if dsc else [],
+                        "alternativa": dsc["alternativa"] if dsc else None,
+                    },
                     "juridica": None if q["juridica"] is None else bool(q["juridica"]),
                     "juridica_nivel": nivel,            # sim | revisar | nao (None = não classificada)
                     "juridica_regra": regra,
