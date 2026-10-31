@@ -520,3 +520,37 @@ Revisando a coleta de 2026, o usuário notou que quase toda questão marcada com
 **Resultado medido (FGV):** questões em `revisar` de 194 (1,6%) para 44 (0,4%); em 2026, de 250 para 57. Os 22 cadernos que sobram em `revisar` são, quase todos, limites reais: alternativas desenhadas como figura (TCE-BA q.64, ALERJ q.79, PC-PI q.14), PDF sem camada de texto (IBGE, FAMEMA), questão faltando (SJC História), e as duas reaplicações da NAV Brasil, que têm gabarito próprio.
 
 Conferência dos parsers: `python -m provas regressao` mostrou só 7 cadernos antigos alterados, todos nos casos corrigidos (última questão e blocos de inglês). Para refazer a coleta de um concurso: `python -m provas coletar fgv --concurso <slug>`; de um ano inteiro: `python -m provas buscar fgv --ano 2026 --refazer`.
+
+## 13. Classificação jurídica: quando a questão é "não" (2026-10-31)
+
+`questao_juridica.nivel` diz se a questão é de legislação/Direito. O que se descarta sem olhar é o `nao`, então ele é o que precisa de garantia. Regra de projeto: **"não" exige duas coisas ao mesmo tempo, nenhum sinal jurídico forte E evidência de que o assunto é outro. Na dúvida é `revisar`, nunca `nao`.**
+
+Auditoria feita à mão (leitura de ~330 questões sorteadas no banco FGV) achou falsos negativos no detector antigo, e todos têm causa conhecida:
+
+| Falha medida | Exemplo real | Correção |
+|---|---|---|
+| Norma citada com sigla de órgão entre o tipo e o número | `Portaria MTP nº 1.467/2022`, `Resolução CNPC nº 46/2021`, `Decreto Federal nº 70.274/1972`, `Circular Susep nº 648/2021`, `Resolução COFEN Nº 736/2024` | `REGEX_NORMA_CITADA` aceita tipo + até 3 palavras/siglas + `nº` (inclusive `Nº`) ou `número/ano`; também LDB, NR-N, Código de Ética/Administração |
+| Cabeçalho que vaza (`nao` só porque o título da seção era "Raciocínio Lógico") | questão de licitação sob cabeçalho de lógica | o cabeçalho não decide mais: vale `questao_disciplina` (confirmada pelo texto) |
+| Regra de gramática aplicada a qualquer questão | `Maria, brasileira nata, casou-se... cartório` marcada "português" | só vale com disciplina desconhecida ou Linguagens, e com no máximo 1 termo jurídico |
+| Vocabulário de Direito sem citar norma | `ilícitos`, `constitucionalmente`, `ajuizou... Juizado`, `licença ambiental`, `fatos alegados em um processo`, `nexo técnico previdenciário` | `REGEX_TERMO_JURIDICO` (fortes) e `REGEX_TERMO_FRACO` (dano, sanção, regulação...) |
+| Questão sem nenhuma evidência de domínio virava "não" por exclusão | Direito Empresarial narrado sem vocabulário típico | agora é `revisar` (`dominio_desconhecido`) |
+
+Caminhos do `nao` (todos exigem ausência de norma e de termo jurídico forte):
+
+| Regra | Evidência de outro assunto |
+|---|---|
+| `disciplina_fora_do_direito` | disciplina confirmada pelo texto fora do Direito (saúde, exatas, tecnologia, linguagens, gestão, educação...) |
+| `sem_sinal_juridico+dominio_provavel` | disciplina só sugerida pelo texto, e nenhum vocabulário fraco |
+| `disciplina_nao_juridica` | cabeçalho do PDF fora do Direito, sem sinal jurídico |
+| `lingua_portuguesa` / `lingua_inglesa` | marcadores gramaticais / texto em inglês |
+
+**Auditoria final (leitura cega no banco real):**
+- 110 "não" sorteados: **0 questões claramente de Direito**; 4 de fronteira (administração pública/regulação: referencial curricular, contratação de TI, acidente em serviço, avaliação biopsicossocial).
+- Faixa de risco (não com algum vocabulário jurídico fraco), 130 lidas: 5 falsos negativos, todos corrigidos depois com termos novos.
+- Estimativa do erro do `nao`: **abaixo de 1% de Direito de fato**, até ~4% se contarmos fronteira. Não é garantia: é o que 330 leituras permitem afirmar.
+
+**Distribuição (FGV, 12.342 questões):** não 5.930 (48,0%), sim 4.392 (35,6%), revisar 2.020 (16,4%). Em 2026: não 4.033, sim 3.299, revisar 1.465. OAB: tudo `sim`.
+
+O `revisar` (16%) é o preço da regra: são questões com termo jurídico sem norma, domínio desconhecido ou disciplina sugerida pelo Direito sem confirmação. O maior balde (`termo_juridico_sem_norma`, 836) é cerca de 70% Direito de verdade; não promovi a "sim" porque 30% eram falso positivo (`sociedade empresária` em questões de marketing).
+
+A classificação usa `questao_disciplina`, então `classificar-disciplinas` roda antes (a linha de comando já faz nessa ordem, inclusive após `coletar`).

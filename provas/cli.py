@@ -133,6 +133,9 @@ def main(argv=None):
             ruins = [r for r in res if not r.ok]
             print(f"\n{len(res)} caderno(s); {len(ruins)} com alerta/erro. "
                   "Use exportar --incluir-revisar para incluí-los.")
+            db.con.commit()
+            print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
+            print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
         elif args.cmd == "coletar-lote":
             pol = Politica(todos_tipos=args.todos_tipos, cargos=tuple(args.cargo),
                            gabarito=args.gabarito)
@@ -148,8 +151,8 @@ def main(argv=None):
                                                   detalhe=f"{type(exc).__name__}: {exc}"))
             imprimir_relatorio(resumos)
             db.con.commit()
-            print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
             print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
+            print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
         elif args.cmd == "buscar":
             from .busca import buscar_ano
             bancas = [obter_adapter(b) for b in args.bancas]
@@ -163,8 +166,8 @@ def main(argv=None):
             imprimir_relatorio(resumos)
             if not args.listar:
                 db.con.commit()
-                print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
                 print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
+                print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
         elif args.cmd == "verificar":
             for v in db.verificar_cruzado():
                 print(f"{v['concurso']} | {v['cargo']} | tipos {v['tipos']}: {v['comuns']} em comum, "
@@ -193,6 +196,7 @@ def main(argv=None):
             from .regressao import executar
             return 1 if executar(data, args.base, args.atualizar) else 0
         elif args.cmd == "classificar-juridica":
+            db.con.commit()
             print(classificar_banco(data / "provas.db", refazer=args.refazer))
         elif args.cmd == "classificar-disciplinas":
             db.con.commit()
