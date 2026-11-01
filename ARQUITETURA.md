@@ -554,3 +554,30 @@ Caminhos do `nao` (todos exigem ausência de norma e de termo jurídico forte):
 O `revisar` (16%) é o preço da regra: são questões com termo jurídico sem norma, domínio desconhecido ou disciplina sugerida pelo Direito sem confirmação. O maior balde (`termo_juridico_sem_norma`, 836) é cerca de 70% Direito de verdade; não promovi a "sim" porque 30% eram falso positivo (`sociedade empresária` em questões de marketing).
 
 A classificação usa `questao_disciplina`, então `classificar-disciplinas` roda antes (a linha de comando já faz nessa ordem, inclusive após `coletar`).
+
+## 14. Normas e artigos citados (etapa 1 do detector de artigos, 2026-10-31)
+
+`provas/enrich/normas.py` preenche o que a fase 4 tinha desenhado e nunca ligado: `norma`, `questao_norma` (estavam vazias) e uma tabela nova, `questao_dispositivo`, com uma linha por artigo/parágrafo/inciso/alínea/súmula **citado no texto**. Roda sozinho depois de `coletar`, `coletar-lote` e `buscar`; manual: `python -m provas detectar-normas` (refaz tudo, ~40 s no banco atual). O export ganhou `normas` e `dispositivos`.
+
+**Tamanho do problema (medido):** das 8.592 questões jurídicas (`sim`), só ~9% citam artigo e ~45% citam só a lei. Esta etapa resolve a parte citada; inferir o artigo das demais exige o texto das leis (etapas seguintes).
+
+**Identidade da norma:** id estável, no espírito do URN LexML: `cf:1988`, `lei:8112:1990`, `dl:2848:1940`, `lc:101:2000`, `res:cnj:125:2010`, `lei-estadual:1234:2010`, `sv:13`, `sumula:stj:7`. Lei federal citada sem ano (`Lei nº 8.112`) ganha o ano pelo catálogo ou pelo ano dominante nas outras questões (a numeração de leis, LCs e decretos-lei federais é única). Normas sem texto único viram famílias: `ce:tocantins` (Constituição Estadual), `ri:alerj`, `lo:...`, `codigo-etica:medica`. Catálogo: ~75 normas com nome por extenso e sigla.
+
+**Como cada artigo encontra a sua norma (`origem`)** — só as quatro primeiras dão `ok`:
+
+| Origem | Exemplo real |
+|---|---|
+| `explicita` | `Art. 5º, LXIII, da CF`; `§ 1º do art. 17-B da Lei nº 8.429/1992`; `art. 1.025, CPC`; `(Art. 3 ao 25) da Convenção Americana` |
+| `antes` | `Lei nº 5.010/1966, Art. 62`; `Constituição Federal no seu art. 144` |
+| `lista` | `Art. 15 e Art. 16, §1º, ambos da Lei nº 10.826/03`; `Art. 138 c/c. o Art. 141 ... ambos do CP` |
+| `anafora` | `art. 68 do referido diploma`; `Lei nº 11.343/2006, a qual prevê, em seu Art. 57` |
+| `norma_do_enunciado` / `unica_da_questao` | artigo sem norma ao lado; a questão só cita uma (`revisar`: "a Lei 9.983 introduziu no artigo 168-A" é do CP) |
+| `sem_norma` | nenhuma pista (`revisar`, `norma_id` NULL) |
+
+Cada linha guarda também `papel` (`enunciado`, `apoio`, `correta`, `distrator`): artigo citado só em alternativa errada costuma ser distrator.
+
+**Armadilhas medidas e tratadas:** `CC` é número romano válido (200), então `422, do CC` virava inciso CC; romano solto só vale depois de vírgula/"e", nunca depois de "do/da". Siglas ambíguas (`CPP` = Curva de Possibilidades de Produção, `PERT/CPM`, `CC BY-SA`) e famílias genéricas (`Tratado de Psiquiatria`, `protocolo TCP`) só contam se um artigo aponta para elas ou se a norma aparece por extenso. `constituição` minúscula é substantivo comum; `Constituição de 1946` não é a CF/88.
+
+**Resultado (banco atual, 16.555 questões):** 1.355 dispositivos `ok` em 707 questões, 240 em `revisar`, 29 súmulas; 805 normas distintas. **Leitura cega de 90 `ok`** (60 sorteadas e as 30 das regras mais arriscadas: vírgula, parêntese, anáfora): **90/90 certas**. Cruzamento com `questao_juridica`: só 13 questões `nao` citam norma, e são normas reais em questões de outra área (Resoluções do CMN em auditoria, LDB em pedagogia).
+
+**Próximas etapas:** (2) baixar o texto das normas do catálogo (Planalto/LexML) dividido por dispositivo, com versão por data, e alinhar a alternativa correta com o texto da lei (a banca copia a "letra da lei"); (3) busca híbrida BM25 + embeddings, avaliada nas questões que citam o artigo (esconde-se a citação e mede-se se a busca a recupera); (4) reranking com modelo de linguagem restrito aos candidatos; (5) marcar questão desatualizada quando o artigo mudou depois da prova.

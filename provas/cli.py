@@ -11,6 +11,7 @@
     python -m provas regressao [--atualizar]          # reparseia os PDFs em cache e compara com a linha de base
     python -m provas classificar-juridica [--refazer]  # marca o que é legislação (roda sozinho após coletar)
     python -m provas classificar-disciplinas [--refazer]  # disciplina de cada questão, com confiança (idem)
+    python -m provas detectar-normas                  # leis, artigos e súmulas citados em cada questão (idem)
     python -m provas verificar                        # confere os tipos de cada cargo entre si
     python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
 """
@@ -22,10 +23,15 @@ from .bancas import adapter as obter_adapter
 from .core.db import Banco
 from .enrich.disciplinas import classificar_banco as classificar_disciplinas
 from .enrich.juridica import classificar_banco
+from .enrich.normas import classificar_banco as detectar_normas
 from .core.http import Cliente
 from .legado import semear_cache
 from .lote import ResumoConcurso, coletar_lote, imprimir_relatorio, parse_anos
 from .pipeline import Politica, coletar
+
+
+def _resumo_normas(contagem):
+    return {k: v for k, v in contagem.items() if k.startswith("questoes_") or k.startswith("artigo:")}
 
 
 def main(argv=None):
@@ -105,6 +111,8 @@ def main(argv=None):
 
     s = sub.add_parser("classificar-disciplinas", help="disciplina de cada questão (ok/revisar, com confiança e motivo)")
     s.add_argument("--refazer", action="store_true", help="reclassifica também as já classificadas")
+
+    sub.add_parser("detectar-normas", help="leis, artigos (parágrafo, inciso, alínea) e súmulas citados")
     args = ap.parse_args(argv)
 
     data = Path(args.data)
@@ -136,6 +144,7 @@ def main(argv=None):
             db.con.commit()
             print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
             print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
+            print("normas citadas:", _resumo_normas(detectar_normas(data / "provas.db")))
         elif args.cmd == "coletar-lote":
             pol = Politica(todos_tipos=args.todos_tipos, cargos=tuple(args.cargo),
                            gabarito=args.gabarito)
@@ -153,6 +162,7 @@ def main(argv=None):
             db.con.commit()
             print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
             print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
+            print("normas citadas:", _resumo_normas(detectar_normas(data / "provas.db")))
         elif args.cmd == "buscar":
             from .busca import buscar_ano
             bancas = [obter_adapter(b) for b in args.bancas]
@@ -168,6 +178,7 @@ def main(argv=None):
                 db.con.commit()
                 print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
                 print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
+                print("normas citadas:", _resumo_normas(detectar_normas(data / "provas.db")))
         elif args.cmd == "verificar":
             for v in db.verificar_cruzado():
                 print(f"{v['concurso']} | {v['cargo']} | tipos {v['tipos']}: {v['comuns']} em comum, "
@@ -198,6 +209,10 @@ def main(argv=None):
         elif args.cmd == "classificar-juridica":
             db.con.commit()
             print(classificar_banco(data / "provas.db", refazer=args.refazer))
+        elif args.cmd == "detectar-normas":
+            db.con.commit()
+            for chave, n in detectar_normas(data / "provas.db").items():
+                print(f"  {chave:32} {n}")
         elif args.cmd == "classificar-disciplinas":
             db.con.commit()
             print(classificar_disciplinas(data / "provas.db", refazer=args.refazer))

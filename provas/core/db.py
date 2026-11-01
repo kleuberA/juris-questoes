@@ -553,6 +553,14 @@ class Banco:
             disciplinas = {r["questao_id"]: r for r in self.con.execute(
                 """SELECT x.*, d.nome, d.grupo FROM questao_disciplina x
                    LEFT JOIN disciplina d ON d.id = x.disciplina_id""")}
+        normas, dispositivos = defaultdict(list), defaultdict(list)     # ver provas/enrich/normas.py
+        for r in self.con.execute("""SELECT x.*, n.nome FROM questao_norma x LEFT JOIN norma n ON n.id = x.norma_id
+                                     ORDER BY x.questao_id, x.confianca DESC, x.norma_id"""):
+            normas[r["questao_id"]].append({"id": r["norma_id"], "nome": r["nome"], "artigos": json.loads(r["artigos"]),
+                                            "origem": r["origem"], "confianca": r["confianca"]})
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_dispositivo'").fetchone():
+            for r in self.con.execute("SELECT * FROM questao_dispositivo ORDER BY questao_id, seq"):
+                dispositivos[r["questao_id"]].append(r)
         corrigidas = {r[0] for r in self.con.execute("SELECT questao_id FROM questao_corrigida")}
         removidas = {}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_removida'").fetchone():
@@ -639,6 +647,16 @@ class Banco:
                     "resposta_status": primeira["gabarito_status"],
                     "alt_correta_texto": q["alt_correta_texto"],
                     "imagens": imagens.get(q["id"], []),
+                    "normas": normas.get(q["id"], []),
+                    "dispositivos": [
+                        {"norma": d["norma_id"], "artigo": d["artigo"], "paragrafo": d["paragrafo"],
+                         "inciso": d["inciso"], "alinea": d["alinea"], "parte": d["parte"],
+                         "alternativa": (chr(65 + ordens.index(d["alternativa"]))
+                                         if d["alternativa"] in ordens else None),
+                         "papel": d["papel"], "origem": d["origem"], "confianca": d["confianca"],
+                         "status": d["status"], "trecho": d["trecho"]}
+                        for d in dispositivos.get(q["id"], [])
+                    ],
                     "qa_status": q["qa_status"],
                 }
                 f.write(json.dumps(registro, ensure_ascii=False) + "\n")
