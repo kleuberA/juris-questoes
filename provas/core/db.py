@@ -561,6 +561,12 @@ class Banco:
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_dispositivo'").fetchone():
             for r in self.con.execute("SELECT * FROM questao_dispositivo ORDER BY questao_id, seq"):
                 dispositivos[r["questao_id"]].append(r)
+        inferidos = defaultdict(list)       # artigo provável de quem cita só a lei (enrich/alinhamento.py)
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_artigo_inferido'").fetchone():
+            for r in self.con.execute("SELECT * FROM questao_artigo_inferido ORDER BY questao_id, rank"):
+                inferidos[r["questao_id"]].append({"norma": r["norma_id"], "artigo": r["artigo"], "metodo": r["metodo"],
+                                                   "score": r["score"], "status": r["status"],
+                                                   "evidencia": r["evidencia"]})
         corrigidas = {r[0] for r in self.con.execute("SELECT questao_id FROM questao_corrigida")}
         removidas = {}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_removida'").fetchone():
@@ -657,6 +663,7 @@ class Banco:
                          "status": d["status"], "trecho": d["trecho"]}
                         for d in dispositivos.get(q["id"], [])
                     ],
+                    "artigos_inferidos": inferidos.get(q["id"], []),
                     "qa_status": q["qa_status"],
                 }
                 f.write(json.dumps(registro, ensure_ascii=False) + "\n")

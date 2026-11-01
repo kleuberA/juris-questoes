@@ -24,3 +24,4 @@ ignore = ["E741", "B905"]     # nomes curtos (l) e zip sem strict são idiomáti
 "tests/*" = ["E501"]
 "provas/enrich/disciplinas.py" = ["E501"]   # tabela de vocabulário: um regex por linha lógica
 "provas/enrich/normas.py" = ["E501"]        # catálogo de normas: idem
+"provas/enrich/leis.py" = ["E501"]          # regex do formato das páginas do Planalto: idem

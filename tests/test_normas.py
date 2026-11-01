@@ -119,6 +119,11 @@ class TestArtigos(unittest.TestCase):
         d = disp("I. reorganização dos incisos que compõem o Art. 2º; II. foram renumerados")
         self.assertEqual([(x[1], x[3]) for x in d], [("2", None)])
 
+    def test_sufixo_do_artigo(self):
+        self.assertEqual([d[1] for d in disp("Art. 121-A do CP e Art. 2º-B da Lei nº 9.494/97")], ["121-A", "2-B"])
+        self.assertEqual([d[1] for d in disp("art. 241- A e do Art. 241-B, ambos do ECA")], ["241-A", "241-B"])
+        self.assertEqual([d[1] for d in disp("Art. 100 - A ação penal é pública")], ["100"])
+
     def test_sigla_romana_nao_e_inciso(self):
         self.assertEqual(disp("(Arts. 113, 187 e 422, do CC)")[-1], ("lei:10406:2002", "422", None, None, None, "explicita"))
 

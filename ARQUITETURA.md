@@ -581,3 +581,51 @@ Cada linha guarda também `papel` (`enunciado`, `apoio`, `correta`, `distrator`)
 **Resultado (banco atual, 16.555 questões):** 1.355 dispositivos `ok` em 707 questões, 240 em `revisar`, 29 súmulas; 805 normas distintas. **Leitura cega de 90 `ok`** (60 sorteadas e as 30 das regras mais arriscadas: vírgula, parêntese, anáfora): **90/90 certas**. Cruzamento com `questao_juridica`: só 13 questões `nao` citam norma, e são normas reais em questões de outra área (Resoluções do CMN em auditoria, LDB em pedagogia).
 
 **Próximas etapas:** (2) baixar o texto das normas do catálogo (Planalto/LexML) dividido por dispositivo, com versão por data, e alinhar a alternativa correta com o texto da lei (a banca copia a "letra da lei"); (3) busca híbrida BM25 + embeddings, avaliada nas questões que citam o artigo (esconde-se a citação e mede-se se a busca a recupera); (4) reranking com modelo de linguagem restrito aos candidatos; (5) marcar questão desatualizada quando o artigo mudou depois da prova.
+
+## 15. Texto das leis e artigo inferido (etapa 2 do detector de artigos, 2026-10-31)
+
+### Texto das normas (`provas/enrich/leis.py`, `python -m provas coletar-leis`)
+
+Baixa do Planalto o texto compilado das normas citadas em ≥ 5 questões (100 normas, 13.850 artigos, 53.255 dispositivos) e divide por caput, parágrafo, inciso e alínea em `norma_dispositivo`. Proveniência em `norma_fonte` (URL + sha256); HTML original em `data/raw/normas/` (cache: rodar de novo não rebaixa, só redivide).
+
+- **Redação anterior guardada**: o Planalto risca (`<strike>`) a redação antiga e anota a nova ("Redação dada pela Lei nº 9.527, de 10.12.97"). Cada dispositivo tem `vigente`, `nota`, `alterado_por` (id da lei) e `ano_nota`. 4.437 dispositivos são redações anteriores ou revogados: é a base para marcar questão desatualizada (etapa 5).
+- **Rubrica e seção**: "Roubo", "Uso de documento falso", "Direito à Vida" (`rubrica`) e "TÍTULO II DOS CRIMES CONTRA O PATRIMÔNIO > CAPÍTULO II" (`secao`). A rubrica é o que liga a questão ("praticou roubo") ao texto do artigo ("subtrair coisa móvel... mediante grave ameaça").
+- **Endereço**: não há regra única (`l8112cons.htm`, `l10406compilada.htm`, `_ato2015-2018/2015/lei/l13105.htm`); `candidatos()` gera as variantes e a página só é aceita se o número da norma aparece no começo dela.
+
+Armadilhas encontradas nas páginas (todas com teste em `tests/test_leis.py`):
+
+| Armadilha | Efeito | Tratamento |
+|---|---|---|
+| Quebra de linha do código-fonte dentro do parágrafo (`Art.⏎427.`) | 189 dos 194 artigos da Lei 14.133 sumiam; o texto ia para o artigo anterior | fim de linha = fim de bloco HTML/`<br>`, nunca `\n` do fonte |
+| `Art. 100 - A ação penal` | virava "art. 100-A" (também no detector da etapa 1) | sufixo só colado ao número (`121-A`, `241- A`) |
+| Rodapé "Este texto não substitui o publicado" no topo (CLT, tratados) | a leitura parava no art. 2 | rodapé só encerra depois de artigos; se a numeração recomeça no art. 1º, o que veio antes era o ato de aprovação (decreto-lei da CLT) |
+| Página da CF traz CF + ADCT, e o índice do topo cita o ADCT | tudo ia para o ADCT | troca para o ADCT só depois do texto da CF |
+| Tratados (`ARTIGO 4` / `Direito à Vida` / `1. Toda pessoa...`) | sem artigos | modo tratado nos decretos de promulgação |
+| Nota que quebra de linha ou não fecha o parêntese | nota no meio do texto | notas separadas depois de juntar as linhas do dispositivo |
+| Página em UTF-16 (Lei Maria da Penha) | "não é esta norma" | detecta o BOM |
+
+Conferência: CF, ADCT, CP, CPC, ECA, Lei 8.112, 14.133, CDC, EAOAB, LDB, Pacto de São José sem nenhum artigo faltando; CC, CTN, CPP e CLT só sem artigos revogados em bloco ("Arts. 1.620 a 1.629. Revogados").
+
+### Artigo inferido (`provas/enrich/alinhamento.py`, `inferir-artigos`, `avaliar-artigos`)
+
+Para questões que citam norma com texto baixado mas não citam (ok) o artigo. Tabela `questao_artigo_inferido`; no export, `artigos_inferidos`.
+
+| Método | Como | Status |
+|---|---|---|
+| `literal_enunciado` | o enunciado transcreve um dispositivo: ≥ 6 trincas de palavras de conteúdo em comum e sobreposição ≥ 0,5 | `ok` |
+| `literal_correta` | a alternativa correta transcreve um dispositivo | `revisar` |
+| `bm25` | ranking dos artigos das normas citadas (texto + rubrica ×3 + seção) | `revisar` (sugestão) |
+
+**Avaliação automática** (`avaliar-artigos`): nas 536 questões que citam o artigo, apaga-se a citação e mede-se se o método a recupera.
+
+| Métrica | Valor |
+|---|---|
+| `literal_enunciado` com status ok | 48 previsões, **95,8%** certas (≈ 89–99% no intervalo de 95%) |
+| `literal_correta` | ~70% (por isso fica em revisar: a alternativa certa costuma parafrasear um artigo vizinho) |
+| BM25 acerto no 1º / 3 / 5 / 10 primeiros | **45% / 62% / 67% / 76%** |
+
+Evolução medida durante o trabalho: BM25 só com texto 35% no 1º; com rubrica 43%; com o texto das leis corrigido (quebra de linha, CLT) 45%. **Leitura cega de 35 inferências `ok`** nas questões que só citavam a lei: 33 certas, 1 duvidosa.
+
+**Resultado:** 215 questões novas com artigo `ok` por transcrição; 2.861 com sugestões. No export padrão das jurídicas, questões com artigo `ok` passaram de 460 (10,9%) para 637 (15,1%), e 1.432 (33,9%) têm sugestão para revisar.
+
+**Limite medido:** comparação de palavras não passa de ~45% no 1º lugar porque as questões de FGV/OAB são casos narrados ("Sérgio apresentou documento adulterado ao gerente"), não a letra da lei. O próximo salto exige semântica: embeddings para busca (etapa 3) e reranking por modelo de linguagem restrito aos candidatos do BM25 (etapa 4), que já entra com 76% de chance de ter o artigo certo entre os 10 primeiros.

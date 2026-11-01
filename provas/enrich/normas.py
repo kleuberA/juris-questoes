@@ -260,7 +260,8 @@ _TRIBUNAIS = {"supremo tribunal federal": "stf", "superior tribunal de justica":
               "tribunal de contas da uniao": "tcu"}
 
 # -------------------------------------------------------------- dispositivos ---
-_NUM = r"\d{1,3}(?:\.\d{3})*(?:\s*[º°]|o)?(?![A-Za-zà-ú])(?:\s*-\s*[A-Z](?![A-Za-zà-ú]))?"
+# sufixo de artigo colado ao número ("121-A", "241- A"); "Art. 100 - A ação penal" é travessão + artigo "A"
+_NUM = r"\d{1,3}(?:\.\d{3})*(?:\s*[º°]|o)?(?![A-Za-zà-ú])(?:-\s?[A-Z](?![A-Za-zà-ú]))?"
 REGEX_ARTIGO = re.compile(
     r"(?<![A-Za-zà-ú])(?i:art(?:igo)?s?)\.?\s*(?P<lista>" + _NUM
     + r"(?:\s*(?P<lig>,|e|ou|ao?|at[ée])\s*(?:(?:d?[oa]\s+)?(?i:art(?:igo)?s?)\.?\s*)?" + _NUM + r")*)")
