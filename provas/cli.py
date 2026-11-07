@@ -16,6 +16,9 @@
     python -m provas inferir-artigos                  # artigo provável de quem cita só a lei (idem)
     python -m provas avaliar-artigos                  # mede a inferência escondendo as citações explícitas
     python -m provas verificar                        # confere os tipos de cada cargo entre si
+    python -m provas conferir-gabaritos [--corrigir]  # o gabarito de cada caderno é do cargo certo? (PDFs do cache)
+    python -m provas mapa [--ano 2026] [--cargo juiz] [--disciplina penal] [--por norma] [--csv x.csv]
+    python -m provas autopilot fgv --anos 2025-2026   # busca + classificação + leis + artigos + mapa + auditoria
     python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
 """
 import argparse
@@ -38,10 +41,30 @@ def _resumo_normas(contagem):
 
 
 def _normas_e_artigos(caminho_db):
-    """Normas citadas e, para quem cita só a lei, o artigo provável (ver enrich/normas.py e enrich/alinhamento.py)."""
+    """Normas citadas, o artigo provável de quem cita só a lei e o mapa de incidência
+    (ver enrich/normas.py, enrich/alinhamento.py e enrich/mapa.py)."""
     from .enrich.alinhamento import classificar_banco as inferir_artigos
+    from .enrich.mapa import construir as construir_mapa
     print("normas citadas:", _resumo_normas(detectar_normas(caminho_db)))
     print("artigos inferidos:", inferir_artigos(caminho_db))
+    print("mapa de artigos:", construir_mapa(caminho_db))
+
+
+def _enriquecer(caminho_db):
+    """Tudo que roda sozinho depois de uma coleta: disciplina, jurídica, normas, artigos e mapa."""
+    print("disciplinas (novas questões):", classificar_disciplinas(caminho_db, refazer=False))
+    print("classificação jurídica (novas questões):", classificar_banco(caminho_db, refazer=False))
+    _normas_e_artigos(caminho_db)
+
+
+def _imprimir_mapa(linhas, por):
+    if not linhas:
+        print("  (nada: rode detectar-normas/inferir-artigos ou afrouxe os filtros; --incluir-revisar mostra as sugestões)")
+    for i, r in enumerate(linhas, 1):
+        alvo = f"art. {r['artigo']:<8}" if por == "artigo" else ""
+        marca = " *" if r["tem_revisar"] else ""
+        print(f"  {i:3}. {alvo} {(r['norma_nome'] or r['norma_id'])[:55]:55} {r['questoes']:5} questões "
+              f"{r['concursos']:4} concursos  {r['de']}-{r['ate']}{marca}")
 
 
 def main(argv=None):
@@ -93,6 +116,29 @@ def main(argv=None):
     s.add_argument("--delay", type=float, default=1.5)
 
     sub.add_parser("verificar")
+
+    s = sub.add_parser("conferir-gabaritos", help="confere, com os PDFs do cache, se cada caderno usa o gabarito do seu cargo")
+    s.add_argument("--corrigir", action="store_true", help="recoleta os concursos com gabarito de outro cargo")
+    s.add_argument("--delay", type=float, default=1.5)
+
+    s = sub.add_parser("mapa", help="artigos (ou normas) mais cobrados, com filtros")
+    s.add_argument("--por", choices=["artigo", "norma"], default="artigo")
+    s.add_argument("--banca")
+    s.add_argument("--ano", help="2026, 2021-2024 ou 2021,2023")
+    s.add_argument("--cargo", help="trecho do nome do cargo")
+    s.add_argument("--disciplina", help="trecho do nome da disciplina")
+    s.add_argument("--norma", help="id da norma, ex.: cf:1988, dl:2848:1940")
+    s.add_argument("--incluir-revisar", action="store_true", help="inclui artigos sugeridos (BM25, distrator)")
+    s.add_argument("--top", type=int, default=30)
+    s.add_argument("--csv", help="grava o resultado em CSV (abre no Excel)")
+    s.add_argument("--refazer", action="store_true", help="reconstrói a tabela questao_artigo antes")
+
+    s = sub.add_parser("autopilot", help="coleta os anos pedidos e roda todo o enriquecimento e as conferências")
+    s.add_argument("bancas", nargs="+", help="ex.: fgv")
+    s.add_argument("--anos", required=True, help="2026, 2024-2026 ou 2024,2026")
+    s.add_argument("--refazer", action="store_true", help="recoleta também concursos já no banco")
+    s.add_argument("--sem-leis", action="store_true", help="não baixa texto de lei do Planalto")
+    s.add_argument("--delay", type=float, default=1.5)
 
     s = sub.add_parser("importar-legado")
     s.add_argument("--raiz", default=".", help="pasta que contém fgv_dados/ e oab_dados/")
@@ -161,9 +207,7 @@ def main(argv=None):
             print(f"\n{len(res)} caderno(s); {len(ruins)} com alerta/erro. "
                   "Use exportar --incluir-revisar para incluí-los.")
             db.con.commit()
-            print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
-            print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
-            _normas_e_artigos(data / "provas.db")
+            _enriquecer(data / "provas.db")
         elif args.cmd == "coletar-lote":
             pol = Politica(todos_tipos=args.todos_tipos, cargos=tuple(args.cargo),
                            gabarito=args.gabarito)
@@ -179,9 +223,7 @@ def main(argv=None):
                                                   detalhe=f"{type(exc).__name__}: {exc}"))
             imprimir_relatorio(resumos)
             db.con.commit()
-            print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
-            print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
-            _normas_e_artigos(data / "provas.db")
+            _enriquecer(data / "provas.db")
         elif args.cmd == "buscar":
             from .busca import buscar_ano
             bancas = [obter_adapter(b) for b in args.bancas]
@@ -195,13 +237,47 @@ def main(argv=None):
             imprimir_relatorio(resumos)
             if not args.listar:
                 db.con.commit()
-                print("disciplinas (novas questões):", classificar_disciplinas(data / "provas.db", refazer=False))
-                print("classificação jurídica (novas questões):", classificar_banco(data / "provas.db", refazer=False))
-                _normas_e_artigos(data / "provas.db")
+                _enriquecer(data / "provas.db")
         elif args.cmd == "verificar":
             for v in db.verificar_cruzado():
                 print(f"{v['concurso']} | {v['cargo']} | tipos {v['tipos']}: {v['comuns']} em comum, "
                       f"divergências {v['divergentes'] or 'nenhuma'}")
+        elif args.cmd == "conferir-gabaritos":
+            from .vinculo import conferir
+            db.con.commit()
+            contagem, problemas = conferir(data / "provas.db", data)
+            print("cadernos:", contagem)
+            concursos = sorted({p[1] for p in problemas})
+            if concursos and not args.corrigir:
+                print("para corrigir: python -m provas conferir-gabaritos --corrigir  (recoleta "
+                      + ", ".join(c.split(":", 1)[1] for c in concursos) + ")")
+            if args.corrigir:
+                cliente = Cliente(delay=args.delay)
+                for cid in concursos:
+                    banca, slug = cid.split(":", 1)
+                    print(f"\n== recoletando {cid}")
+                    coletar(obter_adapter(banca), slug, db, data, Politica(), cliente)
+                db.con.commit()
+                _enriquecer(data / "provas.db")
+                contagem, problemas = conferir(data / "provas.db", data)
+                print("depois da recoleta:", contagem)
+            return 1 if problemas and not args.corrigir else 0
+        elif args.cmd == "mapa":
+            from .enrich.mapa import construir as construir_mapa, gravar_csv, ranking
+            db.con.commit()
+            if args.refazer:
+                print("mapa de artigos:", construir_mapa(data / "provas.db"))
+            linhas = ranking(data / "provas.db", args.por, args.banca, parse_anos(args.ano) if args.ano else None,
+                             args.cargo, args.disciplina, args.norma, args.incluir_revisar, top=args.top)
+            _imprimir_mapa(linhas, args.por)
+            if any(r["tem_revisar"] for r in linhas):
+                print("  * inclui artigos sugeridos (status revisar)")
+            if args.csv:
+                print(f"{len(linhas)} linha(s) em {gravar_csv(linhas, args.csv).resolve()}")
+        elif args.cmd == "autopilot":
+            from .autopilot import executar as autopilot
+            return autopilot(db, data, args.bancas, parse_anos(args.anos), args.refazer, not args.sem_leis,
+                             Cliente(delay=args.delay))
         elif args.cmd == "importar-legado":
             cliente = Cliente(delay=args.delay)
             for banca, slug, n in semear_cache(args.raiz, data):

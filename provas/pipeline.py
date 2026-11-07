@@ -109,6 +109,61 @@ def gabarito_compativel(gab, questoes):
     return erradas <= len(questoes) * 0.05
 
 
+ORDEM_CONFIANCA = {"alta": 2, "media": 1, "baixa": 0}
+
+
+def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=None, log=print):
+    """((respostas, situação, url, vínculo), alertas) do melhor gabarito do caderno entre TODOS os da
+    aplicação, em vez do primeiro que tiver uma seção do tipo: um PDF só com "Delegado" não serve ao
+    Oficial Investigador só porque veio antes na página. Vence, nesta ordem: compatível com as
+    questões, vínculo mais seguro, definitivo, nota. Seção que contradiz a capa nunca é usada."""
+    falhas = set() if falhas is None else falhas
+    opcoes, recusas = [], []
+    for g in gabaritos:
+        try:
+            v = adapter.vincular_gabarito(doc, doc.cargo or CARGO_UNICO, [(g, pdf_gabarito(g))])
+        except Exception as exc:    # link morto/PDF ilegível: tenta o próximo gabarito
+            if g.url not in falhas:
+                falhas.add(g.url)
+                log(f"  [aviso  ] gabarito indisponível ({type(exc).__name__}): {g.url}")
+            continue
+        if v is None:
+            continue
+        if not v.respostas:
+            recusas.append((g, v))
+            continue
+        compativel = gabarito_compativel(v.respostas, questoes)
+        opcoes.append(((compativel, ORDEM_CONFIANCA[v.confianca], g.tipo_doc == "gabarito_def", v.nota or 0),
+                       (v.respostas, _situacao(g), g.url, v)))
+        if compativel and v.confianca == "alta" and g.tipo_doc == "gabarito_def":
+            break           # não precisa abrir os outros PDFs
+    alertas = []
+    if opcoes:
+        chave, escolha = max(opcoes, key=lambda o: o[0])
+        v = escolha[3]
+        if v.motivo:
+            alertas.append(f"gabarito: {v.motivo}")
+        elif v.confianca == "baixa" and v.n_cargos > 1:
+            alertas.append(f"gabarito: seção '{v.rotulo}' escolhida com nota baixa ({v.nota})")
+        return escolha, alertas
+    for g, v in sorted(recusas, key=lambda r: not r[1].conflito)[:1]:
+        alertas.append(f"gabarito: {v.motivo} ({g.url.rsplit('/', 1)[-1]})")
+    return ({}, None, None, recusas[0][1] if recusas else None), alertas
+
+
+def cargo_oficial(vinculo, cargo):
+    """Nome do cargo como a banca escreve no gabarito ("Analista Judiciário - Assistente Social") quando
+    o vínculo é seguro; o nome da página é às vezes o slug do arquivo ("analista-judiciario-...-ns-a02")."""
+    if not (vinculo and vinculo.respostas and vinculo.rotulo) or vinculo.confianca == "baixa":
+        return None
+    if re.fullmatch(r"[a-z0-9\-]+", cargo or ""):
+        return vinculo.rotulo       # nome da página é o slug do arquivo: qualquer título seguro é melhor
+    if set(normalizar(vinculo.rotulo).split()) < set(normalizar(cargo or "").split()):
+        return None     # seção comum a várias especialidades: o nome da página é mais específico
+    # gabarito de um cargo só: o título pode ser o nome do exame ("CFC - Exame de Suficiência")
+    return vinculo.rotulo if vinculo.confianca == "alta" and vinculo.n_cargos > 1 else None
+
+
 def selecionar(docs, politica):
     """{(cargo, fase): cadernos candidatos} já na ordem de tentativa."""
     grupos = {}
@@ -179,23 +234,10 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                 for q in lido.questoes:
                     q.imagens = [f"{rel_img}/{n}" for n in q.imagens]
 
-                gab, situacao, url_gab = {}, None, None
-                for g in gabaritos_da_aplicacao(gabaritos, doc):
-                    try:
-                        lido_gab = adapter.ler_gabarito(doc, doc.cargo or CARGO_UNICO,
-                                                        [(g, pdf_gabarito(g))])
-                    except Exception as exc:    # link morto/PDF ilegível: tenta o próximo gabarito
-                        if g.url not in gab_falhas:
-                            gab_falhas.add(g.url)
-                            log(f"  [aviso  ] gabarito indisponível ({type(exc).__name__}): {g.url}")
-                        continue
-                    if not lido_gab:
-                        continue
-                    if not gab:     # guarda o 1º que leu, mesmo incompatível, para o QA acusar
-                        gab, situacao, url_gab = lido_gab, _situacao(g), g.url
-                    if gabarito_compativel(lido_gab, lido.questoes):
-                        gab, situacao, url_gab = lido_gab, _situacao(g), g.url
-                        break
+                escolha, alertas_gab = escolher_gabarito(
+                    adapter, doc, lido.questoes, gabaritos_da_aplicacao(gabaritos, doc), pdf_gabarito,
+                    gab_falhas, log)
+                gab, situacao, url_gab, vinculo = escolha
                 data = lido.data or doc.data
                 if data:
                     anos.add(data.year)
@@ -204,14 +246,21 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     nivel=lido.nivel or doc.nivel, fase=fase, tipo=doc.caderno_tipo,
                     data_aplicacao=data, n_questoes_esperado=lido.n_esperado,
                     url_gabarito=url_gab, gabarito_situacao=situacao,
-                    extrator_versao=f"{VERSAO_EXTRATOR}-{adapter.id}")
+                    extrator_versao=f"{VERSAO_EXTRATOR}-{adapter.id}",
+                    gabarito_secao=vinculo.rotulo if vinculo else None,
+                    gabarito_nota=vinculo.nota if vinculo else None,
+                    gabarito_vinculo=vinculo.confianca if vinculo and vinculo.respostas else None,
+                    cargo_oficial=cargo_oficial(vinculo, cargo), capa=doc.capa)
                 rel = db.importar_caderno(caderno, lido.questoes, gab,
-                                          [*lido.alertas, *_alertas_de_fidelidade(caminho_pdf, lido.questoes)])
+                                          [*lido.alertas, *alertas_gab,
+                                           *_alertas_de_fidelidade(caminho_pdf, lido.questoes)])
                 resultados.append(Resultado(cargo, doc.caderno_tipo, rel))
                 alerta = f" | {len(rel.alertas)} alerta(s): {rel.alertas[0]}" if rel.alertas else ""
+                secao = (f" [seção '{vinculo.rotulo[:50]}', {vinculo.confianca}]"
+                         if vinculo and vinculo.respostas and vinculo.rotulo else "")
                 log(f"  [{rel.status:7}] {cargo} tipo {doc.caderno_tipo}: {rel.lidas} questões "
                     f"({rel.novas} novas, {rel.reaproveitadas} já existiam, {rel.fundidas} por similaridade), "
-                    f"gabarito {situacao or 'AUSENTE'}{alerta}")
+                    f"gabarito {situacao or 'AUSENTE'}{secao}{alerta}")
         except Exception as exc:    # um cargo ruim não derruba o concurso inteiro
             resultados.append(Resultado(cargo, None, erro=f"{type(exc).__name__}: {exc}"))
             log(f"  [erro   ] {cargo}: {type(exc).__name__}: {exc}")

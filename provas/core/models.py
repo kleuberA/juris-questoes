@@ -46,9 +46,15 @@ class Caderno:
     url_gabarito: str | None = None
     gabarito_situacao: str | None = None
     extrator_versao: str = "0"
+    gabarito_secao: str | None = None     # título da seção do gabarito usada ("Professor de Física – Tipo 1")
+    gabarito_nota: float | None = None    # nota do vínculo seção x cargo (ver bancas/fgv.vincular_gabarito)
+    gabarito_vinculo: str | None = None   # alta | media | baixa; None = sem gabarito
+    cargo_oficial: str | None = None      # nome do cargo como no gabarito, quando o vínculo é seguro
+    capa: str | None = None               # topo da capa da prova (traz o cargo): auditoria do vínculo
 
     def __post_init__(self):
         _checar(self.fase, FASES, "fase")
+        _checar(self.gabarito_vinculo, VINCULO_CONFIANCA, "gabarito_vinculo")
         _checar(self.nivel, NIVEIS, "nivel")
         _checar(self.gabarito_situacao, GABARITO_SITUACAO, "gabarito_situacao")
 
@@ -74,6 +80,28 @@ class GabaritoItem:
 
     def __post_init__(self):
         _checar(self.status, GABARITO_STATUS, "gabarito_status")
+
+
+VINCULO_CONFIANCA = {"alta", "media", "baixa"}
+
+
+@dataclass
+class VinculoGabarito:
+    """Qual seção de um PDF de gabarito é a deste caderno, e com que segurança.
+
+    `respostas` None = a banca não achou seção segura (`motivo` diz por quê); `conflito` = a melhor
+    seção é de outro cargo segundo a capa (nunca é usada)."""
+    respostas: dict | None
+    rotulo: str = ""             # título da seção no gabarito ("Professor de Física"): nome oficial do cargo
+    nota: float | None = None    # 0..1 (1,5 = código do cargo igual)
+    margem: float | None = None  # distância para a melhor seção com respostas diferentes (None: não há outra)
+    confianca: str = "baixa"     # alta | media | baixa
+    n_cargos: int = 1            # quantos cargos (títulos distintos) o gabarito tem para este tipo
+    conflito: bool = False
+    motivo: str = ""
+
+    def __post_init__(self):
+        _checar(self.confianca, VINCULO_CONFIANCA, "confianca")
 
 
 @dataclass

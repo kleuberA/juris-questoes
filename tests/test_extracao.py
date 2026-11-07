@@ -150,7 +150,7 @@ E E E E E
         self.assertEqual(_tokens_cargo("Professor Braillista (Nível Médio)"), ["professor", "braillista", "medio"])
         self.assertEqual(_tokens_cargo("Professor Brailista (NM)"), ["professor", "brailista", "medio"])
         self.assertGreaterEqual(pontuar_cargo("Professor Braillista (Nível Médio)",
-                                              ["Professor Brailista (NM)"], []), 2.5)
+                                              ["Professor Brailista (NM)"]), 0.99)
 
     def test_cargo_da_pagina_generico_usa_a_capa(self):
         r = gabarito_do_texto(self.TEXTO, "1", ["Único"], "MINISTÉRIO PÚBLICO ANALISTA JURÍDICO NÍVEL SUPERIOR")
@@ -410,10 +410,94 @@ class RodapeComPagina(unittest.TestCase):
 
 class SiglaDeAreaNoCargo(unittest.TestCase):
     def test_ti_casa_com_tecnologia_da_informacao_e_vence_o_rotulo_generico(self):
-        capa = _tokens_cargo("ANALISTA JUDICIÁRIO - TECNOLOGIA DA INFORMAÇÃO - ANALISTA DE SISTEMAS")
+        capa = "ANALISTA JUDICIÁRIO - TECNOLOGIA DA INFORMAÇÃO - ANALISTA DE SISTEMAS"
         alvo = ["analista-judiciario-tecnologia-da-informacao-analista-de-sistemas-ns-a14"]
         especifico = pontuar_cargo("Analista Judiciário - Analista de Sistemas (TI)", alvo, capa)
         generico = pontuar_cargo("Analista Judiciário", alvo, capa)
         outro = pontuar_cargo("Analista Judiciário - Analista de Negócios (TI)", alvo, capa)
         self.assertGreater(especifico, generico)
         self.assertGreater(especifico, outro)
+
+
+class VinculoGabaritoCargo(unittest.TestCase):
+    """Casos reais em que o gabarito era de outro cargo (see-pe, pcpi25, macae, fempar)."""
+    @staticmethod
+    def _sec(titulo, letra):
+        return f"{titulo}\n" + "\n".join(f"{i}\n{letra}" for i in range(1, 7)) + "\n"
+
+    def test_palavra_a_mais_no_titulo_perde(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("Professor de Educação Física - 1 - Turno Manhã", "A")
+               + self._sec("Professor de Física - 1 - Turno Manhã", "B"))
+        capa = "Secretaria de Educação do Estado de Pernambuco\nMagistério – Professor\nMANHÃ\nProfessor de Física\nTipo 1"
+        v = vincular_gabarito(txt, "1", ["(Magisterio) Professor de Fisica"], capa)
+        self.assertEqual(v.respostas[1].letra, "B")
+        self.assertEqual(v.confianca, "alta")
+
+    def test_gabarito_so_de_outro_cargo_e_recusado(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = self._sec("Delegado de Polícia - 1 - Turno Manhã", "C")
+        capa = "POLÍCIA CIVIL DO ESTADO DO PIAUÍ\nDELEGACIA-GERAL DO ESTADO DO PIAUÍ\nTARDE\nOFICIAL INVESTIGADOR\nTIPO 1"
+        v = vincular_gabarito(txt, "1", ["oficial-investigador-cns100"], capa,
+                              "https://x/oficial-investigador-cns100-tipo-1.pdf")
+        self.assertIsNone(v.respostas)
+        self.assertTrue(v.conflito)
+
+    def test_especialidades_com_grafia_parecida_nao_se_confundem(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("Médico I – Diarista Neurologista - 1 - Turno Manhã", "A")
+               + self._sec("Médico I – Diarista Pneumologista - 1 - Turno Manhã", "D"))
+        capa = "PREFEITURA MUNICIPAL DE MACAÉ\nNÍVEL SUPERIOR – MANHÃ\nMÉDICO I\nDIARISTA PNEUMOLOGISTA\nTIPO 1"
+        self.assertEqual(vincular_gabarito(txt, "1", ["Médico I – Diarista Pneumologista"], capa).respostas[1].letra, "D")
+
+    def test_empate_usa_so_as_respostas_iguais(self):
+        from provas.bancas.fgv import vincular_gabarito
+        a = "PROVA TIPO 1 – LÍNGUA ESTRANGEIRA (INGLÊS)\n" + "\n".join(f"{i}\nA" for i in range(1, 9))
+        b = "PROVA TIPO 1 – LÍNGUA ESTRANGEIRA (ESPANHOL)\n" + "\n".join(
+            f"{i}\n{'E' if i > 6 else 'A'}" for i in range(1, 9))
+        v = vincular_gabarito(a + "\n" + b, "1", ["Único"], "VESTIBULAR\nMEDICINA\nPROVA - TIPO 1")
+        self.assertEqual(sorted(v.respostas), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(v.confianca, "baixa")
+
+    def test_codigo_do_cargo_decide(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("CNS106 - Especialista - Comunicação - 1 - Turno Manhã", "A")
+               + self._sec("CNS107 - Especialista - Comunicação Social - 1 - Turno Manhã", "B"))
+        v = vincular_gabarito(txt, "1", ["Especialista"], None, "https://x/cns106-especialista-tipo-1.pdf")
+        self.assertEqual(v.respostas[1].letra, "A")
+
+
+class EscolheEntreVariosGabaritos(unittest.TestCase):
+    def test_pdf_com_o_cargo_certo_vence_o_primeiro_da_pagina(self):
+        from types import SimpleNamespace
+        from provas.core.models import GabaritoItem, VinculoGabarito
+        from provas.pipeline import escolher_gabarito
+        qs = [SimpleNamespace(numero=n, alternativas={l: "x" for l in "ABCDE"}) for n in range(1, 6)]
+        resp = lambda l: {n: GabaritoItem(l) for n in range(1, 6)}
+
+        class Banca:
+            def vincular_gabarito(self, doc, cargo, textos):
+                g = textos[0][0]
+                if "delegado" in g.url:
+                    return VinculoGabarito(None, "Delegado", 0.3, conflito=True, motivo="outro cargo")
+                return VinculoGabarito(resp("B"), "Oficial Investigador", 1.0, confianca="alta")
+        gabs = [SimpleNamespace(url="http://x/delegado.pdf", tipo_doc="gabarito_def"),
+                SimpleNamespace(url="http://x/oficial.pdf", tipo_doc="gabarito_def")]
+        (gab, situacao, url, v), alertas = escolher_gabarito(
+            Banca(), SimpleNamespace(cargo="Oficial"), qs, gabs, lambda g: g.url, log=lambda *_: None)
+        self.assertEqual((gab[1].letra, url, v.confianca), ("B", "http://x/oficial.pdf", "alta"))
+        self.assertEqual(alertas, [])
+
+    def test_so_gabarito_de_outro_cargo_vira_alerta_e_nao_resposta(self):
+        from types import SimpleNamespace
+        from provas.core.models import VinculoGabarito
+        from provas.pipeline import escolher_gabarito
+
+        class Banca:
+            def vincular_gabarito(self, doc, cargo, textos):
+                return VinculoGabarito(None, "Delegado", 0.3, conflito=True, motivo="a seção 'Delegado' não confere")
+        (gab, situacao, url, v), alertas = escolher_gabarito(
+            Banca(), SimpleNamespace(cargo="Oficial"), [], [SimpleNamespace(url="http://x/d.pdf", tipo_doc="gabarito_def")],
+            lambda g: g.url, log=lambda *_: None)
+        self.assertEqual((gab, url), ({}, None))
+        self.assertIn("não confere", alertas[0])

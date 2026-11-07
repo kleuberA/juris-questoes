@@ -156,7 +156,8 @@ class TestMigracao(unittest.TestCase):
             b.fechar()
             novo = Banco(caminho)
             linha = novo.con.execute("SELECT alt_correta_ordem, texto_norm FROM questao").fetchone()
-            self.assertEqual(novo.con.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(novo.con.execute("PRAGMA user_version").fetchone()[0], 3)   # v1 -> v2 -> v3
+            self.assertIn("gabarito_vinculo", {r[1] for r in novo.con.execute("PRAGMA table_info(caderno)")})
             self.assertEqual(linha["alt_correta_ordem"], antes)
             self.assertTrue(linha["texto_norm"])
             self.assertEqual(novo.con.execute("SELECT COUNT(*) FROM questao_alias").fetchone()[0], 1)

@@ -9,7 +9,7 @@ from . import dedupe
 from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio
 from .normalize import hash_questao, limpar, normalizar
 
-VERSAO_ESQUEMA = 2
+VERSAO_ESQUEMA = 3
 
 ESQUEMA = """
 CREATE TABLE banca (id TEXT PRIMARY KEY, nome TEXT NOT NULL);
@@ -26,6 +26,7 @@ CREATE TABLE cargo (
   id INTEGER PRIMARY KEY,
   concurso_id TEXT NOT NULL REFERENCES concurso(id),
   nome TEXT NOT NULL, nome_norm TEXT NOT NULL, nivel TEXT, area TEXT,
+  nome_oficial TEXT,                -- como a banca escreve no gabarito (o `nome` pode ser slug do arquivo)
   UNIQUE (concurso_id, nome_norm)
 );
 
@@ -41,7 +42,10 @@ CREATE TABLE caderno (
   url_prova TEXT NOT NULL, url_gabarito TEXT, gabarito_situacao TEXT,
   pdf_sha256 TEXT NOT NULL, coletado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   extrator_versao TEXT NOT NULL,
-  qa_status TEXT NOT NULL DEFAULT 'ok', qa_alertas TEXT NOT NULL DEFAULT '[]'
+  qa_status TEXT NOT NULL DEFAULT 'ok', qa_alertas TEXT NOT NULL DEFAULT '[]',
+  gabarito_secao TEXT, gabarito_nota REAL,
+  gabarito_vinculo TEXT,            -- alta | media | baixa (seção do gabarito x cargo); NULL = sem gabarito
+  capa TEXT                         -- topo da capa da prova, que traz o cargo
 );
 CREATE UNIQUE INDEX ux_caderno ON caderno (concurso_id, cargo_id, fase, COALESCE(tipo, ''));
 
@@ -113,8 +117,10 @@ class Banco:
             self.con.executescript(ESQUEMA)
             self.con.execute(f"PRAGMA user_version = {VERSAO_ESQUEMA}")
             self.con.commit()
-        elif versao == 1:
-            self._migrar_1_para_2()
+        elif versao in (1, 2):
+            if versao == 1:
+                self._migrar_1_para_2()
+            self._migrar_2_para_3()
         elif versao != VERSAO_ESQUEMA:
             raise RuntimeError(f"Esquema v{versao} incompatível (esperado v{VERSAO_ESQUEMA}).")
         from .. import correcao                 # tabelas que não dependem da versão do esquema
@@ -139,7 +145,18 @@ class Banco:
                       (dedupe.texto_norm(q["enunciado"], q["texto_apoio"], alts), ordem,
                        "legado" if q["qa_status"] != "ok" else "", q["id"]))
             c.execute("INSERT OR IGNORE INTO questao_alias VALUES (?,?)", (q["id"], q["id"]))
-        c.execute(f"PRAGMA user_version = {VERSAO_ESQUEMA}")
+        c.execute("PRAGMA user_version = 2")
+        c.commit()
+
+    def _migrar_2_para_3(self):
+        """Vínculo do gabarito (qual seção, nota, confiança), capa e nome oficial do cargo."""
+        c = self.con
+        for tabela, coluna in (("caderno", "gabarito_secao TEXT"), ("caderno", "gabarito_nota REAL"),
+                               ("caderno", "gabarito_vinculo TEXT"), ("caderno", "capa TEXT"),
+                               ("cargo", "nome_oficial TEXT")):
+            if coluna.split()[0] not in {r[1] for r in c.execute(f"PRAGMA table_info({tabela})")}:
+                c.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna}")
+        c.execute("PRAGMA user_version = 3")
         c.commit()
 
     def fechar(self):
@@ -162,13 +179,14 @@ class Banco:
             (c.id, c.banca_id, c.slug, c.nome, c.orgao, c.esfera, c.ano, c.url_pagina, c.url_edital))
         self.con.commit()
 
-    def _cargo(self, concurso_id, nome, nivel):
+    def _cargo(self, concurso_id, nome, nivel, nome_oficial=None):
         norm = normalizar(nome)
         self.con.execute(
-            """INSERT INTO cargo (concurso_id, nome, nome_norm, nivel) VALUES (?,?,?,?)
+            """INSERT INTO cargo (concurso_id, nome, nome_norm, nivel, nome_oficial) VALUES (?,?,?,?,?)
                ON CONFLICT(concurso_id, nome_norm) DO UPDATE SET
-                 nivel = COALESCE(excluded.nivel, cargo.nivel)""",
-            (concurso_id, nome, norm, nivel))
+                 nivel = COALESCE(excluded.nivel, cargo.nivel),
+                 nome_oficial = COALESCE(excluded.nome_oficial, cargo.nome_oficial)""",
+            (concurso_id, nome, norm, nivel, nome_oficial))
         return self.con.execute(
             "SELECT id FROM cargo WHERE concurso_id=? AND nome_norm=?", (concurso_id, norm)
         ).fetchone()[0]
@@ -186,18 +204,20 @@ class Banco:
             raise
 
     def _importar(self, cad, questoes, gabarito, alertas_extra=()):
-        cargo_id = self._cargo(cad.concurso_id, cad.cargo, cad.nivel)
+        cargo_id = self._cargo(cad.concurso_id, cad.cargo, cad.nivel, cad.cargo_oficial)
         data = cad.data_aplicacao.isoformat() if cad.data_aplicacao else None
         achado = self.con.execute(
             "SELECT id FROM caderno WHERE concurso_id=? AND cargo_id=? AND fase=? AND COALESCE(tipo,'')=?",
             (cad.concurso_id, cargo_id, cad.fase, cad.tipo or "")).fetchone()
         valores = (data, cad.n_questoes_esperado, cad.url_prova, cad.url_gabarito,
-                   cad.gabarito_situacao, cad.pdf_sha256, cad.extrator_versao)
+                   cad.gabarito_situacao, cad.pdf_sha256, cad.extrator_versao, cad.gabarito_secao,
+                   cad.gabarito_nota, cad.gabarito_vinculo, (cad.capa or "")[:1500] or None)
         if achado:
             caderno_id = achado[0]
             self.con.execute(
                 """UPDATE caderno SET data_aplicacao=?, n_questoes_esperado=?, url_prova=?,
                    url_gabarito=?, gabarito_situacao=?, pdf_sha256=?, extrator_versao=?,
+                   gabarito_secao=?, gabarito_nota=?, gabarito_vinculo=?, capa=?,
                    coletado_em=CURRENT_TIMESTAMP WHERE id=?""", (*valores, caderno_id))
             antigas = [r[0] for r in self.con.execute(
                 "SELECT DISTINCT questao_id FROM aplicacao WHERE caderno_id=?", (caderno_id,))]
@@ -222,7 +242,8 @@ class Banco:
             caderno_id = self.con.execute(
                 """INSERT INTO caderno (concurso_id, cargo_id, fase, tipo, data_aplicacao,
                    n_questoes_esperado, url_prova, url_gabarito, gabarito_situacao,
-                   pdf_sha256, extrator_versao) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                   pdf_sha256, extrator_versao, gabarito_secao, gabarito_nota, gabarito_vinculo, capa)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (cad.concurso_id, cargo_id, cad.fase, cad.tipo, *valores)).lastrowid
 
         rel = Relatorio(caderno_id=caderno_id, lidas=len(questoes))
@@ -567,6 +588,12 @@ class Banco:
                 inferidos[r["questao_id"]].append({"norma": r["norma_id"], "artigo": r["artigo"], "metodo": r["metodo"],
                                                    "score": r["score"], "status": r["status"],
                                                    "evidencia": r["evidencia"]})
+        mapa = defaultdict(list)            # artigo consolidado de cada questão (enrich/mapa.py)
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_artigo'").fetchone():
+            for r in self.con.execute("""SELECT x.*, n.nome FROM questao_artigo x LEFT JOIN norma n ON n.id = x.norma_id
+                                         ORDER BY x.questao_id, x.status, x.norma_id, x.artigo"""):
+                mapa[r["questao_id"]].append({"norma": r["norma_id"], "norma_nome": r["nome"], "artigo": r["artigo"],
+                                              "fonte": r["fonte"], "status": r["status"]})
         corrigidas = {r[0] for r in self.con.execute("SELECT questao_id FROM questao_corrigida")}
         removidas = {}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_removida'").fetchone():
@@ -584,6 +611,7 @@ class Banco:
         aplic = defaultdict(list)
         for r in self.con.execute(
             """SELECT a.*, c.tipo, c.fase, c.qa_status AS cad_status, c.data_aplicacao, g.nome AS cargo, g.nivel,
+                      COALESCE(g.nome_oficial, g.nome) AS cargo_oficial, c.gabarito_vinculo,
                       k.id AS concurso_id, k.nome AS concurso_nome, k.ano, k.orgao, k.banca_id
                FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id
                JOIN cargo g ON g.id = c.cargo_id JOIN concurso k ON k.id = c.concurso_id
@@ -624,8 +652,10 @@ class Banco:
                             key=lambda t: (t[0], str(t[3])))
                     ],
                     "cargos": sorted({a["cargo"] for a in aps}),
+                    "cargos_oficiais": sorted({a["cargo_oficial"] for a in aps}),
                     "aplicacoes": [
-                        {"concurso": a["concurso_id"], "cargo": a["cargo"], "fase": a["fase"],
+                        {"concurso": a["concurso_id"], "cargo": a["cargo"], "cargo_oficial": a["cargo_oficial"],
+                         "nivel": a["nivel"], "fase": a["fase"], "gabarito_vinculo": a["gabarito_vinculo"],
                          "data_aplicacao": a["data_aplicacao"],
                          "tipo": a["tipo"], "numero": a["numero"], "letra": a["letra"],
                          "gabarito_status": a["gabarito_status"],
@@ -664,6 +694,7 @@ class Banco:
                         for d in dispositivos.get(q["id"], [])
                     ],
                     "artigos_inferidos": inferidos.get(q["id"], []),
+                    "artigos": mapa.get(q["id"], []),   # o que entra no mapa: citado ou inferido, com status
                     "qa_status": q["qa_status"],
                 }
                 f.write(json.dumps(registro, ensure_ascii=False) + "\n")

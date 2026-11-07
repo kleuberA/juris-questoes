@@ -629,3 +629,41 @@ Evolução medida durante o trabalho: BM25 só com texto 35% no 1º; com rubrica
 **Resultado:** 215 questões novas com artigo `ok` por transcrição; 2.861 com sugestões. No export padrão das jurídicas, questões com artigo `ok` passaram de 460 (10,9%) para 637 (15,1%), e 1.432 (33,9%) têm sugestão para revisar.
 
 **Limite medido:** comparação de palavras não passa de ~45% no 1º lugar porque as questões de FGV/OAB são casos narrados ("Sérgio apresentou documento adulterado ao gerente"), não a letra da lei. O próximo salto exige semântica: embeddings para busca (etapa 3) e reranking por modelo de linguagem restrito aos candidatos do BM25 (etapa 4), que já entra com 76% de chance de ter o artigo certo entre os 10 primeiros.
+
+---
+
+## 16. Gabarito do cargo certo e mapa de artigos (2026-11-06)
+
+### O erro
+
+O gabarito de um concurso grande traz uma seção por cargo e tipo ("Professor de Física – Tipo 1"). O casamento antigo juntava *todas* as palavras da capa num saco só e aceitava sem conferir um PDF que só tinha uma seção. Relendo os 296 cadernos FGV do cache, 8 estavam com respostas de outro cargo:
+
+| Caderno | Recebia o gabarito de |
+|---|---|
+| see-pe Professor de Física | Professor de **Educação** Física ("educação" estava na capa: "Secretaria de Educação") |
+| pcpi25 Oficial Investigador e 3 Peritos | Delegado (o PDF do Delegado vinha antes na página e só tinha uma seção) |
+| tceba Agente Público | Analista de Controle Externo |
+| pssibge25 Supervisor de Coleta | Agente de Pesquisas e Mapeamento |
+| fempar27 (Tipo 1 Inglês × Espanhol) | a seção de Inglês, por ordem |
+
+### A regra nova (`bancas/fgv.vincular_gabarito`)
+
+- **Três evidências independentes do cargo:** o nome na página, o nome do arquivo da prova (`oficial-investigador-cns100-tipo-1.pdf`) e as linhas do topo da capa, em janelas de 1 a 3 linhas (o cargo vem numa linha própria: "PROFESSOR DE FÍSICA").
+- **Nota = F1 entre as palavras do título da seção e cada evidência:** palavra a mais no título ("Educação") derruba a precisão; título genérico demais ("Analista Judiciário") derruba a cobertura. Também vale só o final do título ("Técnico em Desenvolvimento ... - Assistente Administrativo" contra a capa "ASSISTENTE ADMINISTRATIVO"). Código do cargo igual nos dois lados (`CNS106`) decide.
+- **Grafia parecida exige o mesmo começo:** "Neurologista" e "Pneumologista" deixam de ser a mesma palavra.
+- **Nunca chuta:** nota < 0,30 com outras seções → recusa; empate → usa só as respostas em que as seções empatadas concordam; nota < 0,50 com a capa dizendo outro cargo → `conflito`, a seção nunca é usada.
+- **O pipeline (`pipeline.escolher_gabarito`) avalia todos os PDFs de gabarito da aplicação** e fica com o melhor: compatível com as questões, vínculo mais seguro, definitivo, nota. Antes era o primeiro que tivesse uma seção do tipo.
+
+Resultado nos 296 cadernos: 277 iguais com confiança alta, os 8 errados corrigidos (recoletando, cada um achou a própria seção em outro PDF), nenhum caderno certo perdido.
+
+### O que fica gravado
+
+- `caderno.gabarito_secao`, `gabarito_nota`, `gabarito_vinculo` (alta | media | baixa) e `capa` (esquema v3, migração automática).
+- `cargo.nome_oficial`: o nome como a banca escreve no gabarito quando o vínculo é seguro ("cns107-especialista-legislativo-..." → "Especialista Legislativo - Nível IV - Elaboração Legislativa"). Não substitui o nome da página quando a seção é mais genérica.
+- `conferir-gabaritos` refaz a conferência com os PDFs do cache (sem internet), preenche esses campos nos cadernos antigos e, com `--corrigir`, recoleta os concursos com gabarito de outro cargo.
+
+### Mapa de artigos (`enrich/mapa.py`)
+
+`questao_artigo` tem um artigo por questão, de onde vier: `citado` (etapa 1), `citado_distrator` (só alternativa errada cita: `revisar`), `inferido_<metodo>` (etapa 2, só o 1º colocado e só para quem não cita artigo). A view `v_mapa_artigos` cruza com banca, concurso, ano, cargo oficial, nível e disciplina. `python -m provas mapa` conta questões **distintas** (os 4 tipos de caderno contam uma vez) e concursos; por padrão só status `ok`. O export JSONL ganhou `artigos`, `cargos_oficiais`, e `cargo_oficial`/`nivel`/`gabarito_vinculo` em cada aplicação.
+
+`python -m provas autopilot fgv --anos 2025-2026` encadeia coleta, enriquecimento, texto das leis, nova inferência, mapa, conferência do gabarito e auditoria, e sai com código 1 se sobrar gabarito de outro cargo ou defeito fora da revisão.

@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from ..core.http import Cliente
-from ..core.models import CARGO_UNICO, Concurso, GabaritoItem, QuestaoLida
+from ..core.models import CARGO_UNICO, Concurso, GabaritoItem, QuestaoLida, VinculoGabarito
 
 TIPOS_DOC = {"edital", "prova_objetiva", "prova_outra", "gabarito_prelim", "gabarito_def", "outro"}
 
@@ -63,6 +63,13 @@ class BancaAdapter(ABC):
     def ler_gabarito(self, doc: Documento, cargo: str, textos: list[tuple[Documento, Path]]
                      ) -> dict[int, GabaritoItem]:
         """Gabarito do caderno `doc` a partir dos PDFs de gabarito (já em ordem de preferência)."""
+
+    def vincular_gabarito(self, doc: Documento, cargo: str, textos: list[tuple[Documento, Path]]
+                          ) -> VinculoGabarito | None:
+        """Como ler_gabarito, mas dizendo qual seção foi usada e com que segurança. Bancas cujo gabarito
+        não se divide por cargo (OAB) ficam com este padrão: confiança média, sem título."""
+        respostas = self.ler_gabarito(doc, cargo, textos)
+        return VinculoGabarito(respostas, confianca="media") if respostas else None
 
     def montar_concurso(self, ref: ConcursoRef) -> Concurso:
         return Concurso(id=f"{self.id}:{ref.slug}", banca_id=self.id, slug=ref.slug,
