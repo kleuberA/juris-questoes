@@ -110,14 +110,33 @@ def gabarito_compativel(gab, questoes):
 
 
 ORDEM_CONFIANCA = {"alta": 2, "media": 1, "baixa": 0}
+MINIMO_CONHECIDAS = 8       # questões com resposta já conhecida (de outros cargos) para o veto valer
+CONCORDANCIA_MINIMA = 0.5   # gabarito de outro cargo concorda ~20-25% por acaso; o certo, ~100%
+FAIXA_NOTA = 0.1            # notas tão próximas são o mesmo cargo com outra grafia
 
 
-def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=None, log=print):
-    """((respostas, situação, url, vínculo), alertas) do melhor gabarito do caderno entre TODOS os da
-    aplicação, em vez do primeiro que tiver uma seção do tipo: um PDF só com "Delegado" não serve ao
-    Oficial Investigador só porque veio antes na página. Vence, nesta ordem: compatível com as
-    questões, vínculo mais seguro, definitivo, nota. Seção que contradiz a capa nunca é usada."""
+def concordancia(respostas, questoes, conhecidas):
+    """(iguais, comparadas): nas questões deste caderno cuja resposta certa já é conhecida (de cadernos de
+    outros cargos com gabarito definitivo), quantas o gabarito candidato acerta. É a "impressão digital"
+    do gabarito: um gabarito de outro cargo ou de outra prova concorda só por acaso."""
+    iguais = comparadas = 0
+    for q in questoes:
+        certo, item = conhecidas.get(q.numero), respostas.get(q.numero)
+        if certo is None or item is None or not item.letra or item.letra not in q.alternativas:
+            continue
+        comparadas += 1
+        iguais += normalizar(q.alternativas[item.letra]) == certo
+    return iguais, comparadas
+
+
+def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=None, log=print, conhecidas=None):
+    """((respostas, situação, url, vínculo), alertas) do melhor gabarito do caderno entre TODOS os PDFs da
+    aplicação (nunca o primeiro que serve: o PDF dos médicos tem "Radioterapia" e o certo para o caderno de
+    Físicos era o da área assistencial). Vence, nesta ordem: compatível com as questões, nota do cargo,
+    vínculo mais seguro, definitivo e, no empate, quem concorda com as respostas já conhecidas. Seção que
+    contradiz a capa nunca é usada; discordar das respostas conhecidas vira alerta (para revisar)."""
     falhas = set() if falhas is None else falhas
+    conhecidas = conhecidas or {}
     opcoes, recusas = [], []
     for g in gabaritos:
         try:
@@ -132,14 +151,24 @@ def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=No
         if not v.respostas:
             recusas.append((g, v))
             continue
+        iguais, comparadas = concordancia(v.respostas, questoes, conhecidas)
+        taxa = iguais / comparadas if comparadas else None
+        if comparadas >= MINIMO_CONHECIDAS and taxa < CONCORDANCIA_MINIMA:
+            # só aviso: as respostas guardadas podem ter vindo de um vínculo errado antigo (MPRJ: o Técnico tinha
+            # as do Analista), e vetar por elas perpetuaria o erro. A nota do cargo manda; isto só desempata.
+            v.motivo = (f"a seção '{v.rotulo}' acerta só {iguais} de {comparadas} questões cuja resposta já estava "
+                        "no banco por outros cargos")
         compativel = gabarito_compativel(v.respostas, questoes)
-        opcoes.append(((compativel, ORDEM_CONFIANCA[v.confianca], g.tipo_doc == "gabarito_def", v.nota or 0),
-                       (v.respostas, _situacao(g), g.url, v)))
-        if compativel and v.confianca == "alta" and g.tipo_doc == "gabarito_def":
-            break           # não precisa abrir os outros PDFs
+        chave = (ORDEM_CONFIANCA[v.confianca], g.tipo_doc == "gabarito_def", taxa if taxa is not None else 0.5,
+                 v.nota or 0)
+        opcoes.append((compativel, v.nota or 0, chave, (v.respostas, _situacao(g), g.url, v)))
     alertas = []
     if opcoes:
-        chave, escolha = max(opcoes, key=lambda o: o[0])
+        # notas a menos de 0,1 da melhor são o mesmo cargo escrito de outro jeito ("ACUPUNTURA" no preliminar,
+        # "Grupo - Acupuntura" no definitivo): entre elas decide confiança, definitivo e concordância
+        compativeis = [o for o in opcoes if o[0]] or opcoes
+        melhor_nota = max(o[1] for o in compativeis)
+        *_, escolha = max((o for o in compativeis if o[1] >= melhor_nota - FAIXA_NOTA), key=lambda o: o[2])
         v = escolha[3]
         if v.motivo:
             alertas.append(f"gabarito: {v.motivo}")
@@ -148,7 +177,7 @@ def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=No
         return escolha, alertas
     for g, v in sorted(recusas, key=lambda r: not r[1].conflito)[:1]:
         alertas.append(f"gabarito: {v.motivo} ({g.url.rsplit('/', 1)[-1]})")
-    return ({}, None, None, recusas[0][1] if recusas else None), alertas
+    return ({}, None, None, None), alertas
 
 
 def cargo_oficial(vinculo, cargo):
@@ -236,7 +265,7 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
 
                 escolha, alertas_gab = escolher_gabarito(
                     adapter, doc, lido.questoes, gabaritos_da_aplicacao(gabaritos, doc), pdf_gabarito,
-                    gab_falhas, log)
+                    gab_falhas, log, db.respostas_conhecidas(lido.questoes, doc.url))
                 gab, situacao, url_gab, vinculo = escolha
                 data = lido.data or doc.data
                 if data:

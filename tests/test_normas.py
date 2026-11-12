@@ -170,9 +170,9 @@ class TestBanco(unittest.TestCase):
             caminho = Path(d) / "p.db"
             Banco(caminho).fechar()
             con = sqlite3.connect(caminho)
-            for qid, enun in (("q1", "Nos termos do art. 3º da Lei nº 1.234/2001, assinale."),
-                              ("q2", "Segundo a Lei 1.234/2001, assinale."),
-                              ("q3", "Conforme o art. 5º da Lei nº 1.234, assinale.")):
+            for qid, enun in (("q1", "Nos termos do art. 3º da Lei nº 5.678/2001, assinale."),
+                              ("q2", "Segundo a Lei 5.678/2001, assinale."),
+                              ("q3", "Conforme o art. 5º da Lei nº 5.678, assinale.")):
                 con.execute("INSERT INTO questao (id, enunciado) VALUES (?, ?)", (qid, enun))
             con.commit()
             con.close()
@@ -181,11 +181,28 @@ class TestBanco(unittest.TestCase):
             con = sqlite3.connect(caminho)
             rows = con.execute("SELECT questao_id, norma_id, artigo, status FROM questao_dispositivo "
                                "ORDER BY questao_id").fetchall()
-            self.assertEqual(rows, [("q1", "lei:1234:2001", "3", "ok"), ("q3", "lei:1234:2001", "5", "ok")])
+            self.assertEqual(rows, [("q1", "lei:5678:2001", "3", "ok"), ("q3", "lei:5678:2001", "5", "ok")])
             self.assertEqual(con.execute("SELECT artigos FROM questao_norma WHERE questao_id='q2'").fetchone()[0], "[]")
-            self.assertEqual(con.execute("SELECT nome FROM norma WHERE id='lei:1234:2001'").fetchone()[0],
-                             "Lei 1.234/2001")
+            self.assertEqual(con.execute("SELECT nome FROM norma WHERE id='lei:5678:2001'").fetchone()[0],
+                             "Lei 5.678/2001")
             con.close()
+
+
+
+class LeiHipoteticaEPapel(unittest.TestCase):
+    def test_lei_123_do_municipio_alfa_nao_e_lei(self):
+        from provas.enrich.normas import detectar
+        r = detectar("A Câmara do Município Alfa editou a Lei nº 123, autorizando a despesa.", {})
+        self.assertEqual(r.normas, {})
+        self.assertIn("lei:8112:1990", detectar("Segundo a Lei nº 8.112/1990, assinale.", {}).normas)
+
+    def test_onde_a_lei_aparece(self):
+        from provas.enrich.normas import detectar
+        r = detectar("Sobre o servidor público, assinale a correta.",
+                     {0: "Conforme a Lei nº 8.112/1990, ...", 1: "Segundo a Lei nº 9.784/1999, ..."}, correta=1)
+        self.assertEqual(r.papel_norma, {"lei:8112:1990": "distrator", "lei:9784:1999": "correta"})
+        r = detectar("Nos termos da Lei nº 8.112/1990, assinale.", {0: "a Lei nº 8.112/1990 diz"}, correta=1)
+        self.assertEqual(r.papel_norma["lei:8112:1990"], "enunciado")
 
 
 if __name__ == "__main__":

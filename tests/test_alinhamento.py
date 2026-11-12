@@ -77,3 +77,26 @@ class TestAlinhamento(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PesoDosMaisCobrados(unittest.TestCase):
+    """Empate de vocabulário: ganha o artigo que mais cai (medido: 1º lugar 48,0% -> 52,8%)."""
+
+    def test_prior_desempata_e_a_avaliacao_nao_usa_a_propria_resposta(self):
+        caminho = banco([])
+        con = sqlite3.connect(caminho)
+        con.executescript(normas.ESQUEMA)
+        con.executemany("""INSERT INTO questao_dispositivo (questao_id, seq, norma_id, artigo, parte, papel, origem,
+                           confianca, status, trecho, versao) VALUES (?, 0, 'dl:2848:1940', '157', 'enunciado',
+                           'enunciado', 'explicita', 1, 'ok', 'art. 157', 1)""", [(f"q{i}",) for i in range(20)])
+        con.commit()
+        idx = alinhamento.Indice(con)
+        self.assertEqual(idx.prior[("dl:2848:1940", "157")], 20)
+        texto = "subtrair coisa alheia para si ou para outrem"
+        sem = alinhamento.Indice(con)
+        sem.prior = {}
+        self.assertEqual(sem.ranking(texto, {"dl:2848:1940"}, 1)[0].artigo, "155")
+        self.assertEqual(idx.ranking(texto, {"dl:2848:1940"}, 1)[0].artigo, "157")
+        idx.prior = {("dl:2848:1940", "157"): 1}       # a única cobrança é a da própria questão: não conta
+        self.assertEqual(idx.ranking(texto, {"dl:2848:1940"}, 1, excluir={("dl:2848:1940", "157")})[0].artigo, "155")
+        con.close()

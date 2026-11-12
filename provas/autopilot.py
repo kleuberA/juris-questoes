@@ -3,7 +3,8 @@
     python -m provas autopilot fgv --anos 2025-2026
 
 Na ordem: coleta (busca por ano; OAB pelo lote) -> disciplina, jurídica, normas, artigos, mapa -> texto das
-leis citadas (Planalto) e nova inferência com ele -> conferência do gabarito x cargo -> auditoria -> resumo.
+leis citadas (Planalto) e nova inferência com ele -> conferência do gabarito x cargo -> auditoria -> resumo
+-> painel.html.
 Cada etapa é a mesma do comando avulso; rodar de novo só coleta o que falta (use --refazer para recoletar).
 Sai com código 1 se sobrou caderno com gabarito de outro cargo ou defeito fora da fila de revisão.
 """
@@ -22,10 +23,9 @@ def _etapa(nome):
 
 def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None):
     from .busca import buscar_ano
-    from .cli import _enriquecer, _imprimir_mapa
-    from .enrich.alinhamento import classificar_banco as inferir_artigos
+    from .cli import _enriquecer, _imprimir_mapa, _inferir_e_aprender
     from .enrich.leis import coletar as coletar_leis
-    from .enrich.mapa import construir as construir_mapa, ranking
+    from .enrich.mapa import ranking
     from .auditoria import auditar
     from .vinculo import conferir
 
@@ -47,18 +47,17 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None)
     imprimir_relatorio(resumos)
 
     _etapa("2. enriquecimento: disciplina, jurídica, normas, artigos, mapa")
-    _enriquecer(caminho)
+    _enriquecer(caminho, aprender=not com_leis)      # com as leis, a etapa 3 aprende depois de baixá-las
 
     if com_leis:
         _etapa("3. texto das leis citadas (Planalto) e nova inferência de artigos")
         try:
-            r = coletar_leis(caminho, data, cliente, 5, False, None)
+            r = coletar_leis(caminho, data, cliente, 2, False, None)
             print(f"{r['baixadas']} norma(s), {r['dispositivos']} dispositivos; "
                   f"sem fonte: {', '.join(r['sem_fonte']) or '-'}")
         except Exception as exc:
             print(f"leis não atualizadas ({type(exc).__name__}: {exc}); a inferência usa o texto já baixado")
-        print("artigos inferidos:", inferir_artigos(caminho))
-        print("mapa de artigos:", construir_mapa(caminho))
+        _inferir_e_aprender(caminho)
 
     _etapa("4. o gabarito de cada caderno é do cargo certo?")
     contagem, problemas = conferir(caminho, data)
@@ -83,4 +82,8 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None)
     con.close()
     print("\n  artigos mais cobrados (status ok) nos anos pedidos:")
     _imprimir_mapa(ranking(caminho, "artigo", anos=anos, top=10), "artigo")
+
+    _etapa("7. painel")
+    from .painel import gerar
+    print(f"  abra no navegador: {gerar(caminho, data, 'painel.html').resolve()}")
     return 1 if problemas or pior else 0

@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS questao_dispositivo (
   PRIMARY KEY (questao_id, seq)
 );
 CREATE INDEX IF NOT EXISTS ix_dispositivo_norma ON questao_dispositivo (norma_id, artigo);
+CREATE TABLE IF NOT EXISTS questao_norma_papel (     -- onde cada norma citada aparece (o mais forte)
+  questao_id TEXT NOT NULL REFERENCES questao(id) ON DELETE CASCADE,
+  norma_id TEXT NOT NULL,
+  papel TEXT NOT NULL,                -- enunciado | apoio | correta | alternativa (sem gabarito) | distrator
+  PRIMARY KEY (questao_id, norma_id)
+);
 """
 
 CONFIANCA = {"explicita": 0.97, "antes": 0.93, "lista": 0.93, "anafora": 0.85,
@@ -346,6 +352,16 @@ class Dispositivo:
 class Resultado:
     dispositivos: list = field(default_factory=list)
     normas: dict = field(default_factory=dict)        # norma_id -> nome achado no texto (ou None)
+    papel_norma: dict = field(default_factory=dict)   # norma_id -> onde aparece de mais forte (PRIORIDADE_PAPEL)
+
+    def marcar(self, norma_id, papel):
+        if PRIORIDADE_PAPEL.get(papel, 9) < PRIORIDADE_PAPEL.get(self.papel_norma.get(norma_id), 9):
+            self.papel_norma[norma_id] = papel
+
+
+# a lei citada no enunciado, no texto de apoio ou na alternativa certa é o assunto da questão; numa alternativa
+# errada pode ser só a pegadinha ("segundo a Lei X" quando a resposta é da Lei Y)
+PRIORIDADE_PAPEL = {"enunciado": 0, "apoio": 1, "correta": 2, "alternativa": 3, "distrator": 4}
 
 
 # ------------------------------------------------------------------ auxiliares ---
@@ -409,6 +425,11 @@ for _i in NOMES:
         _ID_POR_NUMERO[(_p[0], _p[1])] = _i
 
 
+# números das leis hipotéticas das bancas (sem ano): sequências 123, 1234, 12345... e repetições 111, 1111...
+NUMEROS_FICTICIOS = {"123", "1234", "12345", "123456", "321", "4321", "54321"} | \
+    {d * k for d in "123456789" for k in (3, 4, 5)}
+
+
 def _id_numerado(m):
     tipo_txt = " ".join(m.group("tipo").lower().split())
     tipo = next(t for p, t in _PREFIXO_TIPO if tipo_txt.startswith(p))
@@ -424,6 +445,8 @@ def _id_numerado(m):
         return None
     if tipo in ("res", "portaria", "in", "provimento", "circular", "deliberacao") and not (m.group("marca") or ano):
         return None
+    if not ano and num in NUMEROS_FICTICIOS:
+        return None             # "a Câmara do Município Alfa editou a Lei nº 123": lei hipotética do enunciado
     if esfera:
         tipo = f"{tipo}-{esfera}"
     partes = [tipo] + ([orgao] if orgao and tipo in ("res", "portaria", "in", "provimento", "circular",
@@ -706,6 +729,7 @@ def detectar(enunciado, alternativas, texto_apoio=None, correta=None):
         for x in mencoes:
             if not x.fraca:
                 res.normas.setdefault(x.norma_id, x.nome)
+                res.marcar(x.norma_id, _papel(parte, alt, correta))
             if x.norma_id.startswith(("sv:", "sumula")):
                 res.dispositivos.append(Dispositivo(x.norma_id, None, origem="explicita", trecho=x.texto[:160],
                                                     parte=parte, alternativa=alt, papel=_papel(parte, alt, correta)))
@@ -716,6 +740,7 @@ def detectar(enunciado, alternativas, texto_apoio=None, correta=None):
             if g.norma:
                 usadas.add(g.norma.norma_id)
                 res.normas.setdefault(g.norma.norma_id, g.norma.nome)
+                res.marcar(g.norma.norma_id, _papel(parte, alt, correta))
             for art in g.artigos:
                 folhas = g.folhas if art == g.artigos[-1] else [(None, None, None)]
                 for par, inc, al in folhas:
@@ -820,6 +845,8 @@ def classificar_banco(caminho_db, log=print):
 
     con.execute("DELETE FROM questao_dispositivo")
     con.execute("DELETE FROM questao_norma")
+    con.execute("DELETE FROM questao_norma_papel")
+    papeis = []
     nomes_achados, contagem, linhas_norma = {}, Counter(), []
     for qid, res in resultados.items():
         por_norma = {}
@@ -840,6 +867,12 @@ def classificar_banco(caminho_db, log=print):
                     n["artigos"].append(d.artigo)
                 if d.confianca > n["confianca"] or n["origem"] == "citada":
                     n["origem"], n["confianca"] = d.origem, max(d.confianca, n["confianca"])
+        melhor = {}
+        for nid, papel in res.papel_norma.items():     # 'lei:8112' e 'lei:8112:1990' viram a mesma norma
+            nid = com_ano(nid)
+            if PRIORIDADE_PAPEL[papel] < PRIORIDADE_PAPEL.get(melhor.get(nid), 9):
+                melhor[nid] = papel
+        papeis += [(qid, nid, papel) for nid, papel in melhor.items()]
         for nid, n in por_norma.items():
             artigos = sorted(n["artigos"], key=lambda a: (int(re.match(r"\d+", a).group(0)), a))
             linhas_norma.append((qid, nid, json.dumps(artigos), n["origem"], n["confianca"]))
@@ -853,6 +886,7 @@ def classificar_banco(caminho_db, log=print):
                     "(?, ?, ?, (SELECT url_texto FROM norma WHERE id = ?))",
                     (nid, NOMES.get(nid) or nomes_achados.get(nid) or rotulo(nid), SIGLAS.get(nid), nid))
     con.executemany("INSERT INTO questao_norma VALUES (?,?,?,?,?)", linhas_norma)
+    con.executemany("INSERT OR IGNORE INTO questao_norma_papel VALUES (?,?,?)", papeis)
     con.commit()
     con.close()
     return dict(sorted(contagem.items()))

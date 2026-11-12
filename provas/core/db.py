@@ -386,6 +386,24 @@ class Banco:
                          (rel.status, json.dumps(rel.alertas, ensure_ascii=False), caderno_id))
         return rel
 
+    def respostas_conhecidas(self, questoes, url_prova):
+        """{número: texto normalizado da alternativa certa} das questões deste caderno que já estão no banco
+        com resposta apoiada por gabarito DEFINITIVO de OUTRO caderno (outra prova). Serve de impressão
+        digital para escolher o gabarito (pipeline.escolher_gabarito)."""
+        saida = {}
+        for q in questoes:
+            alts = {k.upper(): limpar(v) for k, v in q.alternativas.items()}
+            h = hash_questao(limpar(q.enunciado), alts, limpar(q.texto_apoio) or None, q.imagens_sha)
+            r = self.con.execute(
+                """SELECT x.alt_correta_texto FROM questao_alias a JOIN questao x ON x.id = a.questao_id
+                   WHERE a.hash = ? AND x.alt_correta_texto IS NOT NULL AND EXISTS (
+                     SELECT 1 FROM aplicacao p JOIN caderno k ON k.id = p.caderno_id
+                     WHERE p.questao_id = x.id AND k.url_prova != ? AND k.gabarito_situacao = 'definitivo'
+                       AND p.gabarito_status IN ('valido', 'alterada'))""", (h, url_prova)).fetchone()
+            if r:
+                saida[q.numero] = normalizar(r[0])
+        return saida
+
     # ----------------------------------------------- apoio à fusão / QA ---
     def _apoiada_por_definitivo(self, qid, ordem):
         """Algum caderno com gabarito DEFINITIVO já marca esta alternativa (ordem canônica) como certa?"""

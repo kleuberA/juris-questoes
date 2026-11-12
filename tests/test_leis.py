@@ -72,3 +72,52 @@ class TestFonte(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TextoCitadoDeOutraLei(unittest.TestCase):
+    """Lei que altera outra transcreve entre aspas os artigos alterados: esse texto não é dela."""
+    HTML = """<html><body>
+    <p>Art. 115. O Título IV do Livro IV da Parte Especial da Lei nº 10.406 (Código Civil) passa a vigorar com a seguinte redação:</p>
+    <p>“Art. 1.783-A. A tomada de decisão apoiada é o processo pelo qual a pessoa com deficiência elege apoiadores.</p>
+    <p>§ 1º Para formular pedido de tomada de decisão apoiada, a pessoa apresenta termo.” (NR)</p>
+    <p>Art. 116. Esta Lei entra em vigor após decorridos 180 dias de sua publicação.</p>
+    <p>Art. 117. Ficam revogados os dispositivos em contrário.</p>
+    </body></html>"""
+
+    def test_artigo_transcrito_fica_de_fora(self):
+        us = dividir(self.HTML, "lei:13146:2015")
+        self.assertEqual([u.artigo for u in us], ["115", "116", "117"])
+
+    def test_citacao_sem_aspas_de_fechamento_termina_no_artigo_seguinte(self):
+        html = self.HTML.replace("termo.” (NR)", "termo.")
+        self.assertEqual([u.artigo for u in dividir(html, "lei:13146:2015")], ["115", "116", "117"])
+
+
+class FontesNovas(unittest.TestCase):
+    def test_decreto_lei_antigo_com_quatro_digitos(self):
+        self.assertIn("https://www.planalto.gov.br/ccivil_03/decreto-lei/del0025.htm", candidatos("dl:25:1937"))
+
+    def test_codigo_de_etica_da_oab_sem_os_artigos_da_resolucao(self):
+        from provas.enrich.leis import _so_o_codigo
+        html = ("<p>Art. 1º Fica aprovado o Código de Ética.</p><p>Art. 2º Esta Resolução entra em vigor.</p>"
+                "<p>CÓDIGO DE ÉTICA E DISCIPLINA</p><p>Art. 1º O exercício da advocacia exige conduta compatível.</p>"
+                "<p>Art. 2º O advogado é indispensável.</p>")
+        u = _so_o_codigo(dividir(html, "res:cfoab:2:2015"), "res:cfoab:2:2015")
+        self.assertEqual([x.artigo for x in u], ["1", "2"])
+        self.assertIn("exercício da advocacia", u[0].texto)
+        self.assertEqual(candidatos("rg:eaoab:1994"), ["https://s.oab.org.br/PDF/REGULAMENTO%20GERAL.pdf"])
+
+    def test_pdf_vira_linhas_sem_cabecalho_nem_numero_de_pagina(self):
+        import pymupdf
+        from provas.enrich.leis import _html_da_fonte
+        doc = pymupdf.open()
+        for k, corpo in enumerate(["Art. 1º A advocacia é exercida", "com observância do Estatuto.",
+                                   "Art. 2º O visto do advogado é indispensável."]):
+            pg = doc.new_page()
+            pg.insert_text((50, 40), "REGULAMENTO GERAL")
+            pg.insert_text((50, 100), corpo)
+            pg.insert_text((50, 800), str(k + 1))
+        u = dividir(_html_da_fonte(doc.tobytes()), "rg:eaoab:1994")
+        self.assertEqual([(x.artigo, x.texto) for x in u],
+                         [("1", "Art. 1º A advocacia é exercida com observância do Estatuto."),
+                          ("2", "Art. 2º O visto do advogado é indispensável.")])

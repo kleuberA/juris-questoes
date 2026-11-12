@@ -62,7 +62,13 @@ CAMINHOS = {
     "dec:4388:2002": ["decreto/2002/d4388.htm"],
     "lei:6404:1976": ["leis/l6404consol.htm"],
 }
-# Fora do Planalto ou sem texto federal único (OAB, famílias genéricas): não baixamos.
+# Fora do Planalto, mas com texto oficial estável: a página ou o PDF do Conselho Federal da OAB (87 questões no
+# banco em 2026-11-08). O PDF vira linhas (`_html_da_fonte`) e passa pelo mesmo divisor.
+FONTES_EXTERNAS = {
+    "res:cfoab:2:2015": "https://www.oab.org.br/leisnormas/legislacao/resolucoes/02-2015",   # Código de Ética e Disciplina
+    "rg:eaoab:1994": "https://s.oab.org.br/PDF/REGULAMENTO%20GERAL.pdf",                    # Regulamento Geral
+}
+# Fora do Planalto ou sem texto federal único (famílias genéricas): não baixamos.
 FORA_DO_PLANALTO = ("res:", "rg:", "ce", "ri", "lo", "codigo", "estatuto", "tratado", "sumula", "sv:", "dudh:",
                     "portaria", "in:", "lei-", "decreto-", "provimento", "circular")
 
@@ -75,6 +81,8 @@ def _faixa(ano):
 
 def candidatos(norma_id):
     """URLs prováveis do texto compilado no Planalto, da mais para a menos provável."""
+    if norma_id in FONTES_EXTERNAS:
+        return [FONTES_EXTERNAS[norma_id]]
     if norma_id in CAMINHOS:
         return [BASE + c for c in CAMINHOS[norma_id]]
     p = norma_id.split(":")
@@ -86,7 +94,7 @@ def candidatos(norma_id):
     out = []
     if tipo == "lei":
         if ano <= 2000:
-            out += [f"leis/l{num}{s}.htm" for s in sufixos]
+            out += [f"leis/l{n}{s}.htm" for n in dict.fromkeys((num, num.zfill(4))) for s in sufixos]
         elif ano == 2001:
             out += [f"leis/leis_2001/l{num}{s}.htm" for s in sufixos]
         elif ano <= 2003:
@@ -96,7 +104,8 @@ def candidatos(norma_id):
     elif tipo == "lc":
         out += [f"leis/lcp/lcp{num}{s}.htm" for s in sufixos]
     elif tipo == "dl":
-        out += [f"decreto-lei/del{num}{s}.htm" for s in sufixos]
+        # os decretos-leis antigos usam número com 4 dígitos: del0025.htm (DL 25/1937), Del0200.htm (DL 200/1967)
+        out += [f"decreto-lei/del{n}{s}.htm" for n in dict.fromkeys((num, num.zfill(4))) for s in sufixos]
     elif tipo in ("dec", "decreto"):
         n4 = num.zfill(4)
         if ano < 2004:
@@ -118,8 +127,35 @@ def _texto_html(conteudo):
         return conteudo.decode("cp1252", errors="replace")
 
 
+def _html_da_fonte(conteudo):
+    """HTML da norma a partir do arquivo baixado. PDF (Regulamento Geral da OAB): uma linha por <p>, sem o
+    cabeçalho repetido em toda página nem o número da página; o divisor junta as linhas quebradas."""
+    if not conteudo.startswith(b"%PDF"):
+        return _texto_html(conteudo)
+    import html as html_lib
+    from collections import Counter
+    import pymupdf
+    with pymupdf.open(stream=conteudo, filetype="pdf") as doc:
+        paginas = [p.get_text().splitlines() for p in doc]
+    linhas = [ln.strip() for pg in paginas for ln in pg if ln.strip()]
+    cabecalhos = {t for t, k in Counter(linhas).items() if k >= len(paginas) * 0.6 and len(t) < 60}
+    return "".join(f"<p>{html_lib.escape(t)}</p>" for t in linhas
+                   if t not in cabecalhos and not re.fullmatch(r"\d{1,3}", t))
+
+
+def _so_o_codigo(unidades, norma_id):
+    """A página do Código de Ética da OAB começa pela resolução que o aprova (arts. 1º e 2º dela): o código
+    começa no segundo art. 1º."""
+    if norma_id != "res:cfoab:2:2015":
+        return unidades
+    inicios = [k for k, u in enumerate(unidades) if u.artigo == "1" and u.paragrafo is None and u.inciso is None]
+    return unidades[inicios[1]:] if len(inicios) > 1 else unidades
+
+
 def _confere(norma_id, html):
     """A página é desta norma? O número (ou o título da CF) tem de estar no começo do texto."""
+    if norma_id in FONTES_EXTERNAS:
+        return True             # endereço fixo e oficial
     inicio = " ".join(BeautifulSoup(html[:60000], "html.parser").get_text(" ").split())[:3000]
     if norma_id in ("cf:1988", "adct:1988"):
         return bool(re.search(r"CONSTITUI[ÇC][ÃA]O\s+DA\s+REP[ÚU]BLICA\s+FEDERATIVA", inicio, re.I))
@@ -141,7 +177,7 @@ def baixar(norma_id, destino_dir, cliente, refazer=False, log=print):
             r = cliente.get(url)
         except Exception:               # 404 e afins: próximo candidato
             continue
-        html = _texto_html(r.content)
+        html = _texto_html(r.content) if not r.content.startswith(b"%PDF") else ""
         if not _confere(norma_id, html):
             log(f"  {norma_id}: {url} respondeu, mas não é esta norma")
             continue
@@ -277,6 +313,10 @@ def _separar_notas(u):
 _ORDEM_NIVEL = {"PAR": 0, "LIV": 1, "TIT": 2, "CAP": 3, "SEC": 4, "SUB": 5}
 
 
+REGEX_ABRE_CITACAO = re.compile(r"^\s*[“\"]")
+REGEX_FECHA_CITACAO = re.compile(r"[”\"]\s*(?:\((?:NR|AC)\)\s*)?[.;]?\s*$")
+
+
 def _nivel(titulo):
     m = REGEX_ESTRUTURA.match(titulo)
     return normas._sem_acento(m.group(0)).upper()[:3] if m else None
@@ -302,7 +342,19 @@ def dividir(html, norma_id):
     apos_rodape = False
     titulos, estrutura = [], {}          # títulos vistos desde o último dispositivo; nível -> título estrutural
     rubrica = secao = None
+    citando = False                      # dentro do texto que esta lei manda inserir em OUTRA ("passa a vigorar...")
     for texto, riscado in linhas:
+        if not tratado and art is not None and (citando or REGEX_ABRE_CITACAO.match(texto)):
+            # “Art. 1.783-A. ...” transcrito pela Lei 13.146 é artigo do Código Civil, não da 13.146: fica de fora.
+            # Sem aspas de fechamento, o artigo seguinte da própria lei encerra a citação.
+            m = REGEX_ART.match(texto)
+            num_art = re.match(r"\d+", art)
+            proximo = bool(m and not REGEX_ABRE_CITACAO.match(texto) and num_art
+                           and _num(m.group(1)) == str(int(num_art.group()) + 1))
+            if not proximo:
+                citando = not REGEX_FECHA_CITACAO.search(texto)
+                continue
+            citando = False
         if REGEX_FIM.search(texto) and art is not None and not (norma_id in ("cf:1988", "adct:1988")
                                                                  and norma == "cf:1988"):
             apos_rodape, atual = True, None     # na página da CF o rodapé vem antes do ADCT
@@ -390,14 +442,14 @@ def dividir(html, norma_id):
 
 
 # ------------------------------------------------------------------- banco ---
-def normas_a_baixar(con, minimo=5):
+def normas_a_baixar(con, minimo=2):
     """Normas federais citadas em pelo menos `minimo` questões, mais citadas primeiro."""
     ids = [r[0] for r in con.execute(
         "SELECT norma_id FROM questao_norma GROUP BY norma_id HAVING COUNT(*) >= ? ORDER BY COUNT(*) DESC", (minimo,))]
-    return [i for i in ids if not i.startswith(FORA_DO_PLANALTO) and candidatos(i)]
+    return [i for i in ids if (i in FONTES_EXTERNAS or not i.startswith(FORA_DO_PLANALTO)) and candidatos(i)]
 
 
-def coletar(caminho_db, data_dir, cliente=None, minimo=5, refazer=False, ids=None, log=print):
+def coletar(caminho_db, data_dir, cliente=None, minimo=2, refazer=False, ids=None, log=print):
     """Baixa (ou reaproveita) e divide o texto das normas; regrava norma_fonte e norma_dispositivo delas."""
     cliente = cliente or Cliente(delay=1.0)
     con = sqlite3.connect(str(caminho_db))
@@ -414,7 +466,7 @@ def coletar(caminho_db, data_dir, cliente=None, minimo=5, refazer=False, ids=Non
         inicio = time.time()
         try:
             url, caminho = baixar(nid, pasta, cliente, refazer=refazer, log=log)
-            unidades = dividir(_texto_html(caminho.read_bytes()), nid) if url else []
+            unidades = _so_o_codigo(dividir(_html_da_fonte(caminho.read_bytes()), nid), nid) if url else []
         except Exception as exc:              # uma página estranha não para o lote
             log(f"  {nid}: erro {type(exc).__name__}: {exc}")
             url, unidades = None, []

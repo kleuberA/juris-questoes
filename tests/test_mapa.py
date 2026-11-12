@@ -58,6 +58,54 @@ class TestMapa(unittest.TestCase):
         self.assertEqual(ranking(self.caminho, anos={2026}, cargo="polícia civil")[0]["concursos"], 1)
         self.assertEqual(ranking(self.caminho, cargo="juiz"), [])
 
+    def test_mapa_por_lei_conta_quem_nao_tem_artigo(self):
+        """Lei citada no enunciado conta (ok); só numa alternativa errada fica revisar; a lei provável medida
+        entra para quem não tem lei `ok`; "não cobra artigo de lei" tira a questão."""
+        from provas import revisao
+        from provas.enrich import lei_provavel
+        con = sqlite3.connect(self.caminho)
+        con.executescript(lei_provavel.ESQUEMA + revisao.ESQUEMA)
+        con.execute("INSERT INTO norma (id, nome) VALUES ('lei:8112:1990', 'Lei 8.112')")
+        a, c = self.outras
+        con.executemany("INSERT INTO questao_norma_papel VALUES (?,?,?)",
+                        [(a, "lei:8112:1990", "enunciado"), (c, "lei:9784:1999", "distrator")])
+        con.execute("INSERT INTO questao_norma_inferida VALUES (?, 'lei:8112:1990', 0.5, 1.0, ?, 'ok', 1, 'votos')", (c, a))
+        con.commit()
+        con.close()
+        construir(self.caminho)
+        leis = {(r["norma_id"], r["questoes"]) for r in ranking(self.caminho, por="norma")}
+        self.assertEqual(leis, {("dl:2848:1940", 1), ("lei:8112:1990", 2)})       # a (citada) + c (inferida)
+        con = sqlite3.connect(self.caminho)
+        fontes = set(con.execute("SELECT questao_id, norma_id, fonte || ':' || status FROM questao_lei WHERE questao_id IN (?, ?)",
+                                 (a, c)))
+        self.assertEqual(fontes, {(a, "lei:8112:1990", "citada:ok"), (a, "dl:2848:1940", "artigo:revisar"),
+                                  (c, "lei:9784:1999", "citada:revisar"), (c, "lei:8112:1990", "inferida:ok")})
+        con.execute("INSERT INTO questao_artigo_revisao (questao_id, norma_id, artigo, decisao) VALUES (?, '', '', 'sem_artigo')", (c,))
+        con.commit()
+        con.close()
+        construir(self.caminho)
+        self.assertEqual({(r["norma_id"], r["questoes"]) for r in ranking(self.caminho, por="norma")},
+                         {("dl:2848:1940", 1), ("lei:8112:1990", 1)})
+
+    def test_artigo_alterado_depois_da_prova(self):
+        from provas.enrich import desatualizada, leis
+        con = sqlite3.connect(self.caminho)
+        con.executescript(leis.ESQUEMA)
+        con.executemany("INSERT INTO norma_dispositivo VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+            ("dl:2848:1940", 0, "155", None, None, None, "Art. 155 - Subtrair...", "Furto", None, 1, None, None, None),
+            ("dl:2848:1940", 1, "155", "4", None, None, "§ 4º ...", None, None, 1, "(Redação dada pela Lei nº X)",
+             "lei:13654:2018", 2026),
+            ("dl:2848:1940", 2, "155", "4", None, None, "§ 4º redação antiga", None, None, 0, None, None, 1996)])
+        con.commit()
+        con.close()
+        construir(self.caminho)
+        self.assertEqual(desatualizada.executar(self.caminho), {"alterado": 1})
+        con = sqlite3.connect(self.caminho)
+        r = con.execute("SELECT ano_prova, ano_mudanca, alterado_por, dispositivos FROM questao_desatualizada").fetchone()
+        self.assertEqual(r, (2025, 2026, "lei:13654:2018", "§ 4"))       # a prova mais antiga (2025) conta
+        self.assertEqual(desatualizada.da_questao(con, self.furto)[0]["motivo"], "alterado")
+        con.close()
+
 
 if __name__ == "__main__":
     unittest.main()

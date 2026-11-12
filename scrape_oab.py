@@ -48,6 +48,7 @@ REGEX_ALTERNATIVA = re.compile(r"(?m)^[ \t]*\(?([A-E]|[\x00-\x1f]|[^\w\s(])\)[ \
 REGEX_MARCADOR_DUPLO = re.compile(r"(?m)^([ \t]*)([A-E])\2\)\)")
 # Lixo gráfico: letras gregas (números de página em fonte de símbolo) e bytes de controle
 REGEX_LIXO = re.compile(r"[\u0370-\u03FF\x00-\x08\x0e-\x1f]")
+REGEX_QUESTIONARIO = re.compile(r"(?i)question[\u00E1a]rio\s+de\s+percep[\u00E7c][\u00E3a]o")
 # Bytes de controle que aparecem quando a fonte do PDF não tem mapeamento de texto
 REGEX_CARACTERE_ILEGIVEL = re.compile(r"[\x00-\x08\x0e-\x1f]")
 # Cabeçalhos e rodapés repetidos em todas as páginas do caderno
@@ -264,8 +265,18 @@ def baixar(session, url, destino, delay):
     return True
 
 
+REGEX_RODAPE_NO_MEIO = re.compile(      # rodapé colado na linha do texto: "serviços.  TIPO 1 – BRANCA – Página 10"
+    r"\s*[-]?\s*\bTIPO\s+\d+\s*[–-]\s*[A-ZÀ-Ú]+\s*[–-]\s*P[ÁáAa]GINA\s+\d+", re.I)
+# "... interessados. 2": número da página. Só depois de palavra de 4+ letras: "art. 5" e "inc. 2" ficam
+REGEX_PAGINA_NO_FIM = re.compile(r"(?<=[a-zà-úA-ZÀ-Ú]{4}[.!?;:])\s+\d{1,2}$")
+
+
 def _limpa(texto):
-    return " ".join(REGEX_LIXO.sub("", texto).split())
+    """Texto de uma questão ou alternativa sem o rodapé da página. O rodapé muda de tipo para tipo (cada
+    caderno tem outra paginação): deixado no texto, a mesma questão vira duas e os tipos não se cruzam."""
+    t = REGEX_RODAPE_NO_MEIO.sub(" ", REGEX_LIXO.sub("", texto))
+    t = " ".join(t.replace("", " ").split())
+    return REGEX_PAGINA_NO_FIM.sub("", t)
 
 
 def parse_prova(texto):
@@ -274,6 +285,12 @@ def parse_prova(texto):
     Só aceita um início de questão se o número for o próximo esperado (1, 2, 3...),
     o que evita cortar em números de página ou em "questão 3" citada no enunciado.
     """
+    # a pesquisa de satisfação do fim (itens 1-10, "muito bom / bom / regular / ruim") não é prova: sem o corte,
+    # as opções dela viravam as alternativas da última questão. A capa também cita o questionário ("Além deste
+    # caderno... e o questionário de percepção"), então vale só a última menção, e na metade final do texto.
+    m_fim = ([m for m in REGEX_QUESTIONARIO.finditer(texto) if m.start() > len(texto) / 2] or [None])[-1]
+    if m_fim:
+        texto = texto[:m_fim.start()]
     por_extenso = len(REGEX_QUESTAO_EXPLICITA.findall(texto)) >= 30   # misto (1as "Questão 01", resto só número): não vale
     m_inicio = None if por_extenso else REGEX_INICIO_CADERNO.search(texto)
     if m_inicio:  # descarta as instruções da capa, que vêm antes do caderno
@@ -335,26 +352,31 @@ def _extrai_respostas(texto):
     return respostas
 
 
-# Gabarito só em tabela (2013): "nº-tipo1 nº-tipo2 nº-tipo3 nº-tipo4 LETRA"; a letra é do tipo 1
-REGEX_LINHA_TABELA = re.compile(r"(?<!\d)(\d{1,3})\s+\d{1,3}\s+\d{1,3}\s+\d{1,3}\s+([A-E]|\*|(?i:ANULAD[AO]))(?![^\W\d_])")
+# Gabarito só em tabela de correspondência: "nº-tipo1 nº-tipo2 nº-tipo3 nº-tipo4 LETRA". A OAB embaralha a ordem
+# das questões entre os tipos, não a das alternativas (medido: a mesma letra em 936 de 936 questões), então a
+# letra vale para o número da questão em cada um dos quatro tipos.
+REGEX_LINHA_TABELA = re.compile(
+    r"(?<!\d)(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})\s+([A-E]|\*|(?i:ANULAD[AO]))(?![^\W\d_])")
 
 
 def _gabarito_em_tabela(texto):
-    respostas = {}
-    for num, letra in REGEX_LINHA_TABELA.findall(texto):
-        respostas.setdefault(int(num), _normaliza_letra(letra))
-    # só vale se for uma sequência 1..N completa
-    if respostas and sorted(respostas) == list(range(1, len(respostas) + 1)) and len(respostas) >= 50:
-        return respostas
-    return {}
+    """{tipo: {número: letra}} dos quatro tipos, ou {} se o texto não é essa tabela."""
+    por_tipo = {t: {} for t in "1234"}
+    for *nums, letra in REGEX_LINHA_TABELA.findall(texto):
+        for tipo, num in zip("1234", nums):
+            por_tipo[tipo].setdefault(int(num), _normaliza_letra(letra))
+    # cada tipo só vale se for uma sequência 1..N completa
+    validos = {t: r for t, r in por_tipo.items()
+               if r and sorted(r) == list(range(1, len(r) + 1)) and len(r) >= 50}
+    return validos if "1" in validos else {}
 
 
 def parse_gabarito(texto, tipo_padrao=None):
     """Retorna {tipo: {numero: letra}}, separando pelas seções 'TIPO N' do PDF."""
     # a tabela de correspondência entre tipos (fim do PDF) só tem números, não respostas
     em_tabela = _gabarito_em_tabela(texto)
-    if em_tabela:           # o gabarito É a tabela (só do tipo 1)
-        return {"1": em_tabela}
+    if em_tabela:           # o gabarito É a tabela: vale para os quatro tipos
+        return em_tabela
     texto = REGEX_TABELA_CORRESPONDENCIA.split(texto)[0]
     texto = REGEX_LEGENDA_ANULADA.sub("", texto)
     secoes = REGEX_SECAO_GABARITO.split(texto)

@@ -4,6 +4,9 @@ Compara a questão com o texto das normas que ela cita (norma_dispositivo, ver e
 
   literal_enunciado  o enunciado transcreve um dispositivo (sequências de 3 palavras de conteúdo em comum).
                      Dá `ok` com transcrição longa: medido 46/47 certas (ARQUITETURA.md, seção 15).
+                     Também dá `ok` quando a transcrição (>= 4 trincas) e o BM25 apontam o mesmo artigo. Nunca
+                     para o art. 1º, que casa com a apresentação da lei. As duas regras juntas: 92,0% em 137
+                     questões de teste (ARQUITETURA.md, seções 17 e 18).
   literal_correta    a alternativa correta transcreve um dispositivo. Sempre `revisar`: medido ~70% de acerto
                      (a alternativa certa costuma parafrasear um artigo vizinho do cobrado).
   bm25      ranking dos artigos das normas citadas pelo vocabulário (texto + rubrica + seção). Sempre
@@ -19,14 +22,18 @@ import sqlite3
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 
 from .normas import REGEX_ARTIGO, mencoes_de_normas
 
 VERSAO = 1
 LIMIAR_LITERAL = 0.5           # sobreposição mínima (fração das trincas do lado menor) para `ok`
 TRINCAS_OK = 6                 # e pelo menos tantas trincas em comum: com 3-4, frase comum casa por acaso
+TRINCAS_CONFIRMADA = 4         # transcrição mais curta vale se o BM25 escolhe o mesmo artigo (duas evidências)
 MIN_TRINCAS = 3                # mínimo para sugerir (revisar)
 PESO_RUBRICA = 3               # o nome do artigo ("Roubo") vale por 3 ocorrências no BM25
+PESO_PRIOR = 0.1               # quanto vale ser artigo muito cobrado: nota = bm25/maior + 0,1 * ln(1 + vezes).
+                               # Medido 2026-11-08: 1º lugar 48,0% -> 52,8% (798 questões; 0,05: 50,5%; 0,2: 49,5%)
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_artigo_inferido (
@@ -81,11 +88,15 @@ class Sugestao:
     score: float
     evidencia: str | None = None
     trincas: int = 0
+    confirmada: bool = False     # o BM25 escolheu o mesmo artigo em 1º lugar
 
     @property
     def status(self):
-        return ("ok" if self.metodo == "literal_enunciado" and self.score >= LIMIAR_LITERAL
-                and self.trincas >= TRINCAS_OK else "revisar")
+        if self.metodo != "literal_enunciado" or self.artigo == "1":
+            return "revisar"    # art. 1º ("Esta Lei dispõe sobre...") casa com a apresentação da lei no enunciado,
+                                # não com o que se cobra: 4 de 9 certas na medição de 2026-11-07
+        forte = self.score >= LIMIAR_LITERAL and self.trincas >= TRINCAS_OK
+        return "ok" if forte or (self.confirmada and self.trincas >= TRINCAS_CONFIRMADA) else "revisar"
 
 
 class Indice:
@@ -114,6 +125,7 @@ class Indice:
                 docs[nid][art] += palavras(rubrica) * PESO_RUBRICA + palavras(secao)
                 if rubrica:
                     self.rubrica[(nid, art)] = rubrica
+        self.prior = carregar_prior(con)
         self.bm25 = {}
         for nid, arts in docs.items():
             nomes = list(arts)
@@ -148,7 +160,9 @@ class Indice:
                     chave = (score, h)
         return melhor
 
-    def ranking(self, texto, normas, n=5):
+    def ranking(self, texto, normas, n=5, excluir=()):
+        """Artigos por BM25 com o peso de quantas vezes cada um já foi cobrado (`excluir`: rótulos que não
+        contam no peso, para a avaliação não usar a resposta da própria questão)."""
         q = set(palavras(texto))
         out = []
         for nid in normas & self.normas:
@@ -160,18 +174,49 @@ class Indice:
                     if f:
                         s += idf[w] * f * (self.k1 + 1) / (f + self.k1 * (1 - self.b + self.b * tam[i] / media))
                 if s:
-                    out.append(Sugestao(nid, nomes[i], "bm25", round(s, 2), self.rubrica.get((nid, nomes[i]))))
+                    out.append(Sugestao(nid, nomes[i], "bm25", s, self.rubrica.get((nid, nomes[i]))))
+        topo = max((x.score for x in out), default=0) or 1
+        for x in out:
+            vezes = self.prior.get((x.norma_id, x.artigo), 0) - ((x.norma_id, x.artigo) in excluir)
+            x.score = round(x.score / topo + PESO_PRIOR * math.log1p(max(vezes, 0)), 3)
         out.sort(key=lambda x: -x.score)
         return out[:n]
+
+
+def carregar_prior(con):
+    """Quantas questões cobram cada artigo, pelo que é certo: citação explícita `ok` (no enunciado ou na
+    alternativa certa) e o que você confirmou na revisão. Não usa inferência, para não se reforçar sozinho."""
+    prior = Counter()
+    try:
+        for n, a, k in con.execute("""SELECT norma_id, artigo, COUNT(DISTINCT questao_id) FROM questao_dispositivo
+                                      WHERE status='ok' AND artigo IS NOT NULL AND norma_id IS NOT NULL
+                                      AND papel IN ('enunciado','correta') GROUP BY 1, 2"""):
+            prior[(n, a)] += k
+        for n, a, k in con.execute("""SELECT norma_id, artigo, COUNT(*) FROM questao_artigo_revisao r
+                                      WHERE decisao='certo' AND NOT EXISTS (SELECT 1 FROM questao_dispositivo d
+                                      WHERE d.questao_id=r.questao_id AND d.norma_id=r.norma_id AND d.artigo=r.artigo
+                                      AND d.status='ok') GROUP BY 1, 2"""):
+            prior[(n, a)] += k
+    except sqlite3.OperationalError:        # banco sem as etapas: sem peso
+        pass
+    return prior
+
+
+def confirmar(literal, ranking):
+    """Marca a transcrição que o BM25 também põe em 1º lugar (dois métodos independentes concordando)."""
+    if literal and ranking and (literal.norma_id, literal.artigo) == (ranking[0].norma_id, ranking[0].artigo):
+        literal.confirmada = True
+    return literal
 
 
 def inferir(indice, enunciado, correta, normas, n=3):
     """Sugestões de artigo para uma questão: a melhor transcrição (se houver) e o top-n do BM25."""
     sugestoes = []
-    for s in (indice.literal(enunciado, normas), indice.literal(correta, normas, "correta")):
+    rank = indice.ranking(f"{enunciado} {correta}", normas, n)
+    for s in (confirmar(indice.literal(enunciado, normas), rank), indice.literal(correta, normas, "correta")):
         if s and not any((x.norma_id, x.artigo) == (s.norma_id, s.artigo) for x in sugestoes):
             sugestoes.append(s)
-    for s in indice.ranking(f"{enunciado} {correta}", normas, n):
+    for s in rank:
         if not any((x.norma_id, x.artigo) == (s.norma_id, s.artigo) for x in sugestoes):
             sugestoes.append(s)
     return sugestoes[:n + 2]
@@ -199,6 +244,9 @@ def classificar_banco(caminho_db, log=print):
         return {"sem_texto_de_lei": 1}
     indice = Indice(con)
     quest, normas_q = _carregar(con)
+    from .lei_provavel import normas_inferidas
+    for q, ns in normas_inferidas(con).items():      # quem não cita lei: procura na lei provável (medida)
+        normas_q.setdefault(q, set()).update(ns)
     com_artigo = {r[0] for r in con.execute(
         "SELECT DISTINCT questao_id FROM questao_dispositivo WHERE status='ok' AND artigo IS NOT NULL")}
     con.execute("DELETE FROM questao_artigo_inferido")
@@ -218,8 +266,9 @@ def classificar_banco(caminho_db, log=print):
     return dict(contagem)
 
 
-def avaliar(caminho_db, log=print):
-    """Esconde as citações explícitas e mede quanto cada método recupera. Devolve as métricas."""
+def avaliar(caminho_db, log=print, destino=None):
+    """Esconde as citações explícitas e mede quanto cada método recupera. Devolve as métricas e, com
+    `destino`, grava-as em JSON (o painel mostra a confiança medida a partir dele)."""
     con = sqlite3.connect(str(caminho_db))
     indice = Indice(con)
     quest, normas_q = _carregar(con)
@@ -234,11 +283,11 @@ def avaliar(caminho_db, log=print):
     for q, gold in ouro.items():
         enun, correta = (esconder_citacoes(t) for t in quest[q])
         normas = normas_q[q] & indice.normas
-        s = indice.literal(enun, normas)
+        rank = indice.ranking(f"{enun} {correta}", normas, 10, excluir=gold)
+        s = confirmar(indice.literal(enun, normas), rank)
         if s and s.status == "ok":
             lit["previsoes"] += 1
             lit["acertos"] += (s.norma_id, s.artigo) in gold
-        rank = indice.ranking(f"{enun} {correta}", normas, 10)
         pos.append(next((i for i, s in enumerate(rank) if (s.norma_id, s.artigo) in gold), None))
     n = len(pos) or 1
     m = {"questoes_avaliadas": len(pos),
@@ -247,4 +296,8 @@ def avaliar(caminho_db, log=print):
          **{f"bm25_top{k}": round(sum(p is not None and p < k for p in pos) / n, 3) for k in (1, 3, 5, 10)}}
     for k, v in m.items():
         log(f"  {k:24} {v}")
+    if destino:
+        import json
+        from datetime import date
+        Path(destino).write_text(json.dumps({**m, "medido_em": date.today().isoformat()}, indent=1), encoding="utf-8")
     return m

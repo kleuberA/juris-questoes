@@ -440,7 +440,7 @@ class VinculoGabaritoCargo(unittest.TestCase):
         capa = "POLÍCIA CIVIL DO ESTADO DO PIAUÍ\nDELEGACIA-GERAL DO ESTADO DO PIAUÍ\nTARDE\nOFICIAL INVESTIGADOR\nTIPO 1"
         v = vincular_gabarito(txt, "1", ["oficial-investigador-cns100"], capa,
                               "https://x/oficial-investigador-cns100-tipo-1.pdf")
-        self.assertIsNone(v.respostas)
+        self.assertIsNone(v.respostas)               # turno diferente (TARDE x Manhã) não salva a seção errada
         self.assertTrue(v.conflito)
 
     def test_especialidades_com_grafia_parecida_nao_se_confundem(self):
@@ -465,6 +465,89 @@ class VinculoGabaritoCargo(unittest.TestCase):
                + self._sec("CNS107 - Especialista - Comunicação Social - 1 - Turno Manhã", "B"))
         v = vincular_gabarito(txt, "1", ["Especialista"], None, "https://x/cns106-especialista-tipo-1.pdf")
         self.assertEqual(v.respostas[1].letra, "A")
+
+
+class VinculoCasosReais2(unittest.TestCase):
+    """Segunda rodada de casos reais: CPRM, TCE-RR, SEDUC-MT, Canaã dos Carajás, CGE-SP, TRF3, residência."""
+    @staticmethod
+    def _sec(titulo, letra):
+        return f"{titulo}\n" + "\n".join(f"{i}\n{letra}" for i in range(1, 7)) + "\n"
+
+    def test_eletrica_nao_e_erro_de_digitacao_de_eletronica(self):
+        from provas.bancas.fgv import _parecidos
+        self.assertFalse(_parecidos("eletrica", "eletronica"))
+        self.assertTrue(_parecidos("brailista", "braillista"))
+        self.assertTrue(_parecidos("defensor", "defensoria"))
+
+    def test_palavra_repetida_conta(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("Auditor de Controle Externo - Controle Externo - 1 - Turno Manhã", "A")
+               + self._sec("Auditor de Controle Externo - Ciências Jurídicas - 1 - Turno Manhã", "B"))
+        capa = "TRIBUNAL DE CONTAS\nPROVA OBJETIVA – MANHÃ\nAUDITOR DE CONTROLE EXTERNO\nTIPO 1"
+        v = vincular_gabarito(txt, "1", ["Auditor de Controle Externo - Ciências Jurídicas"], capa)
+        self.assertEqual(v.respostas[1].letra, "B")
+
+    def test_pedaco_comum_a_todas_as_secoes_nao_decide(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("Professor de Educação Básica - Artes - 1 - Turno Tarde", "A")
+               + self._sec("Professor de Educação Básica - Filosofia - 1 - Turno Tarde", "B"))
+        capa = "CONCURSO PÚBLICO\nPROFESSOR\nEDUCAÇÃO BÁSICA\nTARDE\nTIPO 1"
+        v = vincular_gabarito(txt, "1", ["Professor de Educação Básica - Habilitação: Filosofia"], capa)
+        self.assertEqual(v.respostas[1].letra, "B")
+        self.assertNotEqual(v.confianca, "baixa")
+
+    def test_palavra_da_prefeitura_nao_faz_casar_outro_cargo(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = self._sec("Procurador Municipal - Tipo 1", "A") + self._sec("Arquiteto - Tipo 1", "B")
+        capa = "PREFEITURA MUNICIPAL DE\nCANAÃ DOS CARAJÁS\nPROVA OBJETIVA – MANHÃ\nPROFESSOR DE ARTES"
+        self.assertIsNone(vincular_gabarito(txt, "1", ["Professor de Artes"], capa).respostas)
+
+    def test_turno_em_linha_sozinha_e_tipo_pela_capa(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("Auditor - Auditoria - 1 - Turno Manhã", "A") + self._sec("Auditor - Auditoria - 1 - Turno Tarde", "B")
+               + self._sec("Auditor - Auditoria - 2 - Turno Manhã", "C"))
+        capa = "Controladoria Geral\nMANHÃ\nAUDITOR\nAUDITORIA\nPROVA TIPO 1"
+        self.assertEqual(vincular_gabarito(txt, None, ["Auditoria"], capa).respostas[1].letra, "A")
+
+    def test_codigo_da_prova_decide(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("JUIZ FEDERAL SUBSTITUTO - PROVA A101", "A") + self._sec("JUIZ FEDERAL SUBSTITUTO - PROVA B102", "B"))
+        self.assertEqual(vincular_gabarito(txt, None, ["B102"], "MAGISTRATURA").respostas[1].letra, "B")
+
+    def test_capa_em_duas_linhas_nao_empata_com_o_titulo_curto(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("Grupo - Técnico em Enfermagem - Tipo 1", "A")
+               + self._sec("Grupo - Técnico em Enfermagem - Especialização Técnica em Saúde do Trabalhador - Tipo 1", "B"))
+        capa = "EBSERH\nTARDE\nGRUPO TÉCNICO EM ENFERMAGEM\nESPECIALIZAÇÃO TÉCNICA EM SAÚDE DO TRABALHADOR\nTIPO 1"
+        v = vincular_gabarito(txt, "1", ["Técnico em Enfermagem - Especialização Técnica em Saúde do Trabalhador"], capa)
+        self.assertEqual(v.respostas[1].letra, "B")
+
+    def test_cargo_no_comeco_do_titulo(self):
+        from provas.bancas.fgv import vincular_gabarito
+        txt = (self._sec("Pediatria - Acesso Direto - 1 - Turno Manhã", "A")
+               + self._sec("Psiquiatria da Infância e Adolescência - Pré-Requisito - 1 - Turno Manhã", "B")
+               + self._sec("Cirurgia Geral - Acesso Direto - 1 - Turno Manhã", "C"))
+        self.assertEqual(vincular_gabarito(txt, "1", ["Pediatria"], "HOSPITAL\nRESIDÊNCIA MÉDICA").respostas[1].letra, "A")
+
+
+class ImpressaoDigital(unittest.TestCase):
+    def test_gabarito_que_discorda_das_respostas_conhecidas_e_vetado(self):
+        from types import SimpleNamespace
+        from provas.core.models import GabaritoItem, VinculoGabarito
+        from provas.pipeline import escolher_gabarito
+        qs = [SimpleNamespace(numero=n, alternativas={l: f"opção {l} {n}" for l in "ABCDE"}) for n in range(1, 11)]
+        conhecidas = {n: f"opcao b {n}" for n in range(1, 11)}         # outro cargo já respondeu B em todas
+
+        class Banca:
+            def vincular_gabarito(self, doc, cargo, textos):
+                letra = "E" if "medico" in textos[0][0].url else "B"
+                return VinculoGabarito({n: GabaritoItem(letra) for n in range(1, 11)}, "Grupo - Radioterapia", 1.0,
+                                       confianca="alta")
+        gabs = [SimpleNamespace(url="http://x/medico.pdf", tipo_doc="gabarito_def"),
+                SimpleNamespace(url="http://x/assistencial.pdf", tipo_doc="gabarito_def")]
+        (gab, _, url, v), alertas = escolher_gabarito(Banca(), SimpleNamespace(cargo="Físicos"), qs, gabs,
+                                                      lambda g: g.url, log=lambda *_: None, conhecidas=conhecidas)
+        self.assertEqual(url, "http://x/assistencial.pdf")
 
 
 class EscolheEntreVariosGabaritos(unittest.TestCase):
@@ -501,3 +584,21 @@ class EscolheEntreVariosGabaritos(unittest.TestCase):
             lambda g: g.url, log=lambda *_: None)
         self.assertEqual((gab, url), ({}, None))
         self.assertIn("não confere", alertas[0])
+
+
+class RodapeOab(unittest.TestCase):
+    def test_rodape_e_numero_de_pagina_saem_mas_artigo_fica(self):
+        import scrape_oab as oab
+        self.assertEqual(oab._limpa("serviços.  TIPO 1 – BRANCA – Página 10"), "serviços.")
+        self.assertEqual(oab._limpa("os interessados. 2"), "os interessados.")
+        self.assertEqual(oab._limpa("nos termos do art. 5"), "nos termos do art. 5")
+
+    def test_questionario_de_percepcao_nao_vira_alternativa(self):
+        import scrape_oab as oab
+        capa = "Além deste caderno contendo 2 questões objetivas e o questionário de percepção sobre a prova\n"
+        texto = (capa + "1\nEnunciado da primeira questão sobre um tema qualquer?\nA) um\nB) dois\nC) três\nD) quatro\n"
+                 "2\nEnunciado da segunda questão sobre outro tema qualquer?\nA) cinco\nB) seis\nC) sete\nD) oito\n"
+                 "QUESTIONÁRIO DE PERCEPÇÃO SOBRE A PROVA\n1\nO layout da prova foi\n(A) muito bom.\n(B) bom.\n(C) regular.\n(D) ruim.\n")
+        q = oab.parse_prova(texto)
+        self.assertEqual(len(q), 2)                      # a menção na capa não corta a prova inteira
+        self.assertEqual(q[-1]["alternativas"]["D"], "oito")

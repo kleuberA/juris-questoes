@@ -9,7 +9,7 @@ Escuta só em 127.0.0.1; os POSTs exigem JSON (o navegador não os envia de outr
 import json
 import sqlite3
 
-from . import correcao, pagina
+from . import correcao, lei_mapa, pagina, revisao
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -25,6 +25,7 @@ def garantir_tabela(caminho_db):
     con = sqlite3.connect(str(caminho_db))
     con.executescript(ESQUEMA)
     correcao.garantir_tabela(con)
+    revisao.garantir(con)
     con.commit()
     con.close()
 
@@ -77,6 +78,22 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
                     con.close()
             if self.path.split("?")[0] in ("/api/localizar", "/api/pagina", "/api/pdf"):
                 return self._pdf()
+            if self.path.split("?")[0] == "/revisao.html":
+                from .revisao_pagina import HTML
+                # sem cache: a página muda com o código, e a versão velha no navegador escondia a nova
+                return self._bytes(HTML.encode("utf-8"), "text/html; charset=utf-8", "no-store")
+            if self.path.split("?")[0] == "/lei.html":
+                from .lei_pagina import HTML as HTML_LEI
+                return self._bytes(HTML_LEI.encode("utf-8"), "text/html; charset=utf-8", "no-store")
+            if self.path.startswith(("/api/revisao/", "/api/lei/")):
+                from urllib.parse import parse_qs, urlparse
+                url = urlparse(self.path)
+                modulo = revisao if url.path.startswith("/api/revisao/") else lei_mapa
+                con = abrir()
+                try:
+                    return self._json(*modulo.api_get(con, url.path, {k: v[0] for k, v in parse_qs(url.query).items()}))
+                finally:
+                    con.close()
             return super().do_GET()
 
         def _pdf(self):
@@ -108,12 +125,12 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
             finally:
                 con.close()
 
-        def _bytes(self, corpo, tipo):
+        def _bytes(self, corpo, tipo, cache="max-age=3600"):
             self.send_response(200)
             self.send_header("Content-Type", tipo)
             self.send_header("Content-Disposition", "inline")      # abre no navegador, não baixa
             self.send_header("Content-Length", str(len(corpo)))
-            self.send_header("Cache-Control", "max-age=3600")
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(corpo)
 
@@ -128,6 +145,12 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
             except (ValueError, TypeError):
                 return self._json({"erro": "JSON inválido"}, 400)
             rota = self.path.split("?")[0]
+            if rota.startswith("/api/revisao/"):
+                con = abrir()
+                try:
+                    return self._json(*revisao.api_post(con, caminho_db, rota, corpo))
+                finally:
+                    con.close()
             if rota in ("/api/corrigir", "/api/reverter"):
                 return self._corrigir(rota, corpo)
             if rota not in ("/api/remover", "/api/restaurar"):

@@ -12,11 +12,18 @@
     python -m provas classificar-juridica [--refazer]  # marca o que é legislação (roda sozinho após coletar)
     python -m provas classificar-disciplinas [--refazer]  # disciplina de cada questão, com confiança (idem)
     python -m provas detectar-normas                  # leis, artigos e súmulas citados em cada questão (idem)
-    python -m provas coletar-leis [--minimo 5] [--norma cf:1988] [--refazer]   # texto das leis (Planalto)
+    python -m provas coletar-leis [--minimo 2] [--norma cf:1988] [--refazer]   # texto das leis (Planalto)
     python -m provas inferir-artigos                  # artigo provável de quem cita só a lei (idem)
+    python -m provas aprender                         # artigo pelas questões parecidas já revisadas/rotuladas
     python -m provas avaliar-artigos                  # mede a inferência escondendo as citações explícitas
+    python -m provas painel                           # painel HTML: mapa, qualidade, confiança medida
+    python -m provas revisar [--porta 8765]           # página para conferir/corrigir o artigo de cada questão
+    python -m provas lei [--norma cf:1988]            # mapa visual da lei: artigos x questões, texto e contexto
+    python -m provas exportar-revisoes                # backup das suas decisões (também automático: data/revisoes_backup.json)
+    python -m provas importar-revisoes arquivo.json   # devolve um backup ao banco
     python -m provas verificar                        # confere os tipos de cada cargo entre si
     python -m provas conferir-gabaritos [--corrigir]  # o gabarito de cada caderno é do cargo certo? (PDFs do cache)
+    python -m provas recoletar [--banca oab] [--concurso cprm]   # relê do cache tudo que já está no banco
     python -m provas mapa [--ano 2026] [--cargo juiz] [--disciplina penal] [--por norma] [--csv x.csv]
     python -m provas autopilot fgv --anos 2025-2026   # busca + classificação + leis + artigos + mapa + auditoria
     python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
@@ -40,21 +47,41 @@ def _resumo_normas(contagem):
     return {k: v for k, v in contagem.items() if k.startswith("questoes_") or k.startswith("artigo:")}
 
 
-def _normas_e_artigos(caminho_db):
+def _normas_e_artigos(caminho_db, aprender=True):
     """Normas citadas, o artigo provável de quem cita só a lei e o mapa de incidência
     (ver enrich/normas.py, enrich/alinhamento.py e enrich/mapa.py)."""
+    print("normas citadas:", _resumo_normas(detectar_normas(caminho_db)))
+    _inferir_e_aprender(caminho_db, aprender=aprender)
+
+
+def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
+    """Artigo pelo texto da lei (transcrição e BM25), mapa, artigo pelas questões parecidas já rotuladas
+    (aprende com as revisões; precisa do mapa pronto) e o mapa de novo com elas."""
+    from .enrich import lei_provavel, vizinhos
     from .enrich.alinhamento import classificar_banco as inferir_artigos
     from .enrich.mapa import construir as construir_mapa
-    print("normas citadas:", _resumo_normas(detectar_normas(caminho_db)))
-    print("artigos inferidos:", inferir_artigos(caminho_db))
+    if aprender:      # a lei provável vem antes: a busca do artigo procura nela
+        print("lei provável de quem não cita lei:", lei_provavel.executar(caminho_db, log=lambda m: print(m)))
+    if inferir:
+        print("artigos inferidos:", inferir_artigos(caminho_db))
+    if not aprender:
+        print("mapa de artigos:", construir_mapa(caminho_db))
+        from .enrich import desatualizada
+        print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
+        return
+    construir_mapa(caminho_db)
+    print("questões parecidas já rotuladas (calibração deixando um de fora):")
+    print("artigos por vizinhos:", vizinhos.executar(caminho_db, log=lambda m: print(m)))
     print("mapa de artigos:", construir_mapa(caminho_db))
+    from .enrich import desatualizada
+    print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
 
 
-def _enriquecer(caminho_db):
+def _enriquecer(caminho_db, aprender=True):
     """Tudo que roda sozinho depois de uma coleta: disciplina, jurídica, normas, artigos e mapa."""
     print("disciplinas (novas questões):", classificar_disciplinas(caminho_db, refazer=False))
     print("classificação jurídica (novas questões):", classificar_banco(caminho_db, refazer=False))
-    _normas_e_artigos(caminho_db)
+    _normas_e_artigos(caminho_db, aprender)
 
 
 def _imprimir_mapa(linhas, por):
@@ -117,6 +144,11 @@ def main(argv=None):
 
     sub.add_parser("verificar")
 
+    s = sub.add_parser("recoletar", help="relê (PDFs do cache) os concursos que já estão no banco, com o algoritmo atual")
+    s.add_argument("--banca", action="append", default=[], help="só estas bancas (repetível)")
+    s.add_argument("--concurso", action="append", default=[], help="só estes slugs (repetível)")
+    s.add_argument("--delay", type=float, default=1.5)
+
     s = sub.add_parser("conferir-gabaritos", help="confere, com os PDFs do cache, se cada caderno usa o gabarito do seu cargo")
     s.add_argument("--corrigir", action="store_true", help="recoleta os concursos com gabarito de outro cargo")
     s.add_argument("--delay", type=float, default=1.5)
@@ -171,13 +203,32 @@ def main(argv=None):
     sub.add_parser("detectar-normas", help="leis, artigos (parágrafo, inciso, alínea) e súmulas citados")
 
     s = sub.add_parser("coletar-leis", help="baixa do Planalto e divide por dispositivo o texto das normas citadas")
-    s.add_argument("--minimo", type=int, default=5, help="só normas citadas em pelo menos N questões (padrão 5)")
+    s.add_argument("--minimo", type=int, default=2, help="só normas citadas em pelo menos N questões (padrão 2)")
     s.add_argument("--norma", action="append", default=[], help="id da norma (repetível), ex.: lei:8112:1990")
     s.add_argument("--refazer", action="store_true", help="baixa de novo mesmo com o HTML em cache")
     s.add_argument("--delay", type=float, default=1.0)
 
     sub.add_parser("inferir-artigos", help="artigo provável das questões que citam a lei mas não o artigo")
+    sub.add_parser("aprender", help="artigo pelas questões parecidas já rotuladas (rode depois de revisar)")
     sub.add_parser("avaliar-artigos", help="mede a inferência escondendo as citações explícitas")
+
+    s = sub.add_parser("revisar", help="abre a página de revisão dos artigos de cada questão (decisões vão para o mapa)")
+    s.add_argument("--porta", type=int, default=8765)
+    s.add_argument("--sem-abrir", action="store_true", help="não abre o navegador")
+
+    s = sub.add_parser("lei", help="mapa visual de uma lei: artigos pintados pelas questões que os cobram")
+    s.add_argument("--norma", default="", help="id da lei, ex.: cf:1988, lei:13105:2015 (padrão: a mais cobrada)")
+    s.add_argument("--porta", type=int, default=8765)
+    s.add_argument("--sem-abrir", action="store_true", help="não abre o navegador")
+
+    s = sub.add_parser("exportar-revisoes", help="salva as suas decisões de revisão num JSON (backup)")
+    s.add_argument("--arquivo", default=None, help="padrão: data/revisoes_AAAA-MM-DD.json")
+    s = sub.add_parser("importar-revisoes", help="grava as decisões de um backup JSON no banco")
+    s.add_argument("arquivo")
+
+    s = sub.add_parser("painel", help="gera o painel HTML (mapa de artigos, qualidade, confiança medida)")
+    s.add_argument("--out", default="painel.html")
+    s.add_argument("--abrir", action="store_true", help="abre no navegador")
     args = ap.parse_args(argv)
 
     data = Path(args.data)
@@ -242,6 +293,24 @@ def main(argv=None):
             for v in db.verificar_cruzado():
                 print(f"{v['concurso']} | {v['cargo']} | tipos {v['tipos']}: {v['comuns']} em comum, "
                       f"divergências {v['divergentes'] or 'nenhuma'}")
+        elif args.cmd == "recoletar":
+            alvo = [tuple(r) for r in db.con.execute("SELECT banca_id, slug FROM concurso ORDER BY banca_id, slug")
+                    if (not args.banca or r[0] in args.banca) and (not args.concurso or r[1] in args.concurso)]
+            print(f"{len(alvo)} concurso(s) a reler (PDFs já baixados vêm do cache)")
+            cliente, erros = Cliente(delay=args.delay), []
+            for i, (banca, slug) in enumerate(alvo, 1):
+                print(f"\n== [{i}/{len(alvo)}] {banca}:{slug}")
+                # mesmos tipos que já estão no banco: todos (OAB) ou um por cargo (o padrão da FGV)
+                varios = db.con.execute("""SELECT MAX(n) FROM (SELECT COUNT(*) n FROM caderno
+                                           WHERE concurso_id=? GROUP BY cargo_id, fase)""", (f"{banca}:{slug}",)).fetchone()[0]
+                try:
+                    coletar(obter_adapter(banca), slug, db, data, Politica(todos_tipos=(varios or 1) > 1), cliente)
+                except Exception as exc:     # página fora do ar não para os outros concursos
+                    erros.append(f"{banca}:{slug}: {type(exc).__name__}: {exc}")
+                    print(f"  [erro   ] {erros[-1]}")
+                db.con.commit()
+            _enriquecer(data / "provas.db")
+            print(f"\n{len(alvo) - len(erros)} relidos, {len(erros)} com erro" + "".join(f"\n  {e}" for e in erros))
         elif args.cmd == "conferir-gabaritos":
             from .vinculo import conferir
             db.con.commit()
@@ -312,13 +381,70 @@ def main(argv=None):
             print(f"{r['baixadas']} norma(s), {r['dispositivos']} dispositivos; "
                   f"sem fonte: {', '.join(r['sem_fonte']) or '-'}")
         elif args.cmd == "inferir-artigos":
-            from .enrich.alinhamento import classificar_banco as inferir_artigos
             db.con.commit()
-            print(inferir_artigos(data / "provas.db"))
+            _inferir_e_aprender(data / "provas.db")
+        elif args.cmd == "aprender":
+            db.con.commit()
+            _inferir_e_aprender(data / "provas.db", inferir=False)
         elif args.cmd == "avaliar-artigos":
             from .enrich.alinhamento import avaliar
             db.con.commit()
-            avaliar(data / "provas.db")
+            avaliar(data / "provas.db", destino=data / "avaliacao_artigos.json")
+        elif args.cmd == "lei":
+            from .enrich.mapa import construir as construir_mapa
+            from .servidor import servir
+            db.con.commit()
+            print("mapa de artigos:", construir_mapa(data / "provas.db"))
+            url = f"http://127.0.0.1:{args.porta}/lei.html" + (f"?norma={args.norma}" if args.norma else "")
+            print(f"mapa da lei em {url}  (Ctrl+C para sair)")
+            if not args.sem_abrir:
+                import threading
+                import webbrowser
+                threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+            servir(data / "provas.db", ".", args.porta)
+        elif args.cmd in ("exportar-revisoes", "importar-revisoes"):
+            import json
+            import sqlite3
+            from datetime import date
+            from . import revisao
+            db.con.commit()
+            con = sqlite3.connect(str(data / "provas.db"))
+            revisao.garantir(con)
+            if args.cmd == "exportar-revisoes":
+                destino = Path(args.arquivo or data / f"revisoes_{date.today().isoformat()}.json")
+                dados = revisao.exportar(con)
+                destino.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+                print(f"{len(dados['revisoes'])} decisões salvas em {destino}")
+            else:
+                r = revisao.importar(con, json.loads(Path(args.arquivo).read_text(encoding="utf-8")))
+                from .enrich.mapa import construir
+                con.close()
+                con = None
+                print(r, "| mapa:", construir(data / "provas.db"))
+            if con:
+                con.close()
+        elif args.cmd == "revisar":
+            from .enrich.mapa import construir as construir_mapa
+            from .servidor import garantir_tabela, servir
+            db.con.commit()
+            garantir_tabela(data / "provas.db")
+            print("mapa de artigos:", construir_mapa(data / "provas.db"))
+            db.fechar()
+            url = f"http://127.0.0.1:{args.porta}/revisao.html"
+            print(f"Revisão em {url}  (Ctrl+C para parar)")
+            if not args.sem_abrir:
+                import webbrowser
+                webbrowser.open(url)
+            servir(data / "provas.db", ".", args.porta)
+            return 0
+        elif args.cmd == "painel":
+            from .painel import gerar
+            db.con.commit()
+            destino = gerar(data / "provas.db", data, args.out)
+            print(f"painel em {destino.resolve()}")
+            if args.abrir:
+                import webbrowser
+                webbrowser.open(destino.resolve().as_uri())
         elif args.cmd == "detectar-normas":
             db.con.commit()
             for chave, n in detectar_normas(data / "provas.db").items():

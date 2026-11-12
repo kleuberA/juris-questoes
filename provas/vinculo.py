@@ -67,3 +67,38 @@ def conferir(caminho_db, data_dir, gravar=True, log=print):
     for p in problemas:
         log(f"  [{p[3]:7}] caderno {p[0]} {p[1]} | {p[2][:45]} | {p[4][:90]}")
     return dict(contagem), problemas
+
+
+def concordancia(caminho_db):
+    """Teste independente do vínculo: a mesma questão em cadernos de cargos diferentes do mesmo concurso tem de
+    ter a mesma resposta (ordem canônica). Caderno com < 95% de concordância tem gabarito de outro cargo.
+    {confiança: {"cadernos", "concordam", "questoes"}} e a lista dos discordantes."""
+    import json
+    from collections import defaultdict
+    con = sqlite3.connect(str(caminho_db))
+    aps = defaultdict(list)
+    for q, cad, letra, lj, conf, cargo, conc in con.execute(
+            """SELECT a.questao_id, a.caderno_id, a.letra, a.letras_json, COALESCE(k.gabarito_vinculo, 'sem conferência'),
+                      k.cargo_id, k.concurso_id FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id
+               WHERE a.letra IS NOT NULL AND a.gabarito_status IN ('valido','alterada')"""):
+        m, i = json.loads(lj), ord(letra) - 65
+        aps[q].append((cad, cargo, conc, m[i] if 0 <= i < len(m) else None, conf))
+    con.close()
+    por_caderno, conf_cad = defaultdict(lambda: [0, 0]), {}
+    for lst in aps.values():
+        for a in lst:
+            outros = [b for b in lst if b[1] != a[1] and b[2] == a[2]]
+            if outros:
+                conf_cad[a[0]] = a[4]
+                por_caderno[a[0]][0] += 1
+                por_caderno[a[0]][1] += all(b[3] == a[3] for b in outros)
+    saida, discordantes = defaultdict(lambda: {"cadernos": 0, "concordam": 0, "questoes": 0}), []
+    for cad, (n, ok) in por_caderno.items():
+        s = saida[conf_cad[cad]]
+        s["cadernos"] += 1
+        s["questoes"] += n
+        if ok / n >= 0.95:
+            s["concordam"] += 1
+        else:
+            discordantes.append((cad, n, ok))
+    return dict(saida), discordantes

@@ -6,6 +6,11 @@ Junta numa tabela só (`questao_artigo`) o artigo de cada questão, venha de ond
   citado_distrator  só uma alternativa errada cita o artigo: a questão fala dele, mas é palpite -> revisar
   inferido_<metodo> a questão cita só a lei; artigo provável (questao_artigo_inferido, ver enrich/alinhamento.py),
                     só o 1º colocado
+  inferido_vizinho  artigo de uma questão parecida já rotulada (enrich/vizinhos.py); entra só como `ok` medido
+  revisado          artigo que você acrescentou na página de revisão (provas/revisao.py)
+
+A sua revisão manda sobre tudo: o que você confirma vira `ok` (coluna `revisado` = 1), o que você nega sai do mapa
+e "sem artigo de lei" tira a questão do mapa.
 
 O status vem da fonte (`ok` só com medição, como no resto do projeto). A view `v_mapa_artigos` cruza cada
 linha com as aplicações (banca, concurso, ano, cargo oficial, nível, disciplina); `ranking` conta questões
@@ -26,13 +31,14 @@ CREATE TABLE IF NOT EXISTS questao_artigo (
   fonte TEXT NOT NULL,                -- citado | citado_distrator | inferido_<metodo>
   status TEXT NOT NULL CHECK (status IN ('ok','revisar')),
   confianca REAL,
+  revisado INTEGER NOT NULL DEFAULT 0,  -- 1 = conferido por você na página de revisão
   PRIMARY KEY (questao_id, norma_id, artigo)
 );
 CREATE INDEX IF NOT EXISTS ix_questao_artigo ON questao_artigo (norma_id, artigo);
 DROP VIEW IF EXISTS v_mapa_artigos;
 CREATE VIEW v_mapa_artigos AS
 SELECT x.questao_id, x.norma_id, n.nome AS norma_nome, n.sigla AS norma_sigla, x.artigo, x.fonte, x.status,
-       x.confianca, k.banca_id, k.id AS concurso_id, k.nome AS concurso_nome, k.orgao,
+       x.confianca, x.revisado, k.banca_id, k.id AS concurso_id, k.nome AS concurso_nome, k.orgao,
        CAST(COALESCE(substr(c.data_aplicacao, 1, 4), k.ano) AS INTEGER) AS ano,
        COALESCE(g.nome_oficial, g.nome) AS cargo, g.nivel, c.tipo, a.numero,
        d.nome AS disciplina, qd.status AS disciplina_status,
@@ -45,7 +51,32 @@ JOIN cargo g ON g.id = c.cargo_id
 LEFT JOIN norma n ON n.id = x.norma_id
 LEFT JOIN questao_disciplina qd ON qd.questao_id = x.questao_id
 LEFT JOIN disciplina d ON d.id = qd.disciplina_id;
+CREATE TABLE IF NOT EXISTS questao_lei (
+  questao_id TEXT NOT NULL REFERENCES questao(id) ON DELETE CASCADE,
+  norma_id TEXT NOT NULL,
+  fonte TEXT NOT NULL,                -- citada | artigo (do mapa de artigos) | inferida (questões parecidas)
+  status TEXT NOT NULL CHECK (status IN ('ok','revisar')),
+  PRIMARY KEY (questao_id, norma_id)
+);
+DROP VIEW IF EXISTS v_mapa_leis;
+CREATE VIEW v_mapa_leis AS
+SELECT x.questao_id, x.norma_id, n.nome AS norma_nome, n.sigla AS norma_sigla, x.fonte, x.status,
+       k.banca_id, k.id AS concurso_id, k.nome AS concurso_nome, k.orgao,
+       CAST(COALESCE(substr(c.data_aplicacao, 1, 4), k.ano) AS INTEGER) AS ano,
+       COALESCE(g.nome_oficial, g.nome) AS cargo, g.nivel, c.tipo, a.numero,
+       d.nome AS disciplina, qd.status AS disciplina_status,
+       (SELECT 1 FROM questao_removida r WHERE r.questao_id = x.questao_id) AS removida
+FROM questao_lei x
+JOIN aplicacao a ON a.questao_id = x.questao_id
+JOIN caderno c ON c.id = a.caderno_id
+JOIN concurso k ON k.id = c.concurso_id
+JOIN cargo g ON g.id = c.cargo_id
+LEFT JOIN norma n ON n.id = x.norma_id
+LEFT JOIN questao_disciplina qd ON qd.questao_id = x.questao_id
+LEFT JOIN disciplina d ON d.id = qd.disciplina_id;
 """
+
+PAPEIS_OK = ("enunciado", "apoio", "correta")     # lei citada aí é o assunto; só numa alternativa errada, palpite
 
 PESO_STATUS = {"ok": 1, "revisar": 0}
 
@@ -53,15 +84,20 @@ PESO_STATUS = {"ok": 1, "revisar": 0}
 def _garantir_etapas(con):
     """Banco em que as etapas anteriores ainda não rodaram: cria as tabelas delas (vazias), com o esquema
     de cada uma, para a view existir; o mapa sai vazio até elas rodarem."""
-    from .. import servidor
-    from . import alinhamento, disciplinas, normas
-    for esquema in (normas.ESQUEMA, alinhamento.ESQUEMA, disciplinas.ESQUEMA, servidor.ESQUEMA):
+    from .. import revisao, servidor
+    from . import alinhamento, desatualizada, disciplinas, lei_provavel, normas, vizinhos
+    for esquema in (normas.ESQUEMA, alinhamento.ESQUEMA, disciplinas.ESQUEMA, servidor.ESQUEMA, revisao.ESQUEMA,
+                    vizinhos.ESQUEMA, lei_provavel.ESQUEMA, desatualizada.ESQUEMA):
         con.executescript(esquema)
+    colunas = {r[1] for r in con.execute("PRAGMA table_info(questao_artigo)")}
+    if colunas and "revisado" not in colunas:       # tabela de antes da revisão manual
+        con.execute("ALTER TABLE questao_artigo ADD COLUMN revisado INTEGER NOT NULL DEFAULT 0")
 
 
 def construir(caminho_db):
     """Refaz `questao_artigo` a partir das tabelas das etapas 1 e 2. Devolve a contagem por fonte e status."""
     con = sqlite3.connect(str(caminho_db))
+    con.executescript(ESQUEMA.split("DROP VIEW")[0])     # a tabela antes de garantir a coluna nova
     _garantir_etapas(con)
     con.executescript(ESQUEMA)
     linhas = {}
@@ -70,7 +106,7 @@ def construir(caminho_db):
         chave = (q, norma, str(artigo))
         atual = linhas.get(chave)
         if atual is None or (PESO_STATUS[status], conf or 0) > (PESO_STATUS[atual[1]], atual[2] or 0):
-            linhas[chave] = (fonte, status, conf)
+            linhas[chave] = (fonte, status, conf, 0)
 
     citados = {}
     for q, norma, artigo, papel, status, conf in con.execute(
@@ -89,14 +125,66 @@ def construir(caminho_db):
                WHERE rank = 0"""):
         if q not in citados:
             guardar(q, norma, artigo, f"inferido_{metodo}", status, score)
+    # questão parecida já rotulada (enrich/vizinhos.py): entra só quando é `ok` (medido) e a questão não tem outro
+    # artigo `ok`; aí substitui as sugestões `revisar` dela (o BM25 em 1º, que é só um palpite)
+    vizinhos_ok = {q: (norma, artigo, sim) for q, norma, artigo, sim in con.execute(
+        "SELECT questao_id, norma_id, artigo, similaridade FROM questao_artigo_vizinho WHERE status = 'ok'")
+        if q not in citados}
+    com_ok = {k[0] for k, v in linhas.items() if v[1] == "ok"}
+    linhas = {k: v for k, v in linhas.items() if k[0] not in vizinhos_ok or k[0] in com_ok}
+    for q, (norma, artigo, sim) in vizinhos_ok.items():
+        if q not in com_ok:
+            guardar(q, norma, artigo, "inferido_vizinho", "ok", sim)
+    aplicar_revisoes(con, linhas)
+    leis = mapa_de_leis(con, linhas)
     with con:
         con.execute("DELETE FROM questao_artigo")
-        con.executemany("INSERT INTO questao_artigo VALUES (?,?,?,?,?,?)",
-                        [(*k, *v) for k, v in linhas.items()])
+        con.executemany("INSERT INTO questao_artigo (questao_id, norma_id, artigo, fonte, status, confianca, revisado) "
+                        "VALUES (?,?,?,?,?,?,?)", [(*k, *v) for k, v in linhas.items()])
+        con.execute("DELETE FROM questao_lei")
+        con.executemany("INSERT INTO questao_lei VALUES (?,?,?,?)", [(*k, *v) for k, v in leis.items()])
     contagem = {f"{f}:{s}": n for f, s, n in con.execute(
         "SELECT fonte, status, COUNT(*) FROM questao_artigo GROUP BY 1, 2 ORDER BY 1, 2")}
     con.close()
     return contagem
+
+
+def mapa_de_leis(con, linhas):
+    """Lei de cada questão, mesmo sem artigo: citada (no enunciado, apoio ou alternativa certa = ok), a lei de um
+    artigo do mapa e a lei provável das questões que não citam lei (enrich/lei_provavel.py, só a `ok` medida).
+    Sem isso o ranking por lei só contava questões com artigo, uma pequena parte das que cobram a lei."""
+    leis = {}
+
+    def por(q, n, fonte, status):
+        atual = leis.get((q, n))
+        if atual is None or PESO_STATUS[status] > PESO_STATUS[atual[1]]:
+            leis[(q, n)] = (fonte, status)
+
+    for q, n, papel in con.execute("SELECT questao_id, norma_id, papel FROM questao_norma_papel"):
+        por(q, n, "citada", "ok" if papel in PAPEIS_OK else "revisar")
+    for (q, n, _a), v in linhas.items():
+        por(q, n, "artigo", v[1])
+    com_lei_ok = {k[0] for k, v in leis.items() if v[1] == "ok"}
+    for q, n in con.execute("SELECT questao_id, norma_id FROM questao_norma_inferida WHERE status = 'ok'"):
+        if q not in com_lei_ok:
+            por(q, n, "inferida", "ok")
+    sem_artigo = {r[0] for r in con.execute("SELECT questao_id FROM questao_artigo_revisao WHERE decisao='sem_artigo'")}
+    return {k: v for k, v in leis.items() if k[0] not in sem_artigo}
+
+
+def aplicar_revisoes(con, linhas):
+    """Aplica as decisões da página de revisão (tabela questao_artigo_revisao) às linhas do mapa."""
+    decisoes = con.execute("SELECT questao_id, norma_id, artigo, decisao FROM questao_artigo_revisao").fetchall()
+    sem_artigo = {q for q, _, _, d in decisoes if d == "sem_artigo"}
+    for chave in [k for k in linhas if k[0] in sem_artigo]:
+        del linhas[chave]
+    for q, norma, artigo, decisao in decisoes:
+        chave = (q, norma, str(artigo))
+        if decisao == "errado":
+            linhas.pop(chave, None)
+        elif decisao == "certo" and q not in sem_artigo:
+            fonte = linhas[chave][0] if chave in linhas else "revisado"
+            linhas[chave] = (fonte, "ok", 1.0, 1)
 
 
 def ranking(caminho_db, por="artigo", banca=None, anos=None, cargo=None, disciplina=None, norma=None,
@@ -104,7 +192,7 @@ def ranking(caminho_db, por="artigo", banca=None, anos=None, cargo=None, discipl
     """Linhas do mapa, da mais cobrada para a menos. `por`: 'artigo' (norma + artigo) ou 'norma'."""
     con = sqlite3.connect(str(caminho_db))
     con.row_factory = sqlite3.Row
-    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='v_mapa_artigos'").fetchone():
+    if con.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('v_mapa_artigos', 'v_mapa_leis')").fetchone()[0] < 2:
         con.close()
         construir(caminho_db)
         con = sqlite3.connect(str(caminho_db))
@@ -126,10 +214,11 @@ def ranking(caminho_db, por="artigo", banca=None, anos=None, cargo=None, discipl
         onde.append(f"ano IN ({','.join('?' * len(anos))})")
         args += list(anos)
     grupo = "norma_id, norma_nome" + (", artigo" if por == "artigo" else "")
+    visao = "v_mapa_artigos" if por == "artigo" else "v_mapa_leis"    # por lei: conta também quem não tem artigo
     sql = f"""SELECT {grupo}, COUNT(DISTINCT questao_id) AS questoes, COUNT(DISTINCT concurso_id) AS concursos,
                      COUNT(DISTINCT cargo) AS cargos, MIN(ano) AS de, MAX(ano) AS ate,
                      SUM(DISTINCT CASE WHEN status = 'ok' THEN 0 ELSE 1 END) AS tem_revisar
-              FROM v_mapa_artigos {'WHERE ' + ' AND '.join(onde) if onde else ''}
+              FROM {visao} {'WHERE ' + ' AND '.join(onde) if onde else ''}
               GROUP BY {grupo} ORDER BY questoes DESC, concursos DESC, norma_id LIMIT ?"""
     linhas = [dict(r) for r in con.execute(sql, (*args, top))]
     con.close()
