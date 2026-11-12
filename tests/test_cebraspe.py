@@ -1,0 +1,154 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from provas.bancas import cebraspe as C
+
+
+def pdf(paginas):
+    """PDF de teste: paginas = [[(x, y, texto, tamanho), ...], ...]."""
+    import pymupdf
+    doc = pymupdf.open()
+    for linhas in paginas:
+        pg = doc.new_page(width=595, height=842)
+        for x, y, texto, tam in linhas:
+            pg.insert_text((x, y), texto, fontsize=tam)
+    caminho = Path(tempfile.mkdtemp()) / "t.pdf"
+    doc.save(caminho)
+    return caminho
+
+
+class Descricoes(unittest.TestCase):
+    def test_tipo_e_chave(self):
+        self.assertEqual(C.classificar("PROVA OBJETIVA – CONHECIMENTOS ESPECÍFICOS – CARGO 1"), "prova_objetiva")
+        self.assertEqual(C.classificar("Caderno de provas - Conhecimentos Básicos - cargo 3: auditor"), "prova_objetiva")
+        self.assertEqual(C.classificar("GABARITO DEFINITIVO – CONHECIMENTOS ESPECÍFICOS – CARGO 1"), "gabarito_def")
+        self.assertEqual(C.classificar("Gabaritos oficiais preliminares"), "gabarito_prelim")
+        self.assertEqual(C.classificar("PROVA DISCURSIVA – CARGO 1"), "prova_outra")
+        self.assertEqual(C.classificar("PADRÃO DEFINITIVO DE RESPOSTA – PROVA DISCURSIVA – CARGO 1"), "outro")
+        self.assertEqual(C.classificar("GABARITO DEFINITIVO - PROVA DE VERIFICAÇÃO DE APRENDIZAGEM"), "outro")
+        self.assertEqual(C.chave("PROVA OBJETIVA – CONHECIMENTOS ESPECÍFICOS – CARGO 1"),
+                         C.chave("GABARITO DEFINITIVO – CONHECIMENTOS ESPECÍFICOS – CARGO 1 - ATUALIZADO"))
+        self.assertEqual(C.chave("GABARITO DEFINITIVO - PROVA OBJETIVA - CARGO 2"), "CARGO 2")
+        self.assertEqual(C.chave("PROVA OBJETIVA - CARGO 2: ANALISTA BANCÁRIO 1"), "CARGO 2")
+
+    def test_pareamento_tolerante_mas_unico(self):
+        gabs = {"PRE-REQUISITO EM CIRURGIA GERAL", "PEDIATRIA", "ACESSO DIRETO"}
+        self.assertEqual(C.parear("RE-REQUISITO EM CIRURGIA GERAL", gabs), "PRE-REQUISITO EM CIRURGIA GERAL")
+        self.assertEqual(C.parear("PRE-REQUISITO EM PEDIATRIA", gabs), "PEDIATRIA")
+        self.assertIsNone(C.parear("CARGO 14", {"CONHECIMENTOS ESPECIFICOS - CARGO 14", "CARGO 13"}))
+
+    def test_cargos_citados(self):
+        self.assertEqual(C.numeros_de_cargo("CONHECIMENTOS BÁSICOS PARA OS CARGOS 13 E 14"), ({13, 14}, set(), False))
+        self.assertEqual(C.numeros_de_cargo("CONHECIMENTOS BÁSICOS PARA OS CARGOS 1 AO 5")[0], {1, 2, 3, 4, 5})
+        self.assertEqual(C.numeros_de_cargo("BÁSICOS PARA OS CARGOS DE NÍVEL SUPERIOR, EXCETO CARGO 1"),
+                         (set(), {1}, True))
+
+    def test_documentos_casam_prova_e_gabarito(self):
+        arq = lambda d, n: {"nomeArquivo": n, "descricaoArquivo": d, "tipoExtensaoArquivo": "_.pdf",
+                            "dataArquivoObj": "2025-08-01T10:00:00"}
+        evento = {"eventoURL": "TJ_AM_19", "eventoCargos": [{"area": "Cargo 14: Analista Judiciário"}],
+                  "arquivosGabarito": [
+                      arq("PROVA OBJETIVA - CARGO 14", "p14.pdf"),
+                      arq("PROVA OBJETIVA - CARGO 5", "p5.pdf"),
+                      arq("PROVA OBJETIVA - CARGO 1 - VERSÃO AMPLIADA", "amp.pdf"),
+                      arq("GABARITO DEFINITIVO - PROVA OBJETIVA - CONHECIMENTOS BÁSICOS PARA OS CARGOS 13 E 14", "gb.pdf"),
+                      arq("GABARITO DEFINITIVO - PROVA OBJETIVA - CONHECIMENTOS BÁSICOS PARA OS CARGOS DE NÍVEL "
+                          "SUPERIOR, EXCETO CARGO 1", "gns.pdf"),
+                      arq("GABARITO DEFINITIVO - PROVA OBJETIVA - CONHECIMENTOS ESPECÍFICOS - CARGO 14", "ge14.pdf"),
+                      arq("GABARITO DEFINITIVO - PROVA OBJETIVA - CONHECIMENTOS ESPECÍFICOS - CARGO 5", "ge5.pdf")],
+                  "arquivosEdital": []}
+        docs = C.documentos_do_evento(evento)
+        self.assertFalse(any("amp.pdf" in d.url for d in docs))          # versão de acessibilidade fora
+        provas = {d.url.rsplit("/", 1)[1]: d for d in docs if d.tipo_doc == "prova_objetiva"}
+        self.assertEqual(provas["p14.pdf"].cargo, "Cargo 14: Analista Judiciário")
+        gabs = [d for d in docs if d.tipo_doc == "gabarito_def"]
+        ceb = C.Cebraspe()
+        nomes = lambda p: sorted(g.url.rsplit("/", 1)[1] for grupo in ceb.gabaritos_do_caderno(p, gabs) for g in grupo)
+        self.assertEqual(nomes(provas["p14.pdf"]), ["gb.pdf", "ge14.pdf"])     # básicos dos cargos 13 e 14 + específicos
+        self.assertEqual(nomes(provas["p5.pdf"]), ["ge5.pdf", "gns.pdf"])      # o genérico "exceto cargo 1" serve ao 5
+
+
+class Gabarito(unittest.TestCase):
+    def test_blocos_com_lixo_e_pares(self):
+        texto = ("EDITAL Nº 1 Aplicação: 27/07/2025 Página 1 de 20 51 52 53 54 C E X C 0 0 0 0 "
+                 "Item 55 56 Gabarito E C Obs.: ( X ) item anulado")
+        self.assertEqual(C.ler_respostas(texto), {51: "C", 52: "E", 53: "X", 54: "C", 55: "E", 56: "C"})
+        pares = " ".join(f"{n} {'A' if n % 2 else 'D'}" for n in range(1, 13))
+        self.assertEqual(C.ler_respostas(pares)[12], "D")
+
+    def test_resposta_escrita_no_item(self):
+        texto = ("GABARITO DEFINITIVO Acerca de gestão, julgue o item. 1 B0703445 - CORRETO | A EAP organiza o escopo. "
+                 + " ".join(f"{n} B07034{n:02d} – ERRADO | Item {n}." for n in range(2, 7))
+                 + " 7 J2418160 – CORRETO - ANULADO | Um quarto das vagas.")
+        r = C.ler_respostas(texto)
+        self.assertEqual((r[1], r[2], r[7]), ("C", "E", "X"))
+        self.assertEqual(C.PREFIXO_RESPOSTA.sub("", "J2418160 – CORRETO - ANULADO | Um quarto das vagas."),
+                         "Um quarto das vagas.")
+        docs = C.documentos_do_evento({"eventoURL": "AGSUS_25", "eventoCargos": [], "arquivosEdital": [],
+                                       "arquivosGabarito": [{"nomeArquivo": "x.pdf", "tipoExtensaoArquivo": "_.pdf",
+                                                             "descricaoArquivo": "PROVA E GABARITO DEFINITIVO – "
+                                                                                 "CONHECIMENTOS ESPECÍFICOS - CARGO 1"}]})
+        self.assertEqual(sorted(d.tipo_doc for d in docs), ["gabarito_def", "prova_objetiva"])   # o mesmo PDF
+
+    def test_pela_posicao_marca_faltando_so_perde_um_item(self):
+        linhas = []
+        for k, n in enumerate(range(21, 31)):
+            x = 60 + 26 * k
+            linhas.append((x, 300, str(n), 8))
+            if n != 29:                                    # a marca do 29 não existe no PDF
+                linhas.append((x, 312, "C" if n % 2 else "E", 8))
+        resp = C.ler_respostas_pdf(pdf([linhas]))
+        self.assertEqual(sorted(resp), [21, 22, 23, 24, 25, 26, 27, 28, 30])
+        self.assertEqual((resp[28], resp[30]), ("E", "E"))
+        g = C.gabarito_de_respostas({1: "C", 2: "X"})
+        self.assertEqual((g[1].letra, g[2].letra, g[2].status), ("C", None, "anulada"))
+
+
+class Caderno(unittest.TestCase):
+    def test_certo_errado_com_comando_e_numeracao_que_nao_comeca_em_1(self):
+        linhas = [(430, 32, "CEBRASPE – PF – Edital: 2025", 9),
+                  (28, 70, "-- CONHECIMENTOS ESPECÍFICOS --", 10),
+                  (28, 90, "Com fundamento na Lei n.º 8.429/1992, julgue os itens", 10),
+                  (28, 102, "subsequentes.", 10),
+                  (28, 118, "51 Constitui ato de improbidade a dispensa indevida", 10),
+                  (46, 130, "de licitação com perda patrimonial efetiva.", 10),
+                  (28, 146, "52 A ação de improbidade prescreve em oito anos.", 10),
+                  (28, 170, "Acerca do processo penal, julgue os itens a seguir.", 10),
+                  (28, 186, "53 O inquérito policial é dispensável.", 10),
+                  (28, 210, "1", 10)]                      # número de linha de texto: não é item
+        questoes = C.ler_caderno_pdf(pdf([linhas]))[1]
+        self.assertEqual([q["numero"] for q in questoes], [51, 52, 53])
+        self.assertEqual(questoes[0]["enunciado"],
+                         "Constitui ato de improbidade a dispensa indevida de licitação com perda patrimonial efetiva.")
+        self.assertIn("Lei n.º 8.429/1992", questoes[1]["apoio"])
+        self.assertEqual(questoes[2]["apoio"], "Acerca do processo penal, julgue os itens a seguir.")
+        self.assertEqual(questoes[2]["alternativas"], {"C": "Certo", "E": "Errado"})
+
+    def test_multipla_escolha(self):
+        linhas = [(35, 58, "QUESTÃO 1", 7), (28, 80, "Assinale a opção correta acerca do furto.", 10)]
+        y = 100
+        for letra in "ABCDE":
+            linhas += [(28, y, letra, 10), (47, y, f"Opção {letra} primeira linha", 10),
+                       (47, y + 12, f"continuação {letra}.", 10)]
+            y += 30
+        linhas += [(35, y + 10, "QUESTÃO 2", 7), (28, y + 30, "Segunda questão?", 10)]
+        y += 50
+        for letra in "ABCDE":
+            linhas += [(28, y, f"{letra} Alternativa {letra}.", 10)]
+            y += 14
+        linhas += [(35, y + 10, "QUESTÃO 3", 7), (28, y + 30, "Terceira?", 10)]
+        y += 50
+        for letra in "ABCDE":
+            linhas += [(28, y, f"{letra} Item {letra}.", 10)]
+            y += 14
+        formato, questoes = C.ler_caderno_pdf(pdf([linhas]))
+        self.assertEqual(formato, "multipla")
+        self.assertEqual([q["numero"] for q in questoes], [1, 2, 3])
+        self.assertEqual(questoes[0]["alternativas"]["B"], "Opção B primeira linha continuação B.")
+        self.assertEqual(questoes[1]["enunciado"], "Segunda questão?")
+        self.assertEqual(sorted(questoes[2]["alternativas"]), list("ABCDE"))
+
+
+if __name__ == "__main__":
+    unittest.main()

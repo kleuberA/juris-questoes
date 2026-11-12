@@ -53,7 +53,8 @@ _VAZIAS = """a o e é de da do das dos em no na nos nas um uma uns umas que se o
 pelo pela pelos pelas sua seu suas seus como mais mas não ser são ter tem foi será este esta esse essa isso
 aquele aquela lhe lhes já quando onde qual quais sobre entre até também art artigo lei caput inciso parágrafo
 único alínea assinale afirmativa afirmativas correta incorreta opção alternativa seguir acordo termos
-considerando caso situação hipotética respeito analise""".split()
+considerando caso situação hipotética respeito analise certo errado julgue item itens seguir seguintes
+subsequentes próximos""".split()
 
 
 def _sem_acento(s):

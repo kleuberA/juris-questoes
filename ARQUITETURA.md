@@ -853,3 +853,43 @@ Medido na cópia do banco: a CF tem 276 artigos, 78 seções, 1.708 questões qu
   - Formatos: Instagram feed 4:5 (1080×1350), quadrado (1080×1080), stories/reels/TikTok 9:16 (1080×1920), vídeo 16:9 (1920×1080) e 4K (3840×2160).
   - Opções: quais artigos (padrão: todos os da lei, na ordem da lei, com os nunca cobrados apagados e a legenda "nunca cobrado"; ou os 20/30/50 mais cobrados, ou só os já cobrados), a ordem, o tema escuro ou claro, mostrar o nº de questões e a posição (1º, 2º...), além de título, subtítulo e rodapé (o seu @) editáveis.
   - O tamanho dos quadrados é o maior que cabe no formato. A letra é a mesma em todos e ajusta-se ao rótulo mais largo. Se os quadrados ficam pequenos demais, a página avisa.
+
+## 25. Banca Cebraspe (antigo Cespe) (2026-11-12)
+
+`provas/bancas/cebraspe.py`. Coleta com `python -m provas coletar cebraspe --concurso PF_25`, `buscar cebraspe --ano 2025` ou `autopilot cebraspe --anos 2024-2025`.
+
+- **Fonte:** a API pública que o próprio site usa, sem raspar HTML.
+  - Lista de concursos: `apis.cebraspe.org.br/cebraspe/eventos/tipo/concursos/fase/encerrado` e `em-andamento`. Em 11/2026 eram 428 encerrados, de 2014 a 2026.
+  - Arquivos de cada concurso: `eventos/<SLUG>`, com descrição e data de cada um.
+  - PDFs: `cdn.cebraspe.org.br/concursos/<SLUG>/arquivos/<arquivo>`.
+- **Classificação pela descrição:** "PROVA OBJETIVA…", "CADERNO DE PROVAS…" e "PROVA PREAMBULAR (OBJETIVA)" são provas. "GABARITO DEFINITIVO/PRELIMINAR…" são gabaritos. Discursiva, oral, curso de formação e padrão de resposta ficam de fora. As versões ampliada, adaptada e Braille também saem, porque repetem a prova comum.
+- **Prova ↔ gabarito pela descrição (`chave`, `parear`):** o gabarito repete o que vem depois do tipo ("CONHECIMENTOS ESPECÍFICOS – CARGO 1"). Na falta de chave igual, vale a única quase igual letra a letra (erro de digitação do site: "RÉ-REQUISITO"), ou a única contida na outra com uma palavra que distingue. Há dois casos de gabarito em partes, lidas juntas (`gabaritos_do_caderno`, um gancho novo do pipeline que a FGV e a OAB não usam):
+  - **prova única** com gabaritos de básicos + específicos (PC-DF 2019);
+  - **caderno "CARGO N"** com o gabarito de básicos "para os cargos 13 e 14" + "específicos – cargo 14". Aqui o gabarito escolhido é o que cita o número do cargo; o genérico ("nível superior, exceto cargo 1") só entra se nenhum o cita (TJ-AM 2019).
+- **Cada caderno é um "cargo" no banco:** "Conhecimentos Específicos – Cargo 1: Delegado de Polícia Federal", com o nome oficial vindo de `eventoCargos`. Os cadernos de básicos e de específicos do mesmo cargo são provas diferentes; se ficassem com o mesmo nome, o pipeline os trataria como versões um do outro.
+- **Dois formatos de caderno:**
+  - **Certo/Errado:** cada item vira uma questão com `{"C": "Certo", "E": "Errado"}` (`models.OPCOES_CERTO_ERRADO`). O comando ("Com base na Lei n.º 8.429/1992, julgue os itens a seguir."), com o texto e o caso que vêm antes dele, vai para o texto de apoio dos itens até o próximo comando.
+  - **Múltipla escolha A–E:** cabeçalho "QUESTÃO N" (procurador, juiz, auditor fiscal). Dos 159 cadernos da amostra, 52 eram assim.
+- **A leitura usa a posição das linhas (pymupdf):**
+  - O número do item fica na margem da coluna, a continuação tem recuo de ~18 pt, e o comando e os textos começam na margem (ou com recuo de parágrafo, ~29 pt).
+  - A margem de cada linha é a menor das vizinhas a até 120 pt, porque a coluna às vezes desloca no meio da página.
+  - Os itens são a **maior sequência n, n+1, n+2…** entre as linhas que começam com número na margem. Isso descarta os números de linha dos textos (1, 5, 10…) e aceita o caderno de específicos que começa no 51.
+  - Pedaços curtos de fórmula soltos à direita continuam o item.
+  - A etiqueta "<IPAAM164010A01E3478>" ao lado de "Questão N" é removida.
+- **Gabarito pela posição (`ler_respostas_pdf`):** a marca fica logo abaixo do número do item. Se o PDF perdeu uma marca (SEDUC-AL 2017, item 29), só aquele item fica sem resposta; pela ordem do texto o bloco inteiro de 20 se desalinharia. Também aceita marca com caractere grudado ("C\\"). A leitura pelo texto, em blocos ou em pares, fica de reserva. "X" é item anulado.
+- **Ajustes no resto do sistema:**
+  - `alternativas_validas` aceita C/E no banco, na auditoria e no dedupe.
+  - A numeração só precisa ser sequencial a partir do primeiro item; começar fora do 1 continua alerta para as outras bancas.
+  - "certo", "errado", "julgue" e "itens" viraram palavras vazias do BM25.
+- **Formatos de 2024–2025:**
+  - **"PROVA E GABARITO DEFINITIVO"** (AGSUS): o mesmo PDF é a prova e o gabarito, e cada item traz "B0703445 - CORRETO |" (ou "– CORRETO - ANULADO").
+  - **"PROVA OBJETIVA (P1) E GABARITO PRELIMINAR COM JUSTIFICATIVAS"** (PC-DF, CAESB): depois de cada item vem "JUSTIFICATIVA - Errado. ...", ou "||JUSTIFICATIVAS|| ||C|| - Correta." na múltipla escolha. A resposta sai daí; o texto da justificativa não vira apoio, mas o comando que vem depois dele vira. Esses PDFs são lidos na ordem de gravação, porque o item às vezes continua no topo da coluna da direita depois da coluna da esquerda da página seguinte. A checagem de cobertura do texto (`CadernoLido.texto_extra`) não se aplica a eles.
+  - **Tipos de caderno** ("Perfil 1 – Analista Técnico II - Tipo 3", SEBRAE): é o mesmo cargo com `caderno_tipo`, como na FGV. O pipeline lê um tipo e confere os outros.
+  - Versões **"(Sem Efeito)"** e de acessibilidade ficam de fora.
+  - Na múltipla escolha, o enunciado que começa com o artigo "A" ("A respeito de...") não é a alternativa A: ela é a última linha "A ..." antes da "B ...".
+  - A sequência de itens é estendida com o número seguinte quando ele aparece uma vez só, fora da ordem das colunas.
+- **Medido:**
+  - Em 3 amostras aleatórias de concursos de 2015 a 2026, 209 de 210 cadernos bateram item a item com o gabarito (o que sobrou tinha 1 marca ausente no próprio PDF).
+  - Busca completa de 2025 (`buscar cebraspe --ano 2025`, banco limpo): 50 concursos, **700 cadernos, 678 "ok" (96,9%)**, 22 em revisar, nenhum erro. São 32.419 questões (27.414 C/E e 5.005 A–E), 99,85% sem defeito, 96% com resposta e 3,5% anuladas.
+  - O que ficou em revisar é de uma questão por caderno: alternativa que é fórmula (não existe como texto no PDF), item sem resposta no gabarito, ou divergência entre tipos.
+  - A recoleta reconhece todas as questões, sem duplicar.

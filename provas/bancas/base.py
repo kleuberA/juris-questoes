@@ -38,6 +38,7 @@ class CadernoLido:
     data: date | None = None
     nivel: str | None = None
     alertas: list[str] = field(default_factory=list)   # problemas de leitura que o adapter já sabe
+    texto_extra: bool = False       # o PDF tem texto que não é questão (justificativas): não comparar a cobertura
 
 
 class BancaAdapter(ABC):
@@ -63,6 +64,12 @@ class BancaAdapter(ABC):
     def ler_gabarito(self, doc: Documento, cargo: str, textos: list[tuple[Documento, Path]]
                      ) -> dict[int, GabaritoItem]:
         """Gabarito do caderno `doc` a partir dos PDFs de gabarito (já em ordem de preferência)."""
+
+    def gabaritos_do_caderno(self, doc: Documento, gabaritos: list[Documento]) -> list[list[Documento]]:
+        """Quais PDFs de gabarito tentar para o caderno `doc`, em grupos lidos juntos (um gabarito dividido em
+        partes, como "conhecimentos básicos" + "específicos" de um caderno único). Padrão: todos, um a um; o
+        pipeline escolhe pela nota do vínculo. Bancas que sabem casar pela descrição restringem aqui."""
+        return [[g] for g in gabaritos]
 
     def vincular_gabarito(self, doc: Documento, cargo: str, textos: list[tuple[Documento, Path]]
                           ) -> VinculoGabarito | None:

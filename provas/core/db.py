@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import dedupe
-from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio
+from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio, alternativas_validas
 from .normalize import hash_questao, limpar, normalizar
 
 VERSAO_ESQUEMA = 3
@@ -251,8 +251,12 @@ class Banco:
         for a in alertas_extra:
             alerta(a)
         numeros = [q.numero for q in questoes]
-        if numeros != list(range(1, len(numeros) + 1)):
-            alerta("numeração não é sequencial 1..N")
+        # sequencial a partir do primeiro: o caderno de específicos da Cebraspe começa no item 51 (continua o de
+        # conhecimentos básicos); buraco ou repetição no meio é que indica leitura errada
+        if numeros and numeros != list(range(numeros[0], numeros[0] + len(numeros))):
+            alerta("numeração não é sequencial")
+        elif numeros and numeros[0] != 1 and not cad.concurso_id.startswith("cebraspe:"):
+            alerta("numeração não começa em 1 (questões iniciais perdidas na leitura?)")
         if cad.n_questoes_esperado and len(questoes) != cad.n_questoes_esperado:
             alerta(f"esperado {cad.n_questoes_esperado} questões, lidas {len(questoes)}")
         if not questoes:
@@ -275,7 +279,7 @@ class Banco:
             elif len(enunciado) < 15 and not q.imagens:
                 motivos.add("enunciado")      # só uma questão ruim, não o caderno: sai do export padrão
                 rel.avisos.append(f"{rotulo}: enunciado quase vazio ({enunciado!r}): texto perdido na leitura?")
-            if len(alts) not in (4, 5) or any(not v for v in alts.values()):
+            if not alternativas_validas(alts) or any(not v for v in alts.values()):
                 alerta(f"{rotulo}: alternativas inválidas ({sorted(alts)})")
             else:
                 # Defeito de conteúdo de UMA questão: ela sai do export padrão (qa 'revisar'), mas o

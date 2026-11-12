@@ -9,6 +9,13 @@ GABARITO_STATUS = {"valido", "anulada", "alterada", "ausente"}
 GABARITO_SITUACAO = {"preliminar", "definitivo"}
 QA_STATUS = {"ok", "revisar", "falha"}
 CARGO_UNICO = "Único"
+OPCOES_CERTO_ERRADO = {"C": "Certo", "E": "Errado"}     # item Certo/Errado (Cebraspe): uma questão com duas opções
+
+
+def alternativas_validas(alts):
+    """Múltipla escolha com 4-5 alternativas, ou item Certo/Errado (C/E)."""
+    letras = set(alts.keys()) if isinstance(alts, dict) else None
+    return len(alts) in (4, 5) or letras == set(OPCOES_CERTO_ERRADO) or (letras is None and len(alts) == 2)
 
 
 def _checar(valor, permitidos, campo):

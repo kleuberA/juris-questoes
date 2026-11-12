@@ -138,9 +138,12 @@ def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=No
     falhas = set() if falhas is None else falhas
     conhecidas = conhecidas or {}
     opcoes, recusas = [], []
-    for g in gabaritos:
+    grupos = (adapter.gabaritos_do_caderno(doc, gabaritos) if hasattr(adapter, "gabaritos_do_caderno")
+              else [[g] for g in gabaritos])
+    for grupo in grupos:
+        g = grupo[0]
         try:
-            v = adapter.vincular_gabarito(doc, doc.cargo or CARGO_UNICO, [(g, pdf_gabarito(g))])
+            v = adapter.vincular_gabarito(doc, doc.cargo or CARGO_UNICO, [(x, pdf_gabarito(x)) for x in grupo])
         except Exception as exc:    # link morto/PDF ilegível: tenta o próximo gabarito
             if g.url not in falhas:
                 falhas.add(g.url)
@@ -282,7 +285,8 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     cargo_oficial=cargo_oficial(vinculo, cargo), capa=doc.capa)
                 rel = db.importar_caderno(caderno, lido.questoes, gab,
                                           [*lido.alertas, *alertas_gab,
-                                           *_alertas_de_fidelidade(caminho_pdf, lido.questoes)])
+                                           *([] if lido.texto_extra else
+                                             _alertas_de_fidelidade(caminho_pdf, lido.questoes))])
                 resultados.append(Resultado(cargo, doc.caderno_tipo, rel))
                 alerta = f" | {len(rel.alertas)} alerta(s): {rel.alertas[0]}" if rel.alertas else ""
                 secao = (f" [seção '{vinculo.rotulo[:50]}', {vinculo.confianca}]"

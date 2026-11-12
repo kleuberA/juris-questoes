@@ -11,6 +11,8 @@ import re
 import sqlite3
 from collections import defaultdict
 
+from .core.models import alternativas_validas
+
 CONTROLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f�]")
 CABECALHO = re.compile(r"(?i)(?:EXAME\s+D[EO]\s+ORDEM\s+UNIFICADO[^.?!]{0,40}?(?:TIPO|P[áa]gina)|\bTipo\s+\w+\s*[–-]\s*P[áa]gina\s+\d+|PROVA\s+APLICADA\s+EM|"
                        r"P[áa]gina\s+\d+\s+de\s+\d+)")
@@ -20,7 +22,7 @@ LIMITE_ALTERNATIVA = 1500
 # nome do defeito -> função(questão) -> bool
 CHECAGENS = {
     "enunciado vazio/curto": lambda q: len((q["enunciado"] or "").strip()) < 15,
-    "nº de alternativas fora de 4-5": lambda q: len(q["alts"]) not in (4, 5),
+    "nº de alternativas fora de 4-5": lambda q: not alternativas_validas(q["alts"]),
     "alternativa vazia": lambda q: any(not v.strip() for v in q["alts"]),
     "alternativas repetidas": lambda q: len({v.strip().lower() for v in q["alts"]}) < len(q["alts"]),
     f"alternativa > {LIMITE_ALTERNATIVA} caracteres": lambda q: any(len(v) > LIMITE_ALTERNATIVA for v in q["alts"]),
