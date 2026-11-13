@@ -16,6 +16,7 @@
     python -m provas inferir-artigos                  # artigo provável de quem cita só a lei (idem)
     python -m provas aprender                         # artigo pelas questões parecidas já revisadas/rotuladas
     python -m provas avaliar-artigos                  # mede a inferência escondendo as citações explícitas
+    python -m provas calibrar-funcao                  # reajusta "artigo cobrado x contexto" (rótulos em avaliacao/)
     python -m provas painel                           # painel HTML: mapa, qualidade, confiança medida
     python -m provas revisar [--porta 8765]           # página para conferir/corrigir o artigo de cada questão
     python -m provas lei [--norma cf:1988]            # mapa visual da lei: artigos x questões, texto e contexto
@@ -57,12 +58,17 @@ def _normas_e_artigos(caminho_db, aprender=True):
 def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
     """Artigo pelo texto da lei (transcrição e BM25), mapa, artigo pelas questões parecidas já rotuladas
     (aprende com as revisões; precisa do mapa pronto) e o mapa de novo com elas."""
-    from .enrich import lei_provavel, vizinhos
+    from .enrich import interpretacao, lei_provavel, vizinhos
     from .enrich.alinhamento import classificar_banco as inferir_artigos
     from .enrich.mapa import construir as construir_mapa
+    # o artigo citado é o cobrado ou só contexto do caso? (antes de tudo: as etapas seguintes usam a resposta)
+    print("função das citações:", interpretacao.executar(caminho_db))
     if aprender:      # a lei provável vem antes: a busca do artigo procura nela
         print("lei provável de quem não cita lei:", lei_provavel.executar(caminho_db, log=lambda m: print(m)))
     if inferir:
+        from .enrich import reranker
+        print("reordenador do artigo (validação cruzada nas questões que citam o artigo cobrado):")
+        reranker.avaliar(caminho_db, log=lambda m: print(m))
         print("artigos inferidos:", inferir_artigos(caminho_db))
     if not aprender:
         print("mapa de artigos:", construir_mapa(caminho_db))
@@ -211,6 +217,7 @@ def main(argv=None):
     sub.add_parser("inferir-artigos", help="artigo provável das questões que citam a lei mas não o artigo")
     sub.add_parser("aprender", help="artigo pelas questões parecidas já rotuladas (rode depois de revisar)")
     sub.add_parser("avaliar-artigos", help="mede a inferência escondendo as citações explícitas")
+    sub.add_parser("calibrar-funcao", help="reajusta o modelo 'artigo cobrado x contexto' com os rótulos de avaliacao/")
 
     s = sub.add_parser("revisar", help="abre a página de revisão dos artigos de cada questão (decisões vão para o mapa)")
     s.add_argument("--porta", type=int, default=8765)
@@ -386,10 +393,18 @@ def main(argv=None):
         elif args.cmd == "aprender":
             db.con.commit()
             _inferir_e_aprender(data / "provas.db", inferir=False)
+        elif args.cmd == "calibrar-funcao":
+            from .enrich import interpretacao
+            db.con.commit()
+            interpretacao.calibrar(data / "provas.db")
+            _inferir_e_aprender(data / "provas.db")
         elif args.cmd == "avaliar-artigos":
             from .enrich.alinhamento import avaliar
             db.con.commit()
             avaliar(data / "provas.db", destino=data / "avaliacao_artigos.json")
+            from .enrich import reranker
+            print("reordenador:")
+            reranker.avaliar(data / "provas.db", gravar=False)
         elif args.cmd == "lei":
             from .enrich.mapa import construir as construir_mapa
             from .servidor import servir

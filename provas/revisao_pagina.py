@@ -181,7 +181,12 @@ a.btn { text-decoration: none; display: inline-block; color: var(--accent); }
 <script>
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
-const NOMES_FONTE = {citado: "citado no texto", citado_distrator: "citado numa alternativa errada", inferido_literal_enunciado: "transcrição no enunciado",
+const MOTIVO_FUNCAO = {tipificacao: "o artigo só dá nome ao fato do caso (o crime), e a pergunta não fala dele",
+  outra_lei: "o comando pergunta por outra lei", resposta_outro: "a alternativa certa transcreve outro artigo",
+  narrativa: "citado no meio do caso narrado", parenteses: "citado entre parênteses no caso",
+  rank_fora: "o texto do artigo não tem a ver com a pergunta", rank_1_9: "outros artigos combinam mais com a pergunta",
+  apresenta: "só apresenta a lei (\"regulamenta os arts.\")", fundamento: "fundamento de um ato do caso narrado", faixa: "faixa de artigos sem um apontado"};
+const NOMES_FONTE = {citado: "citado no texto", citado_distrator: "citado numa alternativa errada", citado_contexto: "citado só como contexto do caso", citado_faixa: "artigo de uma faixa citada", inferido_rerank: "reordenador (vários sinais)", inferido_literal_enunciado: "transcrição no enunciado",
   inferido_literal_correta: "transcrição na alternativa certa", inferido_bm25: "BM25 (vocabulário)", inferido_vizinho: "questão parecida já rotulada", revisado: "acrescentado por você"};
 const fonte = (f) => NOMES_FONTE[f] || f;
 let fila = [], total = 0, atual = null, dados = null, foco = 0, opcoesG = null, semente = Number(localStorage.getItem("rev-semente") || 0);
@@ -249,7 +254,7 @@ function desenharQuestao() {
       <ul class="alts">${d.alternativas.map((x) => `<li class="${x.correta ? "certa" : ""}"><b>${x.letra})</b><span>${esc(x.texto)}${x.correta ? ` <span class="tag ok">correta</span>` : ""}</span></li>`).join("")}</ul>
       ${d.anulada ? `<p class="tag rev">questão anulada</p>` : ""}
     </section>
-    ${d.citacoes.length ? `<section class="bloco"><h2>Citado no texto</h2>${d.citacoes.map((c) => `<div class="cit"><code>${esc(c.trecho)}</code> → ${c.artigo ? `art. ${esc(c.artigo)} ` : ""}${esc(c.nome || "lei não identificada")} <span class="tag">${esc(c.papel)}</span></div>`).join("")}</section>` : ""}
+    ${d.citacoes.length ? `<section class="bloco"><h2>Citado no texto</h2>${d.citacoes.map((c) => `<div class="cit"><code>${esc(c.trecho)}</code> → ${c.artigo ? `art. ${esc(c.artigo)} ` : ""}${esc(c.nome || "lei não identificada")} <span class="tag">${esc(c.papel)}</span>${c.funcao && c.funcao !== "cobrado" ? ` <span class="tag" title="${esc(MOTIVO_FUNCAO[c.motivo] || c.motivo || "")}">${c.funcao === "faixa" ? "artigo de uma faixa" : "só contexto"}</span>` : ""}</div>`).join("")}</section>` : ""}
     <section class="bloco"><h2>Artigos sugeridos — marque cada um</h2>
       <div id="sugestoes">${d.sugestoes.length ? "" : `<p class="vazio">Nenhuma sugestão. Acrescente o artigo abaixo ou marque "não cobra artigo de lei".</p>`}</div>
     </section>

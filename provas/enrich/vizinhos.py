@@ -93,7 +93,7 @@ class Base:
             for q2, y in self.invertido.get(w, ()):
                 s[q2] += x * y
         s.pop(excluir, None)
-        return sorted(s.items(), key=lambda kv: -kv[1])[:K]
+        return sorted(s.items(), key=lambda kv: (-kv[1], kv[0]))[:K]
 
     def prever(self, vetor, normas=None, excluir=None):
         """(rótulo, similaridade, votos, vizinho) ou None. Com `normas`, só rótulos dessas leis."""
@@ -157,7 +157,7 @@ def calibrar(base, indice, textos, normas_q):
 def _rotulos(con):
     rot = defaultdict(set)
     for q, n, a in con.execute("""SELECT questao_id, norma_id, artigo FROM questao_artigo
-                                  WHERE status='ok' AND fonte != 'inferido_vizinho'"""):
+                                  WHERE status='ok' AND fonte NOT IN ('inferido_vizinho', 'inferido_rerank')"""):
         rot[q].add((n, a))
     return rot
 
@@ -169,6 +169,8 @@ def executar(caminho_db, log=print):
     from .mapa import _garantir_etapas
     _garantir_etapas(con)
     con.executescript(ESQUEMA)
+    from . import interpretacao
+    con.executescript(interpretacao.ESQUEMA)
     rotulos = _rotulos(con)
     if len(rotulos) < MIN_CASOS or not con.execute("SELECT 1 FROM norma_dispositivo LIMIT 1").fetchone():
         con.execute("DELETE FROM questao_artigo_vizinho")
@@ -192,8 +194,11 @@ def executar(caminho_db, log=print):
     # quem já tem artigo `ok` de outra fonte ou cita o artigo (o mapa usa a citação, mesmo `revisar`) fica de fora
     com_ok = {r[0] for r in con.execute(
         "SELECT questao_id FROM questao_artigo WHERE status='ok' AND fonte != 'inferido_vizinho'")}
+    # (a citação que é só contexto do caso não conta: a questão pode receber o artigo da parecida)
     com_ok |= {r[0] for r in con.execute(
-        "SELECT questao_id FROM questao_dispositivo WHERE artigo IS NOT NULL AND norma_id IS NOT NULL")}
+        """SELECT DISTINCT d.questao_id FROM questao_dispositivo d LEFT JOIN questao_dispositivo_funcao f
+           ON f.questao_id = d.questao_id AND f.seq = d.seq
+           WHERE d.artigo IS NOT NULL AND d.norma_id IS NOT NULL AND COALESCE(f.funcao, 'cobrado') = 'cobrado'""")}
     linhas, contagem = [], Counter()
     for q in candidatas:
         if q in com_ok or q not in textos:

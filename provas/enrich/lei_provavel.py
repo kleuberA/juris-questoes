@@ -47,9 +47,10 @@ CREATE TABLE IF NOT EXISTS calibracao_lei_provavel (
 def _rotulos(con):
     """Questões que citam exatamente uma lei onde ela é o assunto (o caso sem ambiguidade)."""
     por_q = defaultdict(set)
-    for q, n in con.execute("""SELECT questao_id, norma_id FROM questao_norma_papel
-                               WHERE papel IN ('enunciado', 'apoio', 'correta')"""):
-        if not n.startswith(EXCLUIR):
+    for q, n in con.execute("""SELECT p.questao_id, p.norma_id FROM questao_norma_papel p
+                               WHERE p.papel IN ('enunciado', 'apoio', 'correta') AND NOT EXISTS (SELECT 1 FROM
+                               questao_norma_contexto c WHERE c.questao_id = p.questao_id AND c.norma_id = p.norma_id)"""):
+        if not n.startswith(EXCLUIR):     # (lei citada só como contexto do caso não é o assunto: interpretacao.py)
             por_q[q].add(n)
     return {q: {(next(iter(ns)), "")} for q, ns in por_q.items() if len(ns) == 1}
 

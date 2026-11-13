@@ -258,10 +258,17 @@ def questao(con, qid):
     nomes = {r[0]: (r[1] or r[0]) for r in con.execute("SELECT id, COALESCE(nome, sigla) FROM norma")}
     citadas = [{"id": r[0], "nome": nomes.get(r[0], r[0])}
                for r in con.execute("SELECT norma_id FROM questao_norma WHERE questao_id=? ORDER BY confianca DESC", (qid,))]
+    funcoes = {}
+    try:        # cobrado ou só contexto do caso (enrich/interpretacao.py)
+        funcoes = {r[0]: (r[1], r[2]) for r in con.execute(
+            "SELECT seq, funcao, motivo FROM questao_dispositivo_funcao WHERE questao_id=?", (qid,))}
+    except sqlite3.OperationalError:
+        pass
     citacoes = [{"norma": r[0], "nome": nomes.get(r[0], r[0]) if r[0] else None, "artigo": r[1], "papel": r[2],
-                 "trecho": r[3], "status": r[4]} for r in con.execute(
-        """SELECT norma_id, artigo, papel, trecho, status FROM questao_dispositivo WHERE questao_id=? ORDER BY seq""",
-        (qid,))]
+                 "trecho": r[3], "status": r[4], "funcao": funcoes.get(r[5], (None, None))[0],
+                 "motivo": funcoes.get(r[5], (None, None))[1]} for r in con.execute(
+        """SELECT norma_id, artigo, papel, trecho, status, seq FROM questao_dispositivo WHERE questao_id=?
+           ORDER BY seq""", (qid,))]
     decisoes = {(r[0], r[1]): r[2] for r in con.execute(
         "SELECT norma_id, artigo, decisao FROM questao_artigo_revisao WHERE questao_id=?", (qid,))}
     sugestoes, vistos = [], set()

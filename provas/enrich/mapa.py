@@ -4,6 +4,9 @@ Junta numa tabela só (`questao_artigo`) o artigo de cada questão, venha de ond
 
   citado            o texto cita o artigo e a norma (questao_dispositivo, ver enrich/normas.py)
   citado_distrator  só uma alternativa errada cita o artigo: a questão fala dele, mas é palpite -> revisar
+  citado_contexto   o enunciado cita o artigo, mas só como contexto do caso ("roubo (art. 157 do CP)" numa questão
+                    de processo penal; ver enrich/interpretacao.py) -> revisar, e a questão passa pela inferência
+  citado_faixa      artigo de uma faixa ("arts. 37 a 42") que o texto não aponta -> revisar
   inferido_<metodo> a questão cita só a lei; artigo provável (questao_artigo_inferido, ver enrich/alinhamento.py),
                     só o 1º colocado
   inferido_vizinho  artigo de uma questão parecida já rotulada (enrich/vizinhos.py); entra só como `ok` medido
@@ -22,6 +25,7 @@ Uso direto em SQL:
 """
 import csv
 import sqlite3
+from collections import defaultdict
 from pathlib import Path
 
 ESQUEMA = """
@@ -85,8 +89,8 @@ def _garantir_etapas(con):
     """Banco em que as etapas anteriores ainda não rodaram: cria as tabelas delas (vazias), com o esquema
     de cada uma, para a view existir; o mapa sai vazio até elas rodarem."""
     from .. import revisao, servidor
-    from . import alinhamento, desatualizada, disciplinas, lei_provavel, normas, vizinhos
-    for esquema in (normas.ESQUEMA, alinhamento.ESQUEMA, disciplinas.ESQUEMA, servidor.ESQUEMA, revisao.ESQUEMA,
+    from . import alinhamento, desatualizada, disciplinas, interpretacao, lei_provavel, normas, vizinhos
+    for esquema in (normas.ESQUEMA, interpretacao.ESQUEMA, alinhamento.ESQUEMA, disciplinas.ESQUEMA, servidor.ESQUEMA, revisao.ESQUEMA,
                     vizinhos.ESQUEMA, lei_provavel.ESQUEMA, desatualizada.ESQUEMA):
         con.executescript(esquema)
     colunas = {r[1] for r in con.execute("PRAGMA table_info(questao_artigo)")}
@@ -109,27 +113,40 @@ def construir(caminho_db):
             linhas[chave] = (fonte, status, conf, 0)
 
     citados = {}
-    for q, norma, artigo, papel, status, conf in con.execute(
-            """SELECT questao_id, norma_id, artigo, papel, status, confianca FROM questao_dispositivo
+    funcoes = {(q, s): f for q, s, f in con.execute("SELECT questao_id, seq, funcao FROM questao_dispositivo_funcao")}
+    for q, seq, norma, artigo, papel, status, conf in con.execute(
+            """SELECT questao_id, seq, norma_id, artigo, papel, status, confianca FROM questao_dispositivo
                WHERE artigo IS NOT NULL AND norma_id IS NOT NULL"""):
-        citados.setdefault(q, []).append((norma, artigo, papel, status, conf))
+        citados.setdefault(q, []).append((norma, artigo, papel, status, conf, funcoes.get((q, seq), "cobrado")))
+    # citado só como contexto do caso ou artigo de uma faixa (enrich/interpretacao.py): fica como sugestão, e a
+    # questão passa pelas inferências como se não citasse artigo
+    cobrados = set()
     for q, lista in citados.items():
         principais = [x for x in lista if x[2] != "distrator"]
-        for norma, artigo, papel, status, conf in principais or lista:
-            if principais:
-                guardar(q, norma, artigo, "citado", status, conf)
-            else:
+        for norma, artigo, papel, status, conf, f in principais or lista:
+            if not principais:
                 guardar(q, norma, artigo, "citado_distrator", "revisar", conf)
+            elif f == "cobrado":
+                guardar(q, norma, artigo, "citado", status, conf)
+                cobrados.add(q)
+            else:
+                guardar(q, norma, artigo, f"citado_{f}", "revisar", conf)
+    contexto = defaultdict(set)
+    for (q, norma, artigo), v in linhas.items():
+        if v[0] in ("citado_contexto", "citado_faixa"):
+            contexto[q].add((norma, artigo))
     for q, norma, artigo, metodo, status, score in con.execute(
             """SELECT questao_id, norma_id, artigo, metodo, status, score FROM questao_artigo_inferido
                WHERE rank = 0"""):
-        if q not in citados:
+        if q not in cobrados:
+            if (norma, artigo) in contexto.get(q, ()):
+                status = "revisar"      # a transcrição achou o artigo que o caso só cita (ele está no enunciado)
             guardar(q, norma, artigo, f"inferido_{metodo}", status, score)
     # questão parecida já rotulada (enrich/vizinhos.py): entra só quando é `ok` (medido) e a questão não tem outro
     # artigo `ok`; aí substitui as sugestões `revisar` dela (o BM25 em 1º, que é só um palpite)
     vizinhos_ok = {q: (norma, artigo, sim) for q, norma, artigo, sim in con.execute(
         "SELECT questao_id, norma_id, artigo, similaridade FROM questao_artigo_vizinho WHERE status = 'ok'")
-        if q not in citados}
+        if q not in cobrados and (norma, artigo) not in contexto.get(q, ())}
     com_ok = {k[0] for k, v in linhas.items() if v[1] == "ok"}
     linhas = {k: v for k, v in linhas.items() if k[0] not in vizinhos_ok or k[0] in com_ok}
     for q, (norma, artigo, sim) in vizinhos_ok.items():
@@ -160,8 +177,12 @@ def mapa_de_leis(con, linhas):
         if atual is None or PESO_STATUS[status] > PESO_STATUS[atual[1]]:
             leis[(q, n)] = (fonte, status)
 
+    so_contexto = {tuple(r) for r in con.execute("SELECT questao_id, norma_id FROM questao_norma_contexto")}
     for q, n, papel in con.execute("SELECT questao_id, norma_id, papel FROM questao_norma_papel"):
-        por(q, n, "citada", "ok" if papel in PAPEIS_OK else "revisar")
+        if (q, n) in so_contexto:       # "roubo (art. 157 do CP)" numa questão de processo penal
+            por(q, n, "citada_contexto", "revisar")
+        else:
+            por(q, n, "citada", "ok" if papel in PAPEIS_OK else "revisar")
     for (q, n, _a), v in linhas.items():
         por(q, n, "artigo", v[1])
     com_lei_ok = {k[0] for k, v in leis.items() if v[1] == "ok"}

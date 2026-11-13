@@ -893,3 +893,67 @@ Medido na cópia do banco: a CF tem 276 artigos, 78 seções, 1.708 questões qu
   - Busca completa de 2025 (`buscar cebraspe --ano 2025`, banco limpo): 50 concursos, **700 cadernos, 678 "ok" (96,9%)**, 22 em revisar, nenhum erro. São 32.419 questões (27.414 C/E e 5.005 A–E), 99,85% sem defeito, 96% com resposta e 3,5% anuladas.
   - O que ficou em revisar é de uma questão por caderno: alternativa que é fórmula (não existe como texto no PDF), item sem resposta no gabarito, ou divergência entre tipos.
   - A recoleta reconhece todas as questões, sem duplicar.
+
+## 26. Citar não é cobrar: artigo cobrado x contexto do caso (2026-11-12)
+
+O mapa contava como cobrado todo artigo citado no enunciado. Li 251 citações `ok` de enunciado, em duas amostras aleatórias (`avaliacao/funcao_citacao_a.csv` e `_b.csv`), e marquei à mão se a questão cobra aquele artigo. **Só 67,7% cobravam.** O resto era contexto:
+
+- **o crime do caso:** "Antônio foi denunciado pelo roubo (art. 157 do CP)… De acordo com o CPP, a decisão do juiz está…";
+- **a resposta em outro artigo:** "o art. 138 do CC dispõe que…", e a alternativa certa transcreve o art. 144;
+- **a lei apresentada:** "A Lei 10.257/2001 regulamenta os arts. 182 e 183 da CF…";
+- **a faixa:** "com base nos artigos 37 a 42 da CF" vira 6 artigos, e a resposta está em um.
+
+**`enrich/interpretacao.py`** dá a cada citação do enunciado e do apoio uma função: `cobrado`, `contexto` ou `faixa`.
+
+- **Sinais** (`sinais`, todos 0/1):
+  - **a favor de cobrado:**
+    - a citação está no comando da pergunta, ou num item I, II, III que o comando manda julgar;
+    - a alternativa certa cita o mesmo artigo, ou o número dele aparece na pergunta;
+    - a citação abre o enunciado;
+    - o artigo é o 1º no BM25 da questão (sem as citações) ou da alternativa certa.
+  - **contra:**
+    - **tipificação:** "crime de furto (", "tipificado no", "incurso nas penas do", quando a pergunta não fala do crime. Se o comando diz "o crime", ou a resposta repete o nome do crime ("tráfico privilegiado"), o artigo é o cobrado;
+    - o comando pergunta por outra lei;
+    - a alternativa certa transcreve outro artigo da mesma lei (≥ 4 trincas e ≥ 50%);
+    - a citação está no meio de um caso narrado ("foi denunciado", "ajuizou"…) ou entre parênteses;
+    - o artigo fica fora dos 10 mais parecidos com a pergunta.
+- **Modelo:** regressão logística em Python puro (`_ajustar`, sem dependência nova), com pesos em `enrich/modelo_funcao.json`. O limiar é escolhido por **validação cruzada em 10 partes**: cada citação é prevista por um modelo que não a viu. A régua é a mesma das outras regras `ok`: precisão ≥ 90%, limite de Wilson ≥ 0,87, ≥ 30 casos. O comando `calibrar-funcao` refaz tudo; basta acrescentar linhas aos CSVs de `avaliacao/`.
+- **Medido (validação cruzada, 251 citações):** acima do limiar 0,686, **92,8% são cobradas de fato** (Wilson 0,876, 153 casos), e **90% das cobradas continuam `ok`**. Antes era 67,7%. Antes do modelo, as regras escritas à mão davam 90,7% na amostra usada para escrevê-las, mas só 80% na amostra nova. Por isso o modelo é medido sempre em dados que ele não viu.
+- **Faixa:** só o artigo que o vocabulário da questão aponta (BM25 só entre os artigos da faixa) fica `cobrado`.
+- **No resto do sistema:**
+  - **Mapa:** `citado_contexto` e `citado_faixa` entram como `revisar`.
+  - **Inferência:** a questão passa pela inferência de artigo (transcrição, BM25, questões parecidas) como se não citasse artigo. A transcrição que reencontra o próprio artigo de contexto (ele está transcrito no enunciado) não vira `ok`.
+  - **Lei:** citada só como contexto (todas as citações dela são contexto, e ela não aparece no comando nem na alternativa certa) vira `citada_contexto` (`revisar`) no mapa por lei. Ela também sai da busca de artigo e dos rótulos da lei provável.
+  - **Gabaritos internos:** o gabarito de `avaliar-artigos` e o peso dos mais cobrados (`carregar_prior`) só usam citações cobradas.
+  - **Revisão:** a página mostra "só contexto" em cada citação, com o motivo.
+- **Pergunta pela INCORRETA** (`alinhamento.texto_verdadeiro`, testado e **desligado**): em "assinale a incorreta" ou "exceto", a alternativa certa é a frase falsa, e a ideia era buscar o artigo nas outras alternativas, que são as verdadeiras. Medido: 1º lugar do BM25 52,6% → 52,5%. Só 10 das 833 questões de teste pedem a incorreta, pouco para concluir. Fica desligado (`USAR_POLARIDADE`) até haver mais exemplos.
+- **No banco real (cópia, 2026-11-12):**
+  - Das 1.238 citações de enunciado/apoio, 685 ficaram `cobrado`, 460 `contexto` e 93 `faixa`. Entre os motivos de contexto: tipificação 164, caso narrado 128, texto do artigo distante da pergunta 148, resposta em outro artigo 10.
+  - No mapa, `citado:ok` caiu de 1.223 para 766 linhas: 407 viraram `citado_contexto` e 92 `citado_faixa`. Ao todo, as questões com artigo `ok` passaram de 3.533 para 3.290. Saiu do mapa o que, pela medição, era em grande parte contexto; o mapa diminuiu e ficou mais confiável.
+  - Das questões com citação de contexto, 8 ganharam um artigo `ok` pela inferência e 204 ganharam sugestão para revisão. O artigo que de fato cobram costuma não estar transcrito, e aí só a revisão (ou mais rótulos para as questões parecidas) resolve.
+  - 267 leis foram citadas só como contexto e saíram do "ok" no mapa por lei (questões com lei `ok`: 13.165 → 12.937).
+
+## 27. Expansão dos artigos e reordenação aprendida (2026-11-12)
+
+O ponto fraco era achar o artigo quando a questão não o cita: o BM25 acertava o 1º lugar em 62,9% e punha o certo entre os 10 primeiros em 87,3%. Isso foi medido nas 569 questões que citam o artigo **cobrado** (seção 26), com a citação apagada. É a mesma tarefa da competição COLIEE (artigos do Código Civil japonês para questões do exame da ordem), e lá a receita sem rede neural é BM25 seguido de uma reordenação aprendida. **`enrich/reranker.py`** faz isso em duas partes:
+
+- **Expansão dos artigos (`Expansao`):** cada artigo ganha um segundo campo BM25 com as palavras das questões já rotuladas com ele. São as questões `ok` no mapa, tirando as que vieram das questões parecidas e as do próprio reordenador, para o sistema não se reforçar sozinho. Na medição, as palavras da própria questão saem do campo. Sozinha, somada ao BM25, a expansão piora (1º lugar 57,6%). Dentro do reordenador ela ajuda: sem ela, o 1º lugar cai de 72,2% para 71,4% e o `ok` cai de 245 para 214 casos. O ganho deve crescer com as revisões.
+- **Reordenação (`Contexto.candidatos`, `ajustar`):** a regressão logística (Newton/IRLS em Python puro, sem dependência nova) recebe os 20 primeiros do BM25 e os 10 primeiros da expansão, com 12 sinais:
+  - as notas do BM25 e da expansão;
+  - quantas vezes o artigo já foi cobrado;
+  - a transcrição no enunciado e na alternativa certa;
+  - **em quantas alternativas o artigo fica entre os 3 primeiros** (os distratores costumam ser o mesmo artigo alterado);
+  - os votos das questões parecidas;
+  - o nome do artigo (rubrica) na questão.
+- **`ok`:** o 1º lugar vira `ok` quando a probabilidade passa do limiar. A validação cruzada (5 partes por questão) é **repetida com 3 divisões**, e vale o limiar mais exigente entre elas. Perto de 90% a escolha oscilava de 0,75 a 0,85 conforme a divisão.
+- **Reprodutibilidade:** os empates (artigos de leis diferentes com a mesma nota, somas em ordem de conjunto) dependiam da semente de hash do Python. Agora a ordem é fixa, e o mesmo banco dá o mesmo resultado.
+- **Modelo por banco:** o modelo é refeito a cada `inferir-artigos` e fica gravado no próprio banco (`calibracao_reranker`). Banco sem calibração usa só o BM25.
+- **Na inferência (`alinhamento._com_reordenacao`):** a transcrição `ok` continua em 1º (91% medido). Depois entram os 3 primeiros do reordenador (`inferido_rerank`) e, por fim, as outras transcrições como sugestão.
+- **Medido (validação cruzada, 569 questões):**
+  - **1º lugar 62,9% → 72,5%**, top 3 78,7% → 83,9%, top 10 87,3% → 91,6%;
+  - `ok` acima do limiar 0,773: **90,9%** em 297 de 569 (Wilson 0,871).
+- **No banco real (cópia):**
+  - **questões com artigo `ok`: 3.265 → 4.991 (+53%)**, sendo 2.255 do reordenador;
+  - as questões parecidas passaram a cobrir menos (722 → 191), porque o reordenador chega antes a muitas delas;
+  - questões com lei `ok`: 12.921 → 13.007.
+- **Cuidado:** a medição usa questões que citam o artigo (com a citação apagada). As que não citam podem ser mais difíceis. O painel mede a fonte "reordenador" pelas suas revisões; revisar algumas questões `inferido_rerank` confirma a precisão de verdade.

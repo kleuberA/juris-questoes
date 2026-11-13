@@ -90,9 +90,12 @@ class Sugestao:
     evidencia: str | None = None
     trincas: int = 0
     confirmada: bool = False     # o BM25 escolheu o mesmo artigo em 1º lugar
+    aprovado: bool = False       # rerank: a probabilidade passou do limiar medido (enrich/reranker.py)
 
     @property
     def status(self):
+        if self.metodo == "rerank":
+            return "ok" if self.aprovado else "revisar"
         if self.metodo != "literal_enunciado" or self.artigo == "1":
             return "revisar"    # art. 1º ("Esta Lei dispõe sobre...") casa com a apresentação da lei no enunciado,
                                 # não com o que se cobra: 4 de 9 certas na medição de 2026-11-07
@@ -149,7 +152,7 @@ class Indice:
         if len(qsh) < MIN_TRINCAS:
             return None
         melhor, chave = None, (0, 0)
-        for nid in normas & self.normas:
+        for nid in sorted(normas & self.normas):          # ordem fixa: empate não depende do hash do Python
             hits = Counter(k for s in qsh for k in self.por_trinca[nid].get(s, ()))
             for k, h in hits.items():
                 if h < MIN_TRINCAS:
@@ -164,9 +167,9 @@ class Indice:
     def ranking(self, texto, normas, n=5, excluir=()):
         """Artigos por BM25 com o peso de quantas vezes cada um já foi cobrado (`excluir`: rótulos que não
         contam no peso, para a avaliação não usar a resposta da própria questão)."""
-        q = set(palavras(texto))
+        q = sorted(set(palavras(texto)))       # soma sempre na mesma ordem (resultado reprodutível)
         out = []
-        for nid in normas & self.normas:
+        for nid in sorted(normas & self.normas):
             nomes, tf, tam, media, idf = self.bm25[nid]
             for i, t in enumerate(tf):
                 s = 0.0
@@ -180,8 +183,17 @@ class Indice:
         for x in out:
             vezes = self.prior.get((x.norma_id, x.artigo), 0) - ((x.norma_id, x.artigo) in excluir)
             x.score = round(x.score / topo + PESO_PRIOR * math.log1p(max(vezes, 0)), 3)
-        out.sort(key=lambda x: -x.score)
+        out.sort(key=lambda x: (-x.score, x.norma_id, x.artigo))
         return out[:n]
+
+
+def _so_cobrado(con):
+    """Filtro SQL (sobre `questao_dispositivo d`) que tira a citação que é só contexto do caso (interpretacao.py);
+    vazio se a interpretação ainda não rodou neste banco."""
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_dispositivo_funcao'").fetchone():
+        return ""
+    return ("AND NOT EXISTS (SELECT 1 FROM questao_dispositivo_funcao f WHERE f.questao_id = d.questao_id "
+            "AND f.seq = d.seq AND f.funcao != 'cobrado')")
 
 
 def carregar_prior(con):
@@ -189,9 +201,9 @@ def carregar_prior(con):
     alternativa certa) e o que você confirmou na revisão. Não usa inferência, para não se reforçar sozinho."""
     prior = Counter()
     try:
-        for n, a, k in con.execute("""SELECT norma_id, artigo, COUNT(DISTINCT questao_id) FROM questao_dispositivo
-                                      WHERE status='ok' AND artigo IS NOT NULL AND norma_id IS NOT NULL
-                                      AND papel IN ('enunciado','correta') GROUP BY 1, 2"""):
+        for n, a, k in con.execute(f"""SELECT norma_id, artigo, COUNT(DISTINCT questao_id) FROM questao_dispositivo d
+                                       WHERE status='ok' AND artigo IS NOT NULL AND norma_id IS NOT NULL
+                                       AND papel IN ('enunciado','correta') {_so_cobrado(con)} GROUP BY 1, 2"""):
             prior[(n, a)] += k
         for n, a, k in con.execute("""SELECT norma_id, artigo, COUNT(*) FROM questao_artigo_revisao r
                                       WHERE decisao='certo' AND NOT EXISTS (SELECT 1 FROM questao_dispositivo d
@@ -223,11 +235,27 @@ def inferir(indice, enunciado, correta, normas, n=3):
     return sugestoes[:n + 2]
 
 
-def _carregar(con):
+def texto_verdadeiro(enunciado, alts, correta, polaridade=None):
+    """O texto que diz o que a lei diz: a alternativa certa; mas, se a questão pede a INCORRETA ("exceto", "não
+    corresponde"), a certa é a frase falsa e as verdadeiras são as outras."""
+    from .interpretacao import negativa
+    polaridade = USAR_POLARIDADE if polaridade is None else polaridade
+    if correta is None:
+        return ""
+    if polaridade and len(alts) > 2 and negativa(enunciado):
+        return " ".join(t for o, t in sorted(alts.items()) if o != correta)
+    return alts.get(correta, "")
+
+
+USAR_POLARIDADE = False       # medido 2026-11-12: 1º lugar 52,6% -> 52,5% (só 10 das 833 questões de teste pedem a
+                              # incorreta: sem ganho medido, fica desligado até haver mais exemplos)
+
+
+def _carregar(con, polaridade=None):
     alts = defaultdict(dict)
     for q, o, t in con.execute("SELECT questao_id, ordem, texto FROM alternativa"):
         alts[q][o] = t
-    quest = {r[0]: (r[1], alts[r[0]].get(r[2], "") if r[2] is not None else "")
+    quest = {r[0]: (r[1], texto_verdadeiro(r[1], alts[r[0]], r[2], polaridade))
              for r in con.execute("SELECT id, enunciado, alt_correta_ordem FROM questao")}
     normas_q = defaultdict(set)
     for q, n in con.execute("SELECT questao_id, norma_id FROM questao_norma"):
@@ -248,8 +276,14 @@ def classificar_banco(caminho_db, log=print):
     from .lei_provavel import normas_inferidas
     for q, ns in normas_inferidas(con).items():      # quem não cita lei: procura na lei provável (medida)
         normas_q.setdefault(q, set()).update(ns)
-    com_artigo = {r[0] for r in con.execute(
-        "SELECT DISTINCT questao_id FROM questao_dispositivo WHERE status='ok' AND artigo IS NOT NULL")}
+    from .interpretacao import normas_de_contexto, questoes_com_cobrado
+    com_artigo = questoes_com_cobrado(con)      # citação que é só contexto do caso não conta (interpretacao.py)
+    for q, ns in normas_de_contexto(con).items():    # lei citada só como contexto: procura nas outras
+        if normas_q.get(q, set()) - ns:
+            normas_q[q] = normas_q[q] - ns
+    from . import reranker
+    modelo_rr = reranker.modelo(con)
+    ctx = reranker.Contexto(con, indice) if modelo_rr else None
     con.execute("DELETE FROM questao_artigo_inferido")
     contagem = Counter()
     for q, (enun, correta) in quest.items():
@@ -257,6 +291,9 @@ def classificar_banco(caminho_db, log=print):
         if not normas or q in com_artigo:
             continue
         sugestoes = inferir(indice, enun, correta, normas)
+        if ctx is not None:
+            sugestoes = _com_reordenacao(ctx, q, normas, modelo_rr, sugestoes)
+            contagem["questoes_com_rerank_ok"] += any(s.metodo == "rerank" and s.status == "ok" for s in sugestoes)
         con.executemany("INSERT INTO questao_artigo_inferido VALUES (?,?,?,?,?,?,?,?,?)",
                         [(q, k, s.norma_id, s.artigo, s.metodo, s.score, s.status, s.evidencia, VERSAO)
                          for k, s in enumerate(sugestoes)])
@@ -267,6 +304,23 @@ def classificar_banco(caminho_db, log=print):
     return dict(contagem)
 
 
+def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
+    """A transcrição `ok` continua em 1º (91% medido); depois vêm os 3 primeiros do reordenador (o 1º é `ok` se a
+    probabilidade passa do limiar medido) e as outras transcrições como sugestão."""
+    from .reranker import reordenar
+    lista = reordenar(ctx, q, normas, modelo)[:n]
+    limiar = modelo.get("limiar")
+    rr = [Sugestao(l[0], l[1], "rerank", round(p, 3), ctx.indice.rubrica.get(l),
+                   aprovado=(i == 0 and limiar is not None and p >= limiar)) for i, (l, p) in enumerate(lista)]
+    lit_ok = [s for s in sugestoes if s.status == "ok"]
+    resto = [s for s in sugestoes if s.metodo.startswith("literal") and s.status != "ok"]
+    saida = []
+    for s in lit_ok + rr + resto:
+        if not any((x.norma_id, x.artigo) == (s.norma_id, s.artigo) for x in saida):
+            saida.append(s)
+    return saida
+
+
 def avaliar(caminho_db, log=print, destino=None):
     """Esconde as citações explícitas e mede quanto cada método recupera. Devolve as métricas e, com
     `destino`, grava-as em JSON (o painel mostra a confiança medida a partir dele)."""
@@ -274,9 +328,10 @@ def avaliar(caminho_db, log=print, destino=None):
     indice = Indice(con)
     quest, normas_q = _carregar(con)
     ouro = defaultdict(set)
-    for q, n, a in con.execute("""SELECT questao_id, norma_id, artigo FROM questao_dispositivo
-                                  WHERE status='ok' AND artigo IS NOT NULL AND papel IN ('enunciado','correta')"""):
-        if n in indice.normas:
+    for q, n, a in con.execute(f"""SELECT d.questao_id, d.norma_id, d.artigo FROM questao_dispositivo d
+                                   WHERE d.status='ok' AND d.artigo IS NOT NULL AND d.papel IN ('enunciado','correta')
+                                   {_so_cobrado(con)}"""):
+        if n in indice.normas:              # só o que é cobrado: citação de contexto não é gabarito
             ouro[q].add((n, a))
     con.close()
     lit = {"previsoes": 0, "acertos": 0}
