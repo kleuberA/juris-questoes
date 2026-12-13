@@ -105,6 +105,11 @@ CREATE TABLE IF NOT EXISTS questao_removida (
   questao_id TEXT PRIMARY KEY REFERENCES questao(id) ON DELETE CASCADE,
   motivo TEXT NOT NULL DEFAULT '', removida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS conferencia (          -- conferência humana (provas/conferencia.py)
+  questao_id TEXT PRIMARY KEY REFERENCES questao(id) ON DELETE CASCADE,
+  estado TEXT NOT NULL, tipo TEXT NOT NULL DEFAULT '', nota TEXT NOT NULL DEFAULT '',
+  conferida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 LIMITE_ALTERNATIVA = 1500     # alternativa maior que isso quase sempre é vazamento de leitura
 
@@ -656,7 +661,8 @@ class Banco:
     # ------------------------------------------------------------- export ---
     def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False, ano=None):
         """Um registro por questão, no mesmo formato para qualquer banca.
-        Por padrão só questões ok, de cadernos sem alertas; devolve quantas gravou.
+        Por padrão só questões ok, de cadernos sem alertas, mais as que você conferiu como certas; as marcadas
+        com erro ficam de fora; devolve quantas gravou.
         `juridica`: None = todas; "sim" = só as de legislação; "sim+revisar" = também as duvidosas
         (classificação em `questao_juridica`, ver provas/enrich/juridica.py).
         `ano`: só questões aplicadas nesse ano (data do caderno; sem data, o ano do concurso)."""
@@ -693,8 +699,16 @@ class Banco:
         removidas = {}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_removida'").fetchone():
             removidas = {r[0]: r[1] for r in self.con.execute("SELECT questao_id, motivo FROM questao_removida")}
+        conferidas = {}          # conferência humana (provas/conferencia.py): ok libera a questão, erro a segura
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='conferencia'").fetchone():
+            conferidas = {r[0]: r[1] for r in self.con.execute("SELECT questao_id, estado FROM conferencia")}
         aceitos = {"sim": {"sim"}, "sim+revisar": {"sim", "revisar"}}.get(juridica)
-        filtro_q = "" if incluir_revisar else "WHERE q.qa_status = 'ok'"
+        if incluir_revisar:
+            filtro_q = ""
+        elif conferidas:
+            filtro_q = "WHERE q.qa_status = 'ok' OR q.id IN (SELECT questao_id FROM conferencia WHERE estado = 'ok')"
+        else:
+            filtro_q = "WHERE q.qa_status = 'ok'"
         questoes = self.con.execute(
             f"SELECT q.* FROM questao q {filtro_q} ORDER BY q.id").fetchall()
         textos = defaultdict(dict)
@@ -723,10 +737,13 @@ class Banco:
                     continue
                 if q["id"] in removidas and not incluir_removidas:
                     continue                      # removida à mão no visualizador
+                humano = conferidas.get(q["id"])
+                if humano == "erro" and not incluir_revisar:
+                    continue                      # você marcou erro: fica de fora até ser corrigida e conferida
                 nivel, regra = niveis.get(q["id"], (None, None))
                 if aceitos is not None and nivel not in aceitos:
                     continue
-                if not incluir_revisar and any(a["cad_status"] != "ok" for a in aps):
+                if not incluir_revisar and humano != "ok" and any(a["cad_status"] != "ok" for a in aps):
                     continue
                 if ano and not any(int((a["data_aplicacao"] or "")[:4] or a["ano"] or 0) == ano for a in aps):
                     continue
@@ -792,6 +809,7 @@ class Banco:
                     "artigos_inferidos": inferidos.get(q["id"], []),
                     "artigos": mapa.get(q["id"], []),   # o que entra no mapa: citado ou inferido, com status
                     "qa_status": q["qa_status"],
+                    "conferida": humano,                # ok | erro | None (conferência humana)
                 }
                 f.write(json.dumps(registro, ensure_ascii=False) + "\n")
                 n += 1

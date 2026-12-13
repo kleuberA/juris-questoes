@@ -44,8 +44,8 @@ function Conteudo({ r }: { r: ResumoConf }) {
           <span className="b-erro" style={{ width: pct(r.com_erro, r.revisar) }} />
         </div>
         <div className="legenda">
-          <span><i style={{ background: 'var(--ok)' }} />{fmt(Math.max(r.conferidas - r.com_erro, 0))} certas</span>
-          <span><i style={{ background: 'var(--erro)' }} />{fmt(r.com_erro)} com erro marcado</span>
+          <span><i style={{ background: 'var(--ok)' }} />{fmt(Math.max(r.conferidas - r.com_erro, 0))} certas (entram na exportação)</span>
+          <span><i style={{ background: 'var(--erro)' }} />{fmt(r.com_erro)} com erro marcado (ficam de fora)</span>
           <span><i style={{ background: 'var(--inset)', border: '1px solid var(--linha-forte)' }} />{fmt(pendentes)} pendentes</span>
           <span>{fmt(r.questoes)} questões no total</span>
         </div>

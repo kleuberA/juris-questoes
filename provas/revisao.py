@@ -387,6 +387,7 @@ def artigos_pendentes(con, limite=60):
            FROM questao_artigo x LEFT JOIN norma n ON n.id = x.norma_id
            WHERE NOT EXISTS (SELECT 1 FROM questao_artigo_revisao r WHERE r.questao_id = x.questao_id)
              AND NOT EXISTS (SELECT 1 FROM questao_removida d WHERE d.questao_id = x.questao_id)
+             AND NOT EXISTS (SELECT 1 FROM conferencia h WHERE h.questao_id = x.questao_id AND h.estado = 'erro')
            GROUP BY 1, 2, 3 HAVING SUM(x.status = 'revisar') > 0 ORDER BY 4 DESC, 5 DESC LIMIT ?""", (limite,))]
 
 
@@ -397,6 +398,7 @@ def lote(con, norma, artigo, limite=300):
             """SELECT x.questao_id, x.fonte, x.status, q.enunciado, q.alt_correta_ordem FROM questao_artigo x
                JOIN questao q ON q.id = x.questao_id WHERE x.norma_id = ? AND x.artigo = ?
                AND NOT EXISTS (SELECT 1 FROM questao_removida d WHERE d.questao_id = x.questao_id)
+             AND NOT EXISTS (SELECT 1 FROM conferencia h WHERE h.questao_id = x.questao_id AND h.estado = 'erro')
                ORDER BY x.confianca DESC, x.questao_id LIMIT ?""", (norma, artigo, limite)).fetchall():
         alt = con.execute("SELECT texto FROM alternativa WHERE questao_id=? AND ordem=?", (qid, correta)).fetchone()
         dec = con.execute("SELECT decisao FROM questao_artigo_revisao WHERE questao_id=? AND norma_id=? AND artigo=?",

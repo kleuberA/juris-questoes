@@ -1024,3 +1024,9 @@ Conferir = split pane, Cadernos = lista/índice, Mapa = analítico (a tela anter
 - A página do PDF vem de `/api/localizar` + `/api/pagina` (retângulo destacado). Revisão de artigos e mapa das leis
   seguem como páginas Python (`/revisao.html`, `/lei.html`), linkadas no menu; não foram portadas.
 - Testes: `tests/test_conferencia.py`.
+
+Conferência humana na exportação (2026-12-13): `exportar` inclui as questões que você marcou como certas (mesmo com
+`qa_status = revisar` ou caderno com alerta) e deixa de fora as marcadas com erro, a não ser com `--incluir-revisar`.
+Cada registro ganhou o campo `conferida` (ok | erro | null). O `qa_status` automático não é alterado. O mapa de artigos (views `v_mapa_*`,
+`dados_api`, `lei_mapa`, `revisao`) trata questão com erro marcado como removida: ela sai das contagens até ser conferida como certa.
+As views foram recriadas no banco real; a tabela `conferencia` agora é criada junto com `questao_removida`.

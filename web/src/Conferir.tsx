@@ -389,8 +389,8 @@ function Detalhe(p: {
           <button className="btn" onClick={p.aoDesfazer} disabled={p.ocupado}><Icone nome="desfazer" tamanho={16} /> Desfazer conferência</button>
         ) : (
           <>
-            <button className="btn btn-ok" onClick={p.aoConferir} disabled={p.ocupado}><Icone nome="certo" tamanho={16} /> Está certa <kbd>V</kbd></button>
-            <button className="btn btn-perigo" onClick={p.aoErro} disabled={p.ocupado}><Icone nome="bandeira" tamanho={16} /> Tem erro <kbd>E</kbd></button>
+            <button className="btn btn-ok" title="Libera a questão para a exportação (V)" onClick={p.aoConferir} disabled={p.ocupado}><Icone nome="certo" tamanho={16} /> Está certa <kbd>V</kbd></button>
+            <button className="btn btn-perigo" title="Segura a questão fora da exportação (E)" onClick={p.aoErro} disabled={p.ocupado}><Icone nome="bandeira" tamanho={16} /> Tem erro <kbd>E</kbd></button>
           </>
         )}
         <button className="btn" onClick={p.aoCorrigir} title="Corrigir (C)"><Icone nome="editar" tamanho={16} /> <span className="rot-longo">Corrigir</span></button>

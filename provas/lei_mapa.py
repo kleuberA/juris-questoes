@@ -143,6 +143,7 @@ def artigo(con, norma, art):
             """SELECT x.questao_id, x.fonte, x.status, x.revisado FROM questao_artigo x
                WHERE x.norma_id=? AND x.artigo=?
                AND NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = x.questao_id)
+               AND NOT EXISTS (SELECT 1 FROM conferencia h WHERE h.questao_id = x.questao_id AND h.estado = 'erro')
                ORDER BY x.status = 'ok' DESC, x.revisado DESC, x.questao_id LIMIT ?""", (norma, art, LIMITE_QUESTOES)):
         q = _questao_curta(con, qid)
         if q:
@@ -158,6 +159,7 @@ def sem_artigo(con, norma, limite=LIMITE_QUESTOES):
             """SELECT x.questao_id, x.fonte, x.status FROM questao_lei x WHERE x.norma_id=?
                AND NOT EXISTS (SELECT 1 FROM questao_artigo a WHERE a.questao_id = x.questao_id AND a.norma_id = x.norma_id)
                AND NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = x.questao_id)
+               AND NOT EXISTS (SELECT 1 FROM conferencia h WHERE h.questao_id = x.questao_id AND h.estado = 'erro')
                ORDER BY x.status = 'ok' DESC, x.questao_id LIMIT ?""", (norma, limite)):
         q = _questao_curta(con, qid)
         if q:

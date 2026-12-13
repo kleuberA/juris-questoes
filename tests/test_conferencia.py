@@ -106,3 +106,46 @@ class TestConferencia(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestExportacaoComConferencia(unittest.TestCase):
+    def setUp(self):
+        import json
+        self.json = json
+        self.tmp = tempfile.TemporaryDirectory()
+        self.b = Banco(Path(self.tmp.name) / "p.db")
+        self.b.upsert_banca("fgv", "FGV")
+        self.b.upsert_concurso(Concurso("fgv:pc", "fgv", "pc", "Concurso PC", "u", ano=2025))
+        # questão 2 tem alternativas repetidas: o leitor a marca como revisar
+        self.b.importar_caderno(Caderno("fgv:pc", "u-pc", "s", cargo="Delegado", tipo="1", data_aplicacao=date(2025, 3, 1)),
+                                [q(1, "questao boa"), q(2, "questao ruim", {l: "igual" for l in "ABCDE"})],
+                                {1: GabaritoItem("A"), 2: GabaritoItem("B")})
+        conferencia.garantir(self.b.con)
+        self.ids = {r["enunciado"]: r["id"] for r in self.b.con.execute("SELECT id, enunciado FROM questao")}
+
+    def tearDown(self):
+        self.b.fechar()
+        self.tmp.cleanup()
+
+    def exportadas(self, **kw):
+        destino = Path(self.tmp.name) / "o.jsonl"
+        self.b.exportar_jsonl(destino, **kw)
+        return {r["id"]: r for r in map(self.json.loads, destino.read_text(encoding="utf-8").splitlines())}
+
+    def test_questao_para_revisar_so_sai_depois_de_conferida(self):
+        ruim = self.ids["questao ruim"]
+        self.assertNotIn(ruim, self.exportadas())
+        conferencia.conferir(self.b.con, {"ids": [ruim], "estado": "ok"})
+        out = self.exportadas()
+        self.assertEqual(out[ruim]["conferida"], "ok")
+
+    def test_erro_marcado_segura_a_questao_ate_incluir_revisar(self):
+        boa = self.ids["questao boa"]
+        conferencia.conferir(self.b.con, {"ids": [boa], "estado": "erro", "tipo": "gabarito"})
+        self.assertNotIn(boa, self.exportadas())
+        self.assertEqual(self.exportadas(incluir_revisar=True)[boa]["conferida"], "erro")
+
+    def test_sem_conferencia_o_comportamento_antigo_vale(self):
+        self.assertEqual(self.exportadas(), {})          # o caderno tem alerta, então nada sai
+        out = self.exportadas(incluir_revisar=True)
+        self.assertIsNone(out[self.ids["questao boa"]]["conferida"])

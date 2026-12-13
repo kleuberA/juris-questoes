@@ -75,6 +75,18 @@ class TestDadosApi(unittest.TestCase):
                          [(2024, 1), (2025, 1)])
         self.assertEqual(self.get("questoes", concurso="fgv:pc")["total"], 2)
 
+    def test_questao_com_erro_marcado_sai_do_mapa(self):
+        furto_pc = self.ids["furto em fgv:pc"]
+        self.con.execute("INSERT INTO conferencia (questao_id, estado, tipo) VALUES (?, 'erro', 'gabarito')", (furto_pc,))
+        self.con.commit()
+        self.assertEqual(self.get("resumo")["com_artigo"], 1)
+        self.assertEqual(self.get("artigos")["artigos"][0]["questoes"], 1)
+        self.assertEqual(self.get("provas", id="fgv:pc")["provas"][0]["com_artigo"], 0)
+        self.assertEqual(self.get("questoes", norma="dl:2848:1940", artigo="155")["total"], 1)
+        self.con.execute("UPDATE conferencia SET estado = 'ok'")        # conferida como certa: volta
+        self.con.commit()
+        self.assertEqual(self.get("artigos")["artigos"][0]["questoes"], 2)
+
     def test_rota_desconhecida(self):
         self.assertEqual(dados_api.api_get(self.con, "/api/dados/nada", {})[1], 404)
 

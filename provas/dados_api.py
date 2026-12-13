@@ -53,7 +53,8 @@ def _escopo(q):
              JOIN cargo g ON g.id = c.cargo_id
              LEFT JOIN questao_disciplina qd ON qd.questao_id = a.questao_id
              LEFT JOIN disciplina d ON d.id = qd.disciplina_id
-             WHERE NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id)"""
+             WHERE NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id)
+               AND NOT EXISTS (SELECT 1 FROM conferencia h WHERE h.questao_id = a.questao_id AND h.estado = 'erro')"""
     args = []
     for campo, coluna in (("banca", "k.banca_id"), ("concurso", "k.id"), ("cargo", EXPR_CARGO),
                           ("disciplina", "d.nome")):
@@ -117,6 +118,7 @@ def provas(con, q):
                     JOIN aplicacao a ON a.questao_id = x.questao_id JOIN caderno c ON c.id = a.caderno_id
                     WHERE x.status = 'ok' AND c.concurso_id IN ({marca})
                     AND NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = x.questao_id)
+                    AND NOT EXISTS (SELECT 1 FROM conferencia h WHERE h.questao_id = x.questao_id AND h.estado = 'erro')
                     GROUP BY 1""", lote))
     return {"provas": [{"id": r[0], "nome": r[1], "banca": r[2], "banca_nome": r[3], "orgao": r[4], "ano": r[5],
                         "cadernos": r[6], "questoes": r[7], "com_artigo": com_artigo.get(r[0], 0),

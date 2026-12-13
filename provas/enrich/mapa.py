@@ -46,7 +46,8 @@ SELECT x.questao_id, x.norma_id, n.nome AS norma_nome, n.sigla AS norma_sigla, x
        CAST(COALESCE(substr(c.data_aplicacao, 1, 4), k.ano) AS INTEGER) AS ano,
        COALESCE(g.nome_oficial, g.nome) AS cargo, g.nivel, c.tipo, a.numero,
        d.nome AS disciplina, qd.status AS disciplina_status,
-       (SELECT 1 FROM questao_removida r WHERE r.questao_id = x.questao_id) AS removida
+       COALESCE((SELECT 1 FROM questao_removida r WHERE r.questao_id = x.questao_id),
+                (SELECT 1 FROM conferencia h WHERE h.questao_id = x.questao_id AND h.estado = 'erro')) AS removida
 FROM questao_artigo x
 JOIN aplicacao a ON a.questao_id = x.questao_id
 JOIN caderno c ON c.id = a.caderno_id
@@ -69,7 +70,8 @@ SELECT x.questao_id, x.norma_id, n.nome AS norma_nome, n.sigla AS norma_sigla, x
        CAST(COALESCE(substr(c.data_aplicacao, 1, 4), k.ano) AS INTEGER) AS ano,
        COALESCE(g.nome_oficial, g.nome) AS cargo, g.nivel, c.tipo, a.numero,
        d.nome AS disciplina, qd.status AS disciplina_status,
-       (SELECT 1 FROM questao_removida r WHERE r.questao_id = x.questao_id) AS removida
+       COALESCE((SELECT 1 FROM questao_removida r WHERE r.questao_id = x.questao_id),
+                (SELECT 1 FROM conferencia h WHERE h.questao_id = x.questao_id AND h.estado = 'erro')) AS removida
 FROM questao_lei x
 JOIN aplicacao a ON a.questao_id = x.questao_id
 JOIN caderno c ON c.id = a.caderno_id
