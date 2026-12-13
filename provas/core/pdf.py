@@ -116,7 +116,9 @@ def corpo_das_paginas(doc):
                 # página cresce 1 por página, então valor - índice é constante; o da questão não é.
                 if len(b[4].split()) == 1:
                     deslocamentos.setdefault(faixa, {}).setdefault(int(b[4]) - pg.number, set()).add(pg.number)
-            elif not ROTULO_DE_QUESTAO.match(sig):
+            elif not ROTULO_DE_QUESTAO.match(sig) and len(re.sub(r"[^a-zà-ÿ]", "", sig)) >= 3:
+                # "a#" (código da questão, ex.: A00130) repete em toda página mas NÃO é cabeçalho: cortar ali
+                # levaria junto o número da questão que fica logo acima. Só vale texto com palavra de verdade.
                 paginas_com.setdefault((faixa, sig), set()).add(pg.number)
         blocos.append(lista)
     if n < 4:
@@ -155,9 +157,18 @@ def _texto_pymupdf(caminho):
     XVI) não passam por aqui: o sinal de duplicidade os manda para o leitor posicional.
     Cabeçalho e rodapé correntes ficam de fora (ver corpo_das_paginas)."""
     import pymupdf
+    from . import ocr
     with pymupdf.open(str(caminho)) as doc:
         corpos = corpo_das_paginas(doc)
-        return "\n".join(p.get_text(clip=c) if c is not None else p.get_text() for p, c in zip(doc, corpos))
+        paginas, usar_ocr = [], None
+        for p, c in zip(doc, corpos):
+            texto = p.get_text(clip=c) if c is not None else p.get_text()
+            if ocr.pagina_precisa_de_ocr(p, texto):
+                usar_ocr = ocr.disponivel() if usar_ocr is None else usar_ocr
+                if usar_ocr:      # camada de texto ilegível (fonte sem mapa) ou página escaneada: lê a imagem
+                    texto = ocr.limpar_ocr(ocr.ocr_texto(p))
+            paginas.append(texto)
+        return "\n".join(paginas)
 
 
 def _sem_duplicadas(palavras):

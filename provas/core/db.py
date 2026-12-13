@@ -6,8 +6,10 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import dedupe
-from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio, alternativas_validas
-from .normalize import hash_questao, limpar, normalizar
+from .instituicao import ano_da_capa, nivel_da_capa
+from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio, alternativas_validas, letra_posicional
+from .normalize import glifos_perdidos, hash_questao, limpar, normalizar
+from .simbolos import residuos
 
 VERSAO_ESQUEMA = 3
 
@@ -173,8 +175,9 @@ class Banco:
         self.con.execute(
             """INSERT INTO concurso (id, banca_id, slug, nome, orgao, esfera, ano, url_pagina, url_edital)
                VALUES (?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, orgao=excluded.orgao,
-                 esfera=excluded.esfera, ano=excluded.ano, url_pagina=excluded.url_pagina,
+               ON CONFLICT(id) DO UPDATE SET nome=excluded.nome,
+                 orgao=COALESCE(excluded.orgao, orgao), esfera=COALESCE(excluded.esfera, esfera),
+                 ano=COALESCE(excluded.ano, ano), url_pagina=excluded.url_pagina,
                  url_edital=excluded.url_edital""",
             (c.id, c.banca_id, c.slug, c.nome, c.orgao, c.esfera, c.ano, c.url_pagina, c.url_edital))
         self.con.commit()
@@ -190,6 +193,34 @@ class Banco:
         return self.con.execute(
             "SELECT id FROM cargo WHERE concurso_id=? AND nome_norm=?", (concurso_id, norm)
         ).fetchone()[0]
+
+    def completar_metadados(self, concurso_id=None):
+        """Preenche o que falta, SÓ com o que a capa das provas diz: `concurso.ano` ('Concurso Público 2016', se todas as
+        capas concordam) e `cargo.nivel` ('Nível Superior'). Nunca sobrescreve um valor existente. Devolve
+        (concursos com ano novo, cargos com nível novo)."""
+        filtro, args = ("AND k.id=?", (concurso_id,)) if concurso_id else ("", ())
+        anos = niveis = 0
+        capas = defaultdict(list)
+        for r in self.con.execute(f"""SELECT k.id, c.capa FROM concurso k JOIN caderno c ON c.concurso_id=k.id
+                                      WHERE k.ano IS NULL AND c.capa IS NOT NULL {filtro}""", args):
+            capas[r[0]].append(r[1])
+        for cid, lista in capas.items():
+            ano = ano_da_capa(lista)
+            if ano:
+                self.con.execute("UPDATE concurso SET ano=? WHERE id=? AND ano IS NULL", (ano, cid))
+                anos += 1
+        capas = defaultdict(list)
+        for r in self.con.execute(f"""SELECT c.cargo_id, c.capa FROM caderno c JOIN cargo g ON g.id=c.cargo_id
+                                      JOIN concurso k ON k.id=c.concurso_id
+                                      WHERE g.nivel IS NULL AND c.capa IS NOT NULL {filtro}""", args):
+            capas[r[0]].append(r[1])
+        for gid, lista in capas.items():
+            nivel = nivel_da_capa(lista)
+            if nivel:
+                self.con.execute("UPDATE cargo SET nivel=? WHERE id=? AND nivel IS NULL", (nivel, gid))
+                niveis += 1
+        self.con.commit()
+        return anos, niveis
 
     # --------------------------------------------------------- importação ---
     def importar_caderno(self, caderno: Caderno, questoes: list[QuestaoLida],
@@ -274,6 +305,11 @@ class Banco:
             enunciado, apoio = limpar(q.enunciado), limpar(q.texto_apoio) or None
             rotulo = f"questão {q.numero}"
             motivos = set()
+            perdidos = glifos_perdidos(q.enunciado, q.texto_apoio, *q.alternativas.values())
+            residuo = residuos(" ".join([enunciado, apoio or "", *alts.values()]))
+            if perdidos or residuo:
+                motivos.add("simbolos")       # fórmula/símbolo que a leitura não conseguiu: o texto está incompleto
+                rel.avisos.append(f"{rotulo}: {perdidos + len(residuo)} símbolo(s) não lido(s) (fórmula?)")
             if not enunciado:
                 alerta(f"{rotulo}: enunciado vazio")
             elif len(enunciado) < 15 and not q.imagens:
@@ -377,7 +413,8 @@ class Banco:
             self._marcar(alvo, motivos)
             self.con.execute(
                 "INSERT INTO aplicacao VALUES (?,?,?,?,?,?,?)",
-                (caderno_id, q.numero, alvo, letra, status, prelim, letras_json))
+                (caderno_id, q.numero, alvo, letra_posicional(letra, letras), status,
+                 letra_posicional(prelim, letras), letras_json))
 
         lidos = {q.numero for q in questoes}
         for numero, linha in protegidas.items():    # corrigida num número que a nova leitura não trouxe
@@ -430,6 +467,41 @@ class Banco:
             (concurso_id, caderno_id)).fetchall()
         return {r["id"]: (r["texto_norm"], set(r["texto_norm"].split())) for r in linhas}
 
+    def decodificar_simbolos(self):
+        """Traduz, nas questões já gravadas, os símbolos Symbol/Wingdings (U+F0xx) para Unicode e marca `simbolos`
+        onde sobrou algum sem tradução. O id da questão não muda; o hash novo do texto vira alias do id, para a
+        próxima coleta achar a questão (e não criar outra). Devolve (questões traduzidas, marcadas)."""
+        from .simbolos import REGEX_RESIDUO, decodificar
+        traduzidas = marcadas = 0
+        textos = defaultdict(list)
+        for r in self.con.execute("SELECT questao_id, ordem, texto FROM alternativa ORDER BY questao_id, ordem"):
+            textos[r["questao_id"]].append((r["ordem"], r["texto"]))
+        com_imagem = {r[0] for r in self.con.execute("SELECT DISTINCT questao_id FROM imagem")}
+        for q in self.con.execute("SELECT id, enunciado, texto_apoio, alt_correta_ordem FROM questao").fetchall():
+            qid, alts = q["id"], textos.get(q["id"], [])
+            todos = " ".join([q["enunciado"] or "", q["texto_apoio"] or "", *(t for _, t in alts)])
+            if not REGEX_RESIDUO.search(todos):
+                continue
+            enun, apoio = limpar(q["enunciado"]), (limpar(q["texto_apoio"]) or None)
+            novas = {o: limpar(t) for o, t in alts}
+            if (enun, apoio, novas) != (q["enunciado"], q["texto_apoio"], dict(alts)):
+                traduzidas += 1
+                self.con.execute("UPDATE questao SET enunciado=?, texto_apoio=?, texto_norm=? WHERE id=?",
+                                 (enun, apoio, dedupe.texto_norm(enun, apoio, novas), qid))
+                for o, t in novas.items():
+                    self.con.execute("UPDATE alternativa SET texto=? WHERE questao_id=? AND ordem=?", (t, qid, o))
+                if q["alt_correta_ordem"] in novas:
+                    self.con.execute("UPDATE questao SET alt_correta_texto=? WHERE id=?",
+                                     (novas[q["alt_correta_ordem"]], qid))
+                if qid not in com_imagem:       # com figura o hash inclui o conteúdo dela: não dá para refazer aqui
+                    self.con.execute("INSERT OR IGNORE INTO questao_alias VALUES (?,?)",
+                                     (hash_questao(enun, {str(o): t for o, t in novas.items()}, apoio), qid))
+            if REGEX_RESIDUO.search(" ".join([enun, apoio or "", *novas.values()])):
+                marcadas += 1
+                self._marcar(qid, {"simbolos"})
+        self.con.commit()
+        return traduzidas, marcadas
+
     def _alternativas(self, qid):
         return [r["texto"] for r in self.con.execute(
             "SELECT texto FROM alternativa WHERE questao_id=? ORDER BY ordem", (qid,))]
@@ -461,6 +533,7 @@ class Banco:
         conjunto = {m for m in atual.split(",") if m}
         conjunto.discard("alternativas")
         conjunto.discard("enunciado")
+        conjunto.discard("simbolos")        # sai sozinho se uma leitura melhor passar a trazer o símbolo
         conjunto |= set(motivos)
         self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
                          (",".join(sorted(conjunto)), "revisar" if conjunto else "ok", qid))
@@ -634,7 +707,7 @@ class Banco:
         for r in self.con.execute(
             """SELECT a.*, c.tipo, c.fase, c.qa_status AS cad_status, c.data_aplicacao, g.nome AS cargo, g.nivel,
                       COALESCE(g.nome_oficial, g.nome) AS cargo_oficial, c.gabarito_vinculo,
-                      k.id AS concurso_id, k.nome AS concurso_nome, k.ano, k.orgao, k.banca_id
+                      k.id AS concurso_id, k.nome AS concurso_nome, k.ano, k.orgao, k.esfera, k.banca_id
                FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id
                JOIN cargo g ON g.id = c.cargo_id JOIN concurso k ON k.id = c.concurso_id
                ORDER BY k.id, g.nome, c.tipo, a.numero"""):
@@ -666,11 +739,12 @@ class Banco:
                             if ordem_certa in ordens and primeira["gabarito_status"] != "anulada" else None)
                 registro = {
                     "id": q["id"],
+                    "formato": "certo_errado" if len(alternativas) == 2 else "multipla_escolha",
                     "bancas": sorted({a["banca_id"] for a in aps}),
                     "concursos": [
-                        {"id": cid, "nome": nome, "orgao": orgao, "ano": ano}
-                        for cid, nome, orgao, ano in sorted(
-                            {(a["concurso_id"], a["concurso_nome"], a["orgao"], a["ano"]) for a in aps},
+                        {"id": cid, "nome": nome, "orgao": orgao, "esfera": esfera, "ano": ano}
+                        for cid, nome, orgao, esfera, ano in sorted(
+                            {(a["concurso_id"], a["concurso_nome"], a["orgao"], a["esfera"], a["ano"]) for a in aps},
                             key=lambda t: (t[0], str(t[3])))
                     ],
                     "cargos": sorted({a["cargo"] for a in aps}),

@@ -33,6 +33,8 @@ from collections import Counter
 from pathlib import Path
 
 import pymupdf
+
+from provas.core import ocr
 import requests
 
 USER_AGENT = "Mozilla/5.0 (pesquisa pessoal; localizador de provas FGV)"
@@ -133,6 +135,31 @@ def salvar_imagens(doc, figuras, nomes, pasta_imagens):
         pix.save(str(pasta_imagens / nome))
 
 
+def _blocos_da_pagina(pagina):
+    """Blocos de texto da página, com a caixa corrigida onde o PDF a estraga: uma linha com matriz de texto
+    fora do normal (caixa de 1500 pt de altura, ou fora da página) faz o bloco inteiro ir para o topo da coluna e a
+    questão 11 aparecer antes da 9. Nesses blocos a caixa vira a união das linhas de tamanho normal."""
+    blocos = [list(b) for b in pagina.get_text("blocks")]
+    H, W = pagina.rect.height, pagina.rect.width
+    if ocr.pagina_precisa_de_ocr(pagina, pagina.get_text()) and ocr.disponivel():
+        # texto ilegível (fonte sem mapa) ou página escaneada: os blocos vêm do OCR; cabeçalho e figuras ficam
+        return [b for b in ocr.ocr_blocos(pagina)] + [tuple(b) for b in blocos if b[6] == 1]
+    ruins = [i for i, b in enumerate(blocos)
+             if b[6] == 0 and (b[1] < -5 or b[3] > H + 5 or (b[3] - b[1]) > 0.6 * H or b[2] > W + 5)]
+    if not ruins:
+        return [tuple(b) for b in blocos]
+    dicionario = pagina.get_text("dict")["blocks"]
+    if len(dicionario) == len(blocos):
+        for i in ruins:
+            caixas = [l["bbox"] for l in dicionario[i].get("lines", ())
+                      if 0 <= l["bbox"][1] and l["bbox"][3] <= H and (l["bbox"][3] - l["bbox"][1]) <= 40
+                      and l["bbox"][2] <= W + 5]
+            if caixas:
+                blocos[i][0], blocos[i][1] = min(c[0] for c in caixas), min(c[1] for c in caixas)
+                blocos[i][2], blocos[i][3] = max(c[2] for c in caixas), max(c[3] for c in caixas)
+    return [tuple(b) for b in blocos]
+
+
 def fluxo_de_linhas(doc):
     """(linhas, figuras): linhas na ordem de leitura (colunas esquerda→direita), com
     [[IMG:x]] onde cada figura aparece; figuras = {nome: xref}, ainda não gravadas."""
@@ -140,12 +167,20 @@ def fluxo_de_linhas(doc):
     for pagina in doc:
         W = pagina.rect.width
         itens = []  # (coluna, y0, ordem, tipo, conteúdo)
-        blocos = pagina.get_text("blocks")
+        blocos = _blocos_da_pagina(pagina)
         faixas = []  # y onde começa um trecho de largura total (quebra as duas colunas)
+        # número de questão (bloco estreito, às vezes na coluna da direita) logo antes de um enunciado de largura
+        # total: fica na coluna do enunciado, senão o texto sai ANTES do número ("70" some e a questão é perdida)
+        com_enunciado_largo = set()
+        for ordem, (x0, y0, x1, y1, texto, _, tipo) in enumerate(blocos):
+            if ordem and (x1 - x0) > 0.6 * W and tipo == 0:
+                ant = blocos[ordem - 1]
+                if ant[4].strip().isdigit() and 0 <= y0 - ant[1] < 30:
+                    com_enunciado_largo.add(ordem - 1)
         for ordem, (x0, y0, x1, y1, texto, _, tipo) in enumerate(blocos):
             if tipo == 1 or y1 <= TOPO_CABECALHO or y0 >= BASE_RODAPE:
                 continue
-            itens.append((_coluna(x0, x1, W), y0, ordem, "t", texto))
+            itens.append((0 if ordem in com_enunciado_largo else _coluna(x0, x1, W), y0, ordem, "t", texto))
             if (x1 - x0) > 0.6 * W:
                 ant = blocos[ordem - 1] if ordem else None
                 # o número da questão vem num bloco estreito logo antes do enunciado largo
@@ -674,15 +709,74 @@ def _fim_da_ultima(linhas, ini):
     return len(linhas)
 
 
-def parse_questoes(linhas):
-    linhas = alternativas_invertidas(linhas)
-    inicios, esperado = [], 1
+REGEX_QUESTAO_INLINE = re.compile(r"^\s*Quest[ãa]o\s+(\d{1,3})\s*[–—-]\s*(\S.*)$")
+REGEX_NUMERO_COLADO = re.compile(r"^\s*(\d{1,3})\s+([A-ZÁÀÂÃÉÊÍÓÔÕÚÇ“\"(].{15,})$")
+
+
+def _desgrudar_numeros(linhas):
+    """Separa o número da questão do começo do enunciado quando vêm na mesma linha, em dois formatos:
+    'Questão 17 – Assinale a opção...' (sempre) e '40 A Norma Regulamentadora...' (só se for o número que
+    vem a seguir na sequência e houver alternativa adiante: 'ano 2 de maio' ou uma data no enunciado não vira
+    questão). Devolve a lista de linhas com o número sozinho numa linha."""
+    saida, ultimo = [], None
     for i, linha in enumerate(linhas):
+        m = REGEX_QUESTAO_INLINE.match(linha)
+        if m and _tem_alternativa_adiante(linhas, i, int(m.group(1))):
+            saida += [m.group(1), m.group(2)]
+            ultimo = int(m.group(1))
+            continue
         m = REGEX_NUMERO.match(linha)
+        if m and _tem_alternativa_adiante(linhas, i, int(m.group(1))):
+            ultimo = int(m.group(1)) if ultimo is None or int(m.group(1)) == ultimo + 1 else ultimo
+        else:
+            m = REGEX_NUMERO_COLADO.match(linha)
+            if (m and ultimo is not None and int(m.group(1)) == ultimo + 1      # só depois de uma questão reconhecida (a capa tem "1 (uma) hora…")
+                    and not REGEX_ALTERNATIVA.match(linha) and _tem_alternativa_adiante(linhas, i, int(m.group(1)))):
+                saida += [m.group(1), m.group(2)]
+                ultimo = int(m.group(1))
+                continue
+        saida.append(linha)
+    return saida
+
+
+def _sequencia_a_partir(linhas, primeiro, primeira_linha=0):
+    """Linhas onde começam as questões primeiro, primeiro+1, ... (número isolado + alternativa adiante)."""
+    inicios, esperado = [], primeiro
+    for i in range(primeira_linha, len(linhas)):
+        m = REGEX_NUMERO.match(linhas[i])
         if m and int(m.group(1)) == esperado and i + 1 < len(linhas):
             if _tem_alternativa_adiante(linhas, i, esperado):
                 inicios.append(i)
                 esperado += 1
+    return inicios
+
+
+def _inicios_das_questoes(linhas):
+    """Começa na questão 1; se não achar nenhuma, o caderno só traz parte da prova (ex.: só os conhecimentos
+    específicos, questões 41-70): tenta cada número que abre uma questão e fica com a sequência mais longa
+    (empate: a que começa antes). Com a questão 1 presente, o comportamento é o de sempre."""
+    inicios = _sequencia_a_partir(linhas, 1)
+    if len(inicios) >= 3:
+        return inicios                  # prova normal: nada muda
+    # sem "1", ou um "1"/"2" solto (item de lista, eixo de gráfico) que não forma prova: procura outra sequência
+    candidatos = []
+    for i, linha in enumerate(linhas):
+        m = REGEX_NUMERO.match(linha)
+        if m and 2 <= int(m.group(1)) <= 300 and i + 1 < len(linhas) and _tem_alternativa_adiante(linhas, i, int(m.group(1))):
+            candidatos.append(int(m.group(1)))
+    melhor = []
+    for n in sorted(set(candidatos))[:12]:           # os primeiros números que abrem questão
+        seq = _sequencia_a_partir(linhas, n)
+        if len(seq) > len(melhor):
+            melhor = seq
+    return melhor if len(melhor) >= 3 else inicios
+
+
+def parse_questoes(linhas):
+    linhas = alternativas_invertidas(linhas)
+    linhas = _desgrudar_numeros(linhas)
+    inicios = _inicios_das_questoes(linhas)
+    primeiro_numero = int(REGEX_NUMERO.match(linhas[inicios[0]]).group(1)) if inicios else 1
     # cabeçalhos de disciplina: disciplina vigente em cada linha
     disciplina_na_linha, atual_disc, consumidas = {}, (None, None, None), set()
     for i, linha in enumerate(linhas):
@@ -754,7 +848,7 @@ def parse_questoes(linhas):
         texto_q = " ".join(corpo + [" ".join(v) for v in alternativas.values()])
         imagens = list(dict.fromkeys(REGEX_IMG.findall(texto_q)))
         q = {
-            "numero": k + 1,
+            "numero": primeiro_numero + k,      # o número impresso (um caderno só de específicos começa em 41)
             "disciplina": disc,
             "disciplina_juridica": jur,
             **({"disciplinas_secao": lista_disc} if lista_disc else {}),

@@ -302,6 +302,8 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
         concurso.ano = min(anos)
         db.upsert_concurso(concurso)
 
+    db.completar_metadados(concurso.id)     # ano/nível que faltam, pela capa das provas
+
     for v in db.verificar_cruzado(concurso.id):
         div = f", divergências {v['divergentes']}" if v["divergentes"] else ""
         log(f"  [cruzada] {v['cargo']}: tipos {v['tipos']} -> {v['comuns']} questões em comum{div}")

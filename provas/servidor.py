@@ -9,7 +9,7 @@ Escuta só em 127.0.0.1; os POSTs exigem JSON (o navegador não os envia de outr
 import json
 import sqlite3
 
-from . import correcao, lei_mapa, pagina, revisao
+from . import conferencia, correcao, dados_api, lei_mapa, pagina, revisao
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,11 +26,12 @@ def garantir_tabela(caminho_db):
     con.executescript(ESQUEMA)
     correcao.garantir_tabela(con)
     revisao.garantir(con)
+    conferencia.garantir(con)
     con.commit()
     con.close()
 
 
-def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
+def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
     caminho_db, raiz = Path(caminho_db), str(Path(raiz).resolve())
     garantir_tabela(caminho_db)
     hosts = {f"127.0.0.1:{porta}", f"localhost:{porta}"}
@@ -78,6 +79,23 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
                     con.close()
             if self.path.split("?")[0] in ("/api/localizar", "/api/pagina", "/api/pdf"):
                 return self._pdf()
+            if self.path.split("?")[0] == "/api/conf/imagem":
+                from urllib.parse import parse_qs, urlparse
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                arq = conferencia.caminho_da_imagem(caminho_db.parent, q.get("arquivo", ""))
+                if arq is None:
+                    return self._json({"erro": "imagem não encontrada"}, 404)
+                tipo = "image/png" if arq.suffix.lower() == ".png" else "image/jpeg"
+                return self._bytes(arq.read_bytes(), tipo)
+            if self.path.startswith("/api/conf/"):
+                from urllib.parse import parse_qs, urlparse
+                url = urlparse(self.path)
+                con = abrir()
+                try:
+                    return self._json(*conferencia.api_get(con, url.path, {k: v[0] for k, v in parse_qs(url.query).items()},
+                                                           caminho_db.parent))
+                finally:
+                    con.close()
             if self.path.split("?")[0] == "/revisao.html":
                 from .revisao_pagina import HTML
                 # sem cache: a página muda com o código, e a versão velha no navegador escondia a nova
@@ -85,10 +103,11 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
             if self.path.split("?")[0] == "/lei.html":
                 from .lei_pagina import HTML as HTML_LEI
                 return self._bytes(HTML_LEI.encode("utf-8"), "text/html; charset=utf-8", "no-store")
-            if self.path.startswith(("/api/revisao/", "/api/lei/")):
+            if self.path.startswith(("/api/revisao/", "/api/lei/", "/api/dados/")):
                 from urllib.parse import parse_qs, urlparse
                 url = urlparse(self.path)
-                modulo = revisao if url.path.startswith("/api/revisao/") else lei_mapa
+                modulo = (revisao if url.path.startswith("/api/revisao/") else
+                          dados_api if url.path.startswith("/api/dados/") else lei_mapa)
                 con = abrir()
                 try:
                     return self._json(*modulo.api_get(con, url.path, {k: v[0] for k, v in parse_qs(url.query).items()}))
@@ -145,6 +164,19 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
             except (ValueError, TypeError):
                 return self._json({"erro": "JSON inválido"}, 400)
             rota = self.path.split("?")[0]
+            conferencia.invalidar()          # qualquer gravação pode mudar as listas em memória
+            if rota.startswith("/api/conf/"):
+                con = abrir()
+                try:
+                    return self._json(*conferencia.api_post(con, rota, corpo))
+                finally:
+                    con.close()
+            if rota.startswith("/api/dados/"):
+                con = abrir()
+                try:
+                    return self._json(*dados_api.api_post(con, rota, corpo))
+                finally:
+                    con.close()
             if rota.startswith("/api/revisao/"):
                 con = abrir()
                 try:
@@ -197,7 +229,7 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
         import threading
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return srv
-    print(f"Visualizador em http://127.0.0.1:{porta}/visualizador.html  (Ctrl+C para parar)")
+    print(aviso or f"Visualizador em http://127.0.0.1:{porta}/visualizador.html  (Ctrl+C para parar)")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

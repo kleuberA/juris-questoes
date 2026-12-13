@@ -18,6 +18,16 @@ def alternativas_validas(alts):
     return len(alts) in (4, 5) or letras == set(OPCOES_CERTO_ERRADO) or (letras is None and len(alts) == 2)
 
 
+def letra_posicional(letra, letras):
+    """Letra do gabarito na forma padrão do banco: a POSIÇÃO da alternativa no caderno (A, B, C...).
+    `letras` são as chaves das alternativas lidas, ordenadas. No item Certo/Errado do Cebraspe as chaves são
+    C/E (como no PDF); guardá-las assim confundiria 'E' (Errado) com a 5ª alternativa de uma múltipla escolha e
+    quebraria tudo que faz `ord(letra) - 65`. Aqui C/E viram A/B (Certo=A, Errado=B)."""
+    if not letra or letra not in letras:
+        return letra
+    return chr(65 + list(letras).index(letra))
+
+
 def _checar(valor, permitidos, campo):
     if valor is not None and valor not in permitidos:
         raise ValueError(f"{campo}={valor!r} fora do vocabulário {sorted(permitidos)}")

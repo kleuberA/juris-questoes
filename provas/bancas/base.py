@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from ..core.http import Cliente
+from ..core.instituicao import derivar
 from ..core.models import CARGO_UNICO, Concurso, GabaritoItem, QuestaoLida, VinculoGabarito
 
 TIPOS_DOC = {"edital", "prova_objetiva", "prova_outra", "gabarito_prelim", "gabarito_def", "outro"}
@@ -15,6 +16,7 @@ class ConcursoRef:
     slug: str
     nome: str
     url: str
+    nome_completo: str | None = None     # nome oficial, quando a fonte informa (API do Cebraspe)
 
 
 @dataclass
@@ -79,8 +81,9 @@ class BancaAdapter(ABC):
         return VinculoGabarito(respostas, confianca="media") if respostas else None
 
     def montar_concurso(self, ref: ConcursoRef) -> Concurso:
+        orgao, esfera = derivar(self.id, ref.slug, ref.nome, ref.nome_completo)
         return Concurso(id=f"{self.id}:{ref.slug}", banca_id=self.id, slug=ref.slug,
-                        nome=ref.nome, url_pagina=ref.url)
+                        nome=ref.nome, url_pagina=ref.url, orgao=orgao, esfera=esfera)
 
 
 def cargo_ou_unico(doc):

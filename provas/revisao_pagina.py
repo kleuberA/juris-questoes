@@ -515,7 +515,12 @@ async function salvarLote() {
 ["#f-situacao", "#f-ordem", "#f-status", "#f-fonte", "#f-norma", "#f-banca", "#f-ano", "#f-desat"].forEach((s) => $(s).addEventListener("change", () => carregarFila()));
 let t; ["#f-disciplina", "#f-cargo"].forEach((s) => $(s).addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => carregarFila(), 350); }));
 (async () => {
-  try { await carregarOpcoes(); await carregarFila(); resumo(await api("/api/revisao/metricas")); const pedido = new URLSearchParams(location.search).get("id");
+  try { await carregarOpcoes();
+    // filtros pela URL (?fonte=inferido_rerank&status=ok&ordem=aleatoria): a amostra para medir uma fonte
+    const pre = new URLSearchParams(location.search);
+    [["situacao", "#f-situacao"], ["ordem", "#f-ordem"], ["status", "#f-status"], ["fonte", "#f-fonte"],
+     ["norma", "#f-norma"], ["banca", "#f-banca"]].forEach(([k, s]) => { if (pre.has(k)) $(s).value = pre.get(k); });
+    await carregarFila(); resumo(await api("/api/revisao/metricas")); const pedido = new URLSearchParams(location.search).get("id");
     if (pedido) abrir(pedido); else if (fila.length) abrir(fila[0].id); }
   catch (e) { $("#contagem").textContent = "Erro: " + e.message; }
 })();

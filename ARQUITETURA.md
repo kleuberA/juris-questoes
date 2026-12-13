@@ -957,3 +957,70 @@ O ponto fraco era achar o artigo quando a questão não o cita: o BM25 acertava 
   - as questões parecidas passaram a cobrir menos (722 → 191), porque o reordenador chega antes a muitas delas;
   - questões com lei `ok`: 12.921 → 13.007.
 - **Cuidado:** a medição usa questões que citam o artigo (com a citação apagada). As que não citam podem ser mais difíceis. O painel mede a fonte "reordenador" pelas suas revisões; revisar algumas questões `inferido_rerank` confirma a precisão de verdade.
+
+## 28. App web (Vite) para explorar o mapa (2026-11-13)
+
+Em `web/` há um app em React + TypeScript (Vite). O backend é o mesmo servidor Python (`provas/servidor.py`), que
+ganhou a API de leitura `provas/dados_api.py` (`/api/dados/*`).
+
+- **Filtros (lateral, guardados na URL):** banca, anos (vários), prova (busca por nome, órgão ou cargo, mostrando o
+  quanto de cada prova já tem artigo), cargo dentro da prova, lei e disciplina. "Incluir sugestões" soma o que ainda é
+  `revisar`. Sem essa opção, só conta o que é `ok`.
+- **Números do recorte:** questões, jurídicas, com lei, com artigo e artigos diferentes.
+- **Abas:**
+  - **artigos mais cobrados:** com o nome do artigo (rubrica), o nº de provas, os anos e a parte de sugestões;
+  - **leis:** inclui as questões sem artigo;
+  - **disciplinas:** um clique filtra pela disciplina;
+  - **questões:** todas as do recorte, paginadas.
+- **Detalhe de artigo ou lei:** o texto do artigo (com o link do Planalto e do mapa da lei), as questões por ano e
+  as questões do recorte. Cada questão abre numa janela com o enunciado, o gabarito marcado, os artigos ligados (com a
+  fonte e se é confiável) e as citações que são só contexto. De lá, "Revisar" abre a página de revisão.
+- **Comando:** `python -m provas app` serve a API e o app compilado (`web/dist`) na porta 8765. Para desenvolver,
+  `npm run dev` (porta 5173) repassa as rotas para o servidor Python.
+- **Desempenho (banco com 69 mil questões):** lista de provas 0,4 s, artigos 1 s, resumo 2 s. A cobertura de cada
+  prova é contada direto nas tabelas, porque pelas views levava 5 s.
+- **Testes:** `tests/test_dados_api.py`, com um banco pequeno, verifica o recorte por prova, a busca pelo cargo,
+  as questões de um artigo e a evolução por ano.
+
+## 29. Tirar do mapa as disciplinas que não são de lei (2026-11-13)
+
+Na aba **Disciplinas** do app, cada disciplina mostra quanto dela é de legislação: questões jurídicas ("sim") ou com lei/artigo `ok`. O botão **Remover** tira a disciplina inteira do mapa (`provas/exclusoes.py`).
+
+- **Nada é apagado.** As questões vão para `questao_removida` com o motivo "disciplina: <nome>", o mesmo mecanismo do visualizador. Elas somem do mapa, do app, da revisão e do `exportar`. **Restaurar** devolve só essas; uma remoção manual feita antes continua.
+- **A exclusão vale para o futuro.** Ela fica em `disciplina_excluida` e é reaplicada no fim de `inferir-artigos` e de cada coleta. As questões novas da disciplina também saem.
+- **Proteção (ligada por padrão):** a questão de legislação da disciplina fica. Isso foi medido no banco: as 162 questões "com lei" de Raciocínio Lógico são quase todas de lei mal classificadas ("De acordo com a Lei 14.133…", "À luz da Constituição…"). A classificação de disciplina erra, e sem a proteção elas se perderiam. A confirmação mostra quantas saem e quantas ficam, e dá para desligar a proteção.
+- **Exemplo (cópia do banco):** remover Medicina tira 4.160 questões e mantém 153 de legislação (Lei do SUS etc.). O total cai de 69.239 para 65.079.
+- **API:** `GET /api/dados/previa_exclusao?disciplina=`, `POST /api/dados/disciplina {nome, acao: excluir|restaurar, proteger}`. Testes em `tests/test_exclusoes.py`.
+
+## 30. Leitura de PDF mais fiel, sem LLM (2026-12-12)
+
+Medido contra os 849 cadernos FGV (≤120 páginas) e as provas da OAB já baixadas: nenhum caderno piorou; 11 FGV e 4 OAB melhoraram.
+
+| Defeito | Causa | Correção |
+|---|---|---|
+| Caderno só com específicas (começa na questão 41) lia 0 questões | o leitor exigia a sequência começando em 1 | `_inicios_das_questoes`: tenta outros números iniciais, vale a maior sequência (≥3). O número **impresso** é preservado (casa com o gabarito) |
+| "Questão 17 – texto" e "40 A Norma…" na mesma linha | o número não ficava sozinho | `_desgrudar_numeros`: separa o número só quando é o próximo da sequência e alternativas vêm depois |
+| Questão 11 antes da 9 / questão perdida | bloco com geometria absurda (matriz do PDF) e número de questão em coluna errada | `_blocos_da_pagina` recalcula o bbox pelas linhas normais; número que precede enunciado de largura total fica na coluna 0 |
+| OAB 2010.2 lia 5 de 100 | o código da questão ("A00130") era cortado como cabeçalho, junto com o número | assinatura de cabeçalho precisa de ≥3 letras |
+| Fórmulas viravam "( , ) = 1 − −" | fonte sem mapa para Unicode: o byte de controle era apagado em `limpar` sem aviso | `glifos_perdidos` conta antes de limpar; a questão vai para `revisar` com motivo `simbolos` |
+| `θ`, `≤`, `±`, `Ω`, `µ` apareciam como U+F0xx | fonte Symbol/Wingdings | `core/simbolos.py` traduz (tabela padrão da Symbol); o que sobra sem tradução também marca `simbolos`. `Banco.decodificar_simbolos()` corrige as já gravadas (177 questões) |
+| Página inteira ilegível (OAB `13415`: 56 de 80) | fonte sem mapa: nenhuma lib de PDF recupera as letras | `core/ocr.py`: só essa página vai para o Tesseract (idioma `por`; o RapidOCR perde espaços e acentos). Detector por densidade de palavras + proporção alfanumérica (0 falsos positivos em 2.787 páginas, incluindo gabaritos e folhas de rascunho). Sem Tesseract, nada muda |
+
+Fica por fazer: recorte visual das questões com fórmula/figura (Cebraspe não extrai figuras), lacunas de numeração e nota de confiança por questão.
+
+## 31. Mesa de conferência: novo front end e API `/api/conf/*` (2026-12-12)
+
+O front (`web/`) foi refeito como ferramenta de verificação, não de exploração. Padrões de página: Painel = dashboard,
+Conferir = split pane, Cadernos = lista/índice, Mapa = analítico (a tela anterior, reestilizada). Rotas no hash, o recorte
+(filtros e questão aberta) fica no endereço.
+
+- **`provas/conferencia.py`**: `opcoes`, `resumo` (cache 60 s), `cadernos`, `questoes` (uma linha por questão; junções só
+  quando algum filtro pede; lista ordenada em cache por 5 min), `questao` (texto, alternativas, imagens, `sinais`
+  de problema com nível erro/aviso/info, `edicao` para o editor) e `conferir` (POST). `invalidar()` roda em todo POST.
+- **Tabela `conferencia`** (`questao_id`, `estado` ok|erro, `tipo`, `nota`, `conferida_em`) + índices; criada por `garantir`.
+  Os tipos de erro: enunciado, alternativas, gabarito, figura, cargo, outro.
+- **Fila padrão do Conferir**: leitor = revisar e conferência = pendente. "Está certa" (V) avança; tudo tem desfazer.
+- Correção, remoção e restauração reaproveitam `/api/corrigir`, `/api/remover`, `/api/restaurar`.
+- A página do PDF vem de `/api/localizar` + `/api/pagina` (retângulo destacado). Revisão de artigos e mapa das leis
+  seguem como páginas Python (`/revisao.html`, `/lei.html`), linkadas no menu; não foram portadas.
+- Testes: `tests/test_conferencia.py`.

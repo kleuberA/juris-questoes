@@ -120,5 +120,32 @@ class TestExport(Base):
         self.assertEqual(self.db.exportar_jsonl(saida, incluir_revisar=True), 2)
 
 
+class TestCertoErrado(Base):
+    """Item Certo/Errado (Cebraspe): letra guardada é posicional (A/B), igual à da múltipla escolha."""
+
+    def importar(self, numero, letra, tipo="1"):
+        item = QuestaoLida(numero, "Julgue o item seguinte sobre o tema tratado no texto base.",
+                           {"C": "Certo", "E": "Errado"})
+        return self.db.importar_caderno(self.cad(tipo=tipo), [item], {numero: GabaritoItem(letra)})
+
+    def test_letra_vira_posicao_e_export_marca_o_formato(self):
+        self.importar(1, "E")
+        letra, = self.db.con.execute("SELECT letra FROM aplicacao").fetchone()
+        self.assertEqual(letra, "B")
+        saida = Path(self.tmp.name) / "ce.jsonl"
+        self.db.exportar_jsonl(saida, incluir_revisar=True)
+        reg = json.loads(saida.read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(reg["formato"], "certo_errado")
+        self.assertEqual(reg["alternativas"], {"A": "Certo", "B": "Errado"})
+        self.assertEqual((reg["resposta_correta"], reg["aplicacoes"][0]["letra"]), ("B", "B"))
+
+    def test_gabarito_divergente_entre_cadernos_e_detectado(self):
+        self.importar(1, "C", tipo="1")
+        r = self.db.importar_caderno(self.cad(tipo="2"), [QuestaoLida(
+            1, "Julgue o item seguinte sobre o tema tratado no texto base.", {"C": "Certo", "E": "Errado"})],
+            {1: GabaritoItem("E")})
+        self.assertIn("diverge", " ".join(r.alertas))
+
+
 if __name__ == "__main__":
     unittest.main()

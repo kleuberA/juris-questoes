@@ -678,7 +678,8 @@ class Cebraspe(BancaAdapter):
         nome = e.get("eventoNomeAbreviado") or slug
         if e.get("eventoAno") and not re.search(r"20\d{2}", nome):
             nome = f"{nome} ({e['eventoAno']})"
-        return ConcursoRef(slug=slug, nome=nome, url=PAGINA.format(slug))
+        return ConcursoRef(slug=slug, nome=nome, url=PAGINA.format(slug),
+                           nome_completo=(e.get("eventoNomeCompleto") or "").strip() or None)
 
     def listar_documentos(self, cliente, ref):
         return documentos_do_evento(self._evento(cliente, ref.slug))

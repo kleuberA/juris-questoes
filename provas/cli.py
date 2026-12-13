@@ -17,6 +17,7 @@
     python -m provas aprender                         # artigo pelas questões parecidas já revisadas/rotuladas
     python -m provas avaliar-artigos                  # mede a inferência escondendo as citações explícitas
     python -m provas calibrar-funcao                  # reajusta "artigo cobrado x contexto" (rótulos em avaliacao/)
+    python -m provas app                         # app (web/, Vite): provas, artigos e leis mais cobrados
     python -m provas painel                           # painel HTML: mapa, qualidade, confiança medida
     python -m provas revisar [--porta 8765]           # página para conferir/corrigir o artigo de cada questão
     python -m provas lei [--norma cf:1988]            # mapa visual da lei: artigos x questões, texto e contexto
@@ -74,6 +75,8 @@ def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
         print("mapa de artigos:", construir_mapa(caminho_db))
         from .enrich import desatualizada
         print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
+        from .exclusoes import aplicar_banco
+        print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
         return
     construir_mapa(caminho_db)
     print("questões parecidas já rotuladas (calibração deixando um de fora):")
@@ -81,6 +84,8 @@ def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
     print("mapa de artigos:", construir_mapa(caminho_db))
     from .enrich import desatualizada
     print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
+    from .exclusoes import aplicar_banco
+    print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
 
 
 def _enriquecer(caminho_db, aprender=True):
@@ -194,6 +199,10 @@ def main(argv=None):
     s = sub.add_parser("visualizar", help="abre o visualizador (com remoção de questões) em http://127.0.0.1:<porta>")
     s.add_argument("--porta", type=int, default=8765)
 
+    s = sub.add_parser("app", help="abre o app (web/, Vite): provas, artigos e leis mais cobrados, questões")
+    s.add_argument("--porta", type=int, default=8765)
+    s.add_argument("--sem-abrir", action="store_true", help="não abre o navegador")
+
     sub.add_parser("auditar", help="conta defeitos de leitura por banca e confere se todos estão marcados para revisão")
 
     s = sub.add_parser("regressao", help="relê os PDFs em cache e compara com a linha de base (rede de segurança dos parsers)")
@@ -222,6 +231,8 @@ def main(argv=None):
     s = sub.add_parser("revisar", help="abre a página de revisão dos artigos de cada questão (decisões vão para o mapa)")
     s.add_argument("--porta", type=int, default=8765)
     s.add_argument("--sem-abrir", action="store_true", help="não abre o navegador")
+    s.add_argument("--amostra", metavar="FONTE",
+                   help="abre já na amostra aleatória dos `ok` de uma fonte (ex.: inferido_rerank) para medir")
 
     s = sub.add_parser("lei", help="mapa visual de uma lei: artigos pintados pelas questões que os cobram")
     s.add_argument("--norma", default="", help="id da lei, ex.: cf:1988, lei:13105:2015 (padrão: a mais cobrada)")
@@ -232,6 +243,9 @@ def main(argv=None):
     s.add_argument("--arquivo", default=None, help="padrão: data/revisoes_AAAA-MM-DD.json")
     s = sub.add_parser("importar-revisoes", help="grava as decisões de um backup JSON no banco")
     s.add_argument("arquivo")
+
+    s = sub.add_parser("padronizar-concursos", help="preenche órgão, esfera, ano e nível que faltam (só com evidência)")
+    s.add_argument("--delay", type=float, default=1.0)
 
     s = sub.add_parser("painel", help="gera o painel HTML (mapa de artigos, qualidade, confiança medida)")
     s.add_argument("--out", default="painel.html")
@@ -370,6 +384,30 @@ def main(argv=None):
             db.fechar()
             servir(data / "provas.db", ".", args.porta)
             return 0
+        elif args.cmd == "app":
+            import sqlite3
+            from .servidor import garantir_tabela, servir
+            from .enrich.mapa import construir as construir_mapa
+            db.con.commit()
+            garantir_tabela(data / "provas.db")
+            con = sqlite3.connect(data / "provas.db")
+            sem_mapa = not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'v_mapa_leis'").fetchone()
+            con.close()
+            if sem_mapa:
+                print("mapa de artigos:", construir_mapa(data / "provas.db"))
+            db.fechar()
+            dist = Path(__file__).resolve().parent.parent / "web" / "dist"
+            url = f"http://127.0.0.1:{args.porta}/"
+            if not (dist / "index.html").exists():
+                print("O app ainda não foi compilado. Rode uma vez:  cd web && npm install && npm run build")
+                print(f"(ou, para desenvolver: deixe este servidor rodando e use  cd web && npm run dev)")
+                url += "revisao.html"
+            if not args.sem_abrir:
+                import webbrowser
+                webbrowser.open(url)
+            servir(data / "provas.db", dist if dist.exists() else ".", args.porta,
+                   aviso=f"App em {url}  (Ctrl+C para parar)")
+            return 0
         elif args.cmd == "auditar":
             from .auditoria import auditar
             _, pior = auditar(data / "provas.db")
@@ -417,6 +455,39 @@ def main(argv=None):
                 import webbrowser
                 threading.Timer(1.0, lambda: webbrowser.open(url)).start()
             servir(data / "provas.db", ".", args.porta)
+        elif args.cmd == "padronizar-concursos":
+            from .bancas import adapter as obter
+            from .core.instituicao import derivar
+            cliente, n = Cliente(delay=args.delay), 0
+            for cid, banca, slug, nome, orgao, esfera in db.con.execute(
+                    "SELECT id, banca_id, slug, nome, orgao, esfera FROM concurso ORDER BY id").fetchall():
+                if orgao and esfera:
+                    continue
+                completo = None
+                if banca == "cebraspe":      # o nome oficial só vem da API do evento
+                    try:
+                        completo = obter(banca).obter_concurso(cliente, slug).nome_completo
+                    except Exception as exc:
+                        print(f"  {cid}: sem nome completo ({type(exc).__name__})")
+                novo_orgao, nova_esfera = derivar(banca, slug, nome, completo)
+                db.con.execute("UPDATE concurso SET orgao=COALESCE(orgao, ?), esfera=COALESCE(esfera, ?) WHERE id=?",
+                               (novo_orgao, nova_esfera, cid))
+                n += 1
+            db.con.commit()
+            anos, niveis = db.completar_metadados()
+            from .core.instituicao import ano_da_pagina
+            for cid, url in db.con.execute(
+                    "SELECT id, url_pagina FROM concurso WHERE ano IS NULL AND banca_id='fgv'").fetchall():
+                try:
+                    ano = ano_da_pagina(cliente.get(url).text)
+                except Exception as exc:
+                    print(f"  {cid}: página indisponível ({type(exc).__name__})")
+                    continue
+                if ano:
+                    db.con.execute("UPDATE concurso SET ano=? WHERE id=? AND ano IS NULL", (ano, cid))
+                    anos += 1
+            db.con.commit()
+            print(f"{n} concurso(s) revisados; ano novo em {anos}, nível novo em {niveis} cargo(s)")
         elif args.cmd in ("exportar-revisoes", "importar-revisoes"):
             import json
             import sqlite3
@@ -446,6 +517,8 @@ def main(argv=None):
             print("mapa de artigos:", construir_mapa(data / "provas.db"))
             db.fechar()
             url = f"http://127.0.0.1:{args.porta}/revisao.html"
+            if args.amostra:            # amostra aleatória (fixa) de uma fonte `ok`, para medir a precisão real
+                url += f"?fonte={args.amostra}&status=ok&ordem=aleatoria&situacao=pendentes"
             print(f"Revisão em {url}  (Ctrl+C para parar)")
             if not args.sem_abrir:
                 import webbrowser
