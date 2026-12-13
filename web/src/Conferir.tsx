@@ -114,6 +114,50 @@ export function Conferir({ params }: { params: Params }) {
   const [maisAbertos, setMaisAbertos] = useState(false)
   const campoBusca = useRef<HTMLInputElement>(null)
   const [aplicando, setAplicando] = useState(false)
+  // seleção em lote: marcar várias questões de uma vez (ex.: uma prova inteira que o leitor leu sem alertas)
+  const [lote, setLote] = useState(false)
+  const [marcadas, setMarcadas] = useState<Set<string>>(new Set())
+  const [confirmaLote, setConfirmaLote] = useState<null | 'ok' | 'pendente'>(null)
+  const ultimaMarcada = useRef<number>(-1)
+  useEffect(() => { setMarcadas(new Set()); ultimaMarcada.current = -1 }, [chaveFiltros])
+
+  function marcar(i: number, intervalo: boolean) {
+    const antes = ultimaMarcada.current
+    const novo = new Set(marcadas)
+    const alvo = !novo.has(itens[i].id)
+    const de = intervalo && antes >= 0 ? Math.min(antes, i) : i
+    const ate = intervalo && antes >= 0 ? Math.max(antes, i) : i
+    for (let k = de; k <= ate; k++) { if (alvo) novo.add(itens[k].id); else novo.delete(itens[k].id) }
+    ultimaMarcada.current = i
+    setMarcadas(novo)
+  }
+  const alvosLote = itens.filter((i) => marcadas.has(i.id))
+  const comErroNoLote = alvosLote.filter((i) => i.conferencia === 'erro').length
+
+  async function aplicarLote(estado: 'ok' | 'pendente') {
+    // "certas" não passa por cima de quem você marcou com erro: o tipo e a nota se perderiam
+    const alvos = alvosLote.filter((i) => estado === 'pendente' || i.conferencia !== 'erro')
+    if (!alvos.length) { setConfirmaLote(null); return }
+    setAplicando(true)
+    try {
+      await apiConf.conferir(alvos.map((i) => i.id), estado)
+      const antes = new Map(alvos.map((i) => [i.id, i.conferencia]))
+      setItens((v) => v.map((i) => (antes.has(i.id) ? { ...i, conferencia: estado === 'pendente' ? null : estado, tipo_erro: null } : i)))
+      setMarcadas(new Set()); setConfirmaLote(null); detalhe.recarregar()
+      aviso(estado === 'ok' ? `${fmt(alvos.length)} questões marcadas como certas` : `${fmt(alvos.length)} questões voltaram a pendentes`, {
+        acao: { rotulo: 'Desfazer', fazer: async () => {
+          const voltarOk = alvos.filter((i) => antes.get(i.id) === 'ok').map((i) => i.id)
+          const voltarPend = alvos.filter((i) => !antes.get(i.id)).map((i) => i.id)
+          if (voltarOk.length) await apiConf.conferir(voltarOk, 'ok')
+          if (voltarPend.length) await apiConf.conferir(voltarPend, 'pendente')
+          setItens((v) => v.map((i) => (antes.has(i.id) && antes.get(i.id) !== 'erro' ? { ...i, conferencia: antes.get(i.id) ?? null } : i)))
+          detalhe.recarregar()
+        } },
+      })
+    } catch (e) {
+      aviso(`Não consegui gravar o lote: ${e instanceof Error ? e.message : e}`, { erro: true })
+    } finally { setAplicando(false) }
+  }
 
   const atualizarItem = (id: string, parcial: Partial<ItemLista>) => setItens((v) => v.map((i) => (i.id === id ? { ...i, ...parcial } : i)))
   const vizinho = (delta: number) => itens[Math.min(Math.max(indice + delta, 0), itens.length - 1)]
@@ -244,9 +288,29 @@ export function Conferir({ params }: { params: Params }) {
         <section className="lista-col" aria-label="Lista de questões">
           <div className="lista-cab">
             <span>{carregando && !itens.length ? 'Carregando…' : <><b className="num">{fmt(total)}</b> {total === 1 ? 'questão' : 'questões'}</>}</span>
-            {itens.length > 0 && <span className="meta">{fmt(itens.length)} na tela</span>}
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {itens.length > 0 && !lote && <span className="meta">{fmt(itens.length)} na tela</span>}
+              {itens.length > 0 && (
+                <button className="btn btn-fantasma" style={{ minHeight: 28, padding: '0 8px' }} aria-pressed={lote}
+                  onClick={() => { setLote((v) => !v); setMarcadas(new Set()) }}>{lote ? 'Concluir' : 'Selecionar várias'}</button>
+              )}
+            </span>
           </div>
-          <div className="lista" role="listbox" aria-label="Questões" aria-activedescendant={sel ? `item-${sel}` : undefined}>
+          {lote && (
+            <div className="lote-barra" role="toolbar" aria-label="Ações em lote">
+              <div className="lote-topo">
+              <span className="sec"><b className="num">{fmt(marcadas.size)}</b> {marcadas.size === 1 ? 'selecionada' : 'selecionadas'}</span>
+              <button className="btn btn-fantasma" style={{ minHeight: 32 }} onClick={() => setMarcadas(marcadas.size === itens.length ? new Set() : new Set(itens.map((i) => i.id)))}>
+                {marcadas.size === itens.length ? 'Limpar' : `Todas as ${fmt(itens.length)}`}
+              </button>
+              </div>
+              <button className="btn btn-ok" style={{ minHeight: 32 }} disabled={!marcadas.size || aplicando} onClick={() => setConfirmaLote('ok')}>
+                <Icone nome="certo" tamanho={16} /> Estão certas
+              </button>
+              <button className="btn" style={{ minHeight: 32 }} disabled={!marcadas.size || aplicando} onClick={() => setConfirmaLote('pendente')}>A pendentes</button>
+            </div>
+          )}
+          <div className="lista" role="listbox" aria-multiselectable={lote} aria-label="Questões" aria-activedescendant={sel ? `item-${sel}` : undefined}>
             {erroLista && <div style={{ padding: 12 }}><FaixaErro aoTentar={() => buscar(1, true)}>Não consegui carregar a lista: {erroLista}</FaixaErro></div>}
             {carregando && !itens.length && !erroLista && <Esqueletos n={7} altura={68} />}
             {!carregando && !erroLista && itens.length === 0 && (
@@ -257,7 +321,8 @@ export function Conferir({ params }: { params: Params }) {
                   : 'Tente tirar algum filtro ou mudar a busca.'}
               </Vazio>
             )}
-            {itens.map((i) => <Linha key={i.id} item={i} selecionado={i.id === sel} aoEscolher={() => selecionar(i.id, faixa === 'estreito' && !sel)} />)}
+            {itens.map((i, n) => <Linha key={i.id} item={i} selecionado={i.id === sel} lote={lote} marcada={marcadas.has(i.id)}
+              aoEscolher={(e) => (lote ? marcar(n, e.shiftKey) : selecionar(i.id, faixa === 'estreito' && !sel))} />)}
             {restantes > 0 && (
               <div className="mais">
                 <button className="btn" disabled={carregando} onClick={() => buscar(pagina + 1, false)}>
@@ -288,6 +353,15 @@ export function Conferir({ params }: { params: Params }) {
       {sobre === 'corrigir' && q && <Corrigir q={q} aoFechar={() => setSobre(null)} aoSalvar={() => {
         setSobre(null); atualizarItem(q.id, { corrigida: true }); detalhe.recarregar() }} />}
       {sobre === 'remover' && q && <RemoverDialogo q={q} ocupado={aplicando} aoFechar={() => setSobre(null)} aoConfirmar={remover} />}
+      {confirmaLote && (
+        <Confirmar titulo={confirmaLote === 'ok' ? `Marcar ${fmt(alvosLote.length - comErroNoLote)} questões como certas?` : `Voltar ${fmt(alvosLote.length)} questões a pendentes?`}
+          verbo={confirmaLote === 'ok' ? 'Marcar como certas' : 'Voltar a pendentes'} primario ocupado={aplicando}
+          aoFechar={() => setConfirmaLote(null)} aoConfirmar={() => aplicarLote(confirmaLote)}
+          corpo={confirmaLote === 'ok' ? <>
+            <p>Elas passam a entrar na exportação e no mapa de artigos, mesmo as que o leitor marcou para revisar. Marque assim só o que você conferiu contra o PDF.</p>
+            {comErroNoLote > 0 && <p>{fmt(comErroNoLote)} com erro marcado ficam como estão; limpe o erro uma a uma.</p>}
+          </> : <p>A sua conferência dessas questões é apagada; as que estavam com erro perdem o tipo e a anotação.</p>} />
+      )}
       {sobre === 'ajuda' && <Atalhos aoFechar={() => setSobre(null)} />}
     </div>
   )
@@ -314,14 +388,14 @@ function Seletor({ rotulo, valor, aoMudar, opcoes, larga, curta }: {
   )
 }
 
-function Linha({ item, selecionado, aoEscolher }: { item: ItemLista; selecionado: boolean; aoEscolher: () => void }) {
+function Linha({ item, selecionado, aoEscolher, lote, marcada }: { item: ItemLista; selecionado: boolean; aoEscolher: (e: React.MouseEvent) => void; lote: boolean; marcada: boolean }) {
   const estado = item.conferencia
   const rotulo = estado === 'ok' ? 'conferida' : estado === 'erro' ? 'com erro' : 'não conferida'
   return (
-    <button id={`item-${item.id}`} role="option" aria-selected={selecionado} className={`item ${item.removida ? 'removida' : ''}`} onClick={aoEscolher}
+    <button id={`item-${item.id}`} role="option" aria-selected={lote ? marcada : selecionado} className={`item ${item.removida ? 'removida' : ''}`} onClick={aoEscolher}
       aria-label={`Questão ${item.numero}, ${item.concurso_nome}, ${rotulo}`}>
       <span className="item-estado" aria-hidden="true">
-        {estado === 'ok' ? <span className="ok"><Icone nome="certo" tamanho={16} /></span>
+        {lote ? <span className={`item-check ${marcada ? 'on' : ''}`}>{marcada && <Icone nome="certo" tamanho={14} />}</span> : estado === 'ok' ? <span className="ok"><Icone nome="certo" tamanho={16} /></span>
           : estado === 'erro' ? <span className="erro"><Icone nome="bandeira" tamanho={15} /></span>
           : <span className="ponto" style={{ marginTop: 5, color: item.qa === 'ok' ? 'var(--linha-forte)' : 'var(--aviso)' }} />}
       </span>

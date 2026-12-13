@@ -12,6 +12,9 @@ Backend: o servidor Python do projeto (`provas/servidor.py`), que lê `data/prov
 - **Cadernos** (lista): cada PDF lido, com status, questões lidas/esperadas, gabarito sem resposta e vínculo do gabarito.
 - **Mapa de artigos**: o mapa de artigos mais cobrados, leis, disciplinas e questões (a tela do app anterior).
 
+Em lote: "Selecionar várias" (Shift marca uma faixa) permite marcar muitas questões como certas, ou devolvê-las a
+pendentes, de uma vez, com confirmação e desfazer. As que têm erro marcado não são sobrescritas.
+
 Atalhos no Conferir: `J`/`K` navegam, `V` marca como certa e avança, `E` marca erro, `C` corrige, `X` remove,
 `P` alterna texto lido / PDF, `/` busca, `?` ajuda. `G` seguido de `P`, `C`, `D` ou `M` troca de tela.
 

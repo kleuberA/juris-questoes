@@ -463,6 +463,12 @@ kbd {
   .acoes .btn .rot-longo { display: none; }
 }
 
+.lote-topo { display: flex; align-items: center; justify-content: space-between; gap: var(--e2); width: 100%; }
+.lote-barra .btn-ok, .lote-barra > .btn { flex: 1 1 auto; }
+.lote-barra { display: flex; flex-wrap: wrap; gap: var(--e2); align-items: center; padding: var(--e2) var(--e4); background: var(--acento-suave); border-bottom: 1px solid var(--linha); }
+.item-check { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; border: 1.5px solid var(--linha-forte); background: var(--surface); color: var(--sobre-acento); margin-top: 1px; }
+.item-check.on { background: var(--acento); border-color: var(--acento); }
+
 /* ------------------------------------------------------------ cadernos (lista) */
 .barra-filtros { display: flex; gap: var(--e2); flex-wrap: wrap; align-items: end; margin-bottom: var(--e4); }
 .barra-filtros .busca { flex: 1 1 260px; max-width: 420px; }

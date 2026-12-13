@@ -52,8 +52,8 @@ export function Lateral({ titulo, sub, aoFechar, children, rodape, larga, foco }
 }
 
 /** Confirmação de ação destrutiva: nomeia o que será afetado e deixa "Cancelar" com o foco. */
-export function Confirmar({ titulo, corpo, verbo, aoConfirmar, aoFechar, ocupado }: {
-  titulo: string; corpo: ReactNode; verbo: string; aoConfirmar: () => void; aoFechar: () => void; ocupado?: boolean
+export function Confirmar({ titulo, corpo, verbo, aoConfirmar, aoFechar, ocupado, primario }: {
+  primario?: boolean; titulo: string; corpo: ReactNode; verbo: string; aoConfirmar: () => void; aoFechar: () => void; ocupado?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const id = useId()
@@ -65,7 +65,7 @@ export function Confirmar({ titulo, corpo, verbo, aoConfirmar, aoFechar, ocupado
         <div className="sec suave" style={{ display: 'grid', gap: 'var(--e3)' }}>{corpo}</div>
         <div className="dialogo-acoes">
           <button className="btn" data-cancelar onClick={aoFechar}>Cancelar</button>
-          <button className="btn btn-perigo-cheio" onClick={aoConfirmar} disabled={ocupado}>{verbo}</button>
+          <button className={`btn ${primario ? 'btn-primario' : 'btn-perigo-cheio'}`} onClick={aoConfirmar} disabled={ocupado}>{verbo}</button>
         </div>
       </div>
     </div>
