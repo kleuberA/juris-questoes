@@ -34,7 +34,7 @@ h1{font-size:112px;margin-top:40px} h2{font-size:78px;margin-top:34px}
 .mk{width:38px;height:38px;border-radius:7px;background:#34d399;display:flex;align-items:flex-end;justify-content:center}
 `;
 
-const logo = `<div class="mk"><svg width="26" height="26" viewBox="0 0 26 26"><path d="M13 2 4 22h18z" fill="${INK}"/><rect x="4" y="22" width="18" height="3" fill="${INK}"/></svg></div>`;
+const logo = `<img src="file://${__dirname}/logo.png" style="width:44px;height:44px;border-radius:9px;display:block">`;
 const foot = (i) => `<div class="foot"><div class="lg">${logo}Estuda Leges</div><div class="nx">${i === total ? 'Salve para revisar' : i + '/' + total + ' · Deslize →'}</div></div>`;
 const L = (s) => [...s].map((c, i) => `<div class="l ${i % 2 ? 'o' : ''}">${c}</div>`).join('');
 
@@ -110,7 +110,7 @@ const slides = [
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1080, height: 1350 } });
   for (let i = 0; i < slides.length; i++) {
-    await p.setContent(`<html><head><meta charset="utf-8"><style>${css}</style></head><body>${slides[i]}</body></html>`);
+    await p.goto('file://'+__dirname+'/'); await p.setContent(`<html><head><meta charset="utf-8"><style>${css}</style></head><body>${slides[i]}</body></html>`);
     await p.screenshot({ path: path.join(__dirname, `slide-${String(i + 1).padStart(2, '0')}.png`) });
   }
   await b.close();
