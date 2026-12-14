@@ -400,7 +400,7 @@ def main(argv=None):
             url = f"http://127.0.0.1:{args.porta}/"
             if not (dist / "index.html").exists():
                 print("O app ainda não foi compilado. Rode uma vez:  cd web && npm install && npm run build")
-                print(f"(ou, para desenvolver: deixe este servidor rodando e use  cd web && npm run dev)")
+                print("(ou, para desenvolver: deixe este servidor rodando e use  cd web && npm run dev)")
                 url += "revisao.html"
             if not args.sem_abrir:
                 import webbrowser

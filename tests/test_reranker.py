@@ -1,5 +1,4 @@
 import unittest
-from collections import Counter
 
 from provas.enrich import reranker
 from provas.enrich.alinhamento import Sugestao

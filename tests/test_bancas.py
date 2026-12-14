@@ -102,7 +102,7 @@ class Falso(BancaAdapter):
         return d + [Documento("gabarito_def", "http://f/gab.pdf", "Gabarito Definitivo")]
 
     def ler_caderno(self, doc, pdf, pasta):
-        qs = [QuestaoLida(1, f"enunciado comum", dict(zip("ABCD", self.ALTS))),
+        qs = [QuestaoLida(1, "enunciado comum", dict(zip("ABCD", self.ALTS))),
               QuestaoLida(2, f"enunciado do cargo {doc.cargo}", dict(zip("ABCD", self.ALTS)))]
         if doc.caderno_tipo == "2":
             qs = [QuestaoLida(1, qs[1].enunciado, qs[1].alternativas), QuestaoLida(2, qs[0].enunciado, qs[0].alternativas)]
