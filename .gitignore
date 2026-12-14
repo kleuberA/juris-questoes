@@ -8,3 +8,7 @@ visualizador.html
 visualizador_oab.html
 painel.html
 *.log
+
+# versão publicada: gerados por scripts/preparar_estatico.py
+web/public/pyodide/
+web/public/dados/

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, NOMES_FONTE, type Disciplina, type Filtros, type Previa } from './api'
+import { ESTATICO } from './estatico'
 import { useAtrasado, useCarregar } from './hooks'
 import { Icone } from './icones'
 import { useRota, type Params } from './rota'
@@ -283,12 +284,12 @@ function Disciplinas({ filtros, chave, escolher, aoMudar }: { filtros: Filtros; 
                 <div className="barra" style={{ height: 6, marginTop: 6, width: `${(100 * d.questoes) / maior}%`, minWidth: 24 }}>
                   <span className="b-acento" style={{ width: pct(leg, d.questoes) }} /></div>
               </div>
-              {!d.sem_disciplina && <button className="btn btn-perigo" onClick={() => setRemover(d)} aria-label={`Remover a disciplina ${d.nome} do mapa`}>Remover</button>}
+              {!ESTATICO && !d.sem_disciplina && <button className="btn btn-perigo" onClick={() => setRemover(d)} aria-label={`Remover a disciplina ${d.nome} do mapa`}>Remover</button>}
             </div>
           )
         })}
       </div>
-      {dados.excluidas.length > 0 && (
+      {!ESTATICO && dados.excluidas.length > 0 && (
         <>
           <h3 style={{ margin: '24px 0 8px', fontSize: 'var(--t-corpo)' }}>Disciplinas fora do mapa</h3>
           <div className="moldura">

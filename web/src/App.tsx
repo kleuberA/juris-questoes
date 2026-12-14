@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiConf } from './api'
+import { aoProgredir, ESTATICO } from './estatico'
 import { useCarregar, useTecla, digitando } from './hooks'
 import { Icone, type NomeIcone } from './icones'
 import { Cadernos } from './Cadernos'
@@ -44,7 +45,7 @@ function Navegacao({ vista, fechar, pendentes }: { vista: Vista; fechar?: () => 
         <span>Mesa de conferência<small>provas e gabaritos</small></span>
       </div>
       <nav className="nav" aria-label="Seções">
-        {ITENS.map((i) => (
+        {ITENS.filter((i) => !ESTATICO || i.vista === 'painel' || i.vista === 'mapa').map((i) => (
           <a key={i.vista} href={link(i.vista, i.params ?? {})} aria-current={vista === i.vista ? 'page' : undefined} onClick={fechar}
             title={i.nome}>
             <Icone nome={i.icone} />
@@ -52,13 +53,13 @@ function Navegacao({ vista, fechar, pendentes }: { vista: Vista; fechar?: () => 
             {i.vista === 'conferir' && pendentes ? <span className="contagem">{fmt(pendentes)}</span> : null}
           </a>
         ))}
-        <div className="nav-grupo">Ferramentas</div>
-        <a href="/revisao.html" target="_blank" rel="noreferrer" title="Revisão de artigos (abre em outra aba)">
+        {!ESTATICO && <div className="nav-grupo">Ferramentas</div>}
+        {!ESTATICO && <a href="/revisao.html" target="_blank" rel="noreferrer" title="Revisão de artigos (abre em outra aba)">
           <Icone nome="revisao" /><span className="texto">Revisão de artigos</span>
-        </a>
-        <a href="/lei.html" target="_blank" rel="noreferrer" title="Mapa visual das leis (abre em outra aba)">
+        </a>}
+        {!ESTATICO && <a href="/lei.html" target="_blank" rel="noreferrer" title="Mapa visual das leis (abre em outra aba)">
           <Icone nome="lei" /><span className="texto">Mapa das leis</span>
-        </a>
+        </a>}
       </nav>
       <div className="trilho-fim nav">
         <button onClick={tema.alternar} title="Alternar tema claro/escuro">
@@ -89,6 +90,8 @@ export default function App() {
     }
     if (e.key === 'g') { esperandoG.current = true; setTimeout(() => { esperandoG.current = false }, 900) }
   })
+  const [progresso, setProgresso] = useState('')
+  useEffect(() => (ESTATICO ? aoProgredir(setProgresso) : undefined), [])
   useEffect(() => { document.title = `${nomeVista} · Mesa de conferência` }, [nomeVista])
 
   return (
@@ -101,6 +104,12 @@ export default function App() {
             <button ref={botaoMenu} className="btn btn-fantasma btn-icone hit" aria-label="Abrir menu" onClick={() => setGaveta(true)}><Icone nome="menu" /></button>
             <span className="titulo">{nomeVista}</span>
           </header>
+          {ESTATICO && (
+            <div className="faixa-estatica" role="status">
+              Versão publicada, somente leitura{!resumo.dados && !resumo.erro && progresso ? ` · ${progresso}` : ''}.
+              Para conferir e corrigir questões, use o app local (<code>python -m provas app</code>).
+            </div>
+          )}
           <main id="conteudo" tabIndex={-1} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1, outline: 'none' }}>
             {vista === 'painel' && <PainelGeral resumo={resumo} />}
             {vista === 'conferir' && <Conferir params={params} />}

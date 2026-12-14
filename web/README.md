@@ -35,3 +35,14 @@ Tema claro e escuro (segue o sistema; o botão do menu alterna). Layout de três
 
 A API da conferência está em `provas/conferencia.py` (`/api/conf/*`); a marcação de conferência fica na tabela
 `conferencia` do próprio banco. Testes: `tests/test_conferencia.py`.
+
+## Versão publicada (GitHub Pages, somente leitura)
+
+Só Painel e Mapa de artigos. Não há servidor: o mesmo código Python (`provas/estatico.py`) roda no navegador, via
+Pyodide, num worker (`src/estatico.ts`, `src/worker-py.ts`), sobre uma cópia do banco.
+
+1. No computador onde está `data/provas.db`: `python exportar_site.py` (gera `site/provas.db`; o original não muda).
+2. `git add site/provas.db`, commit e push na `main`. O workflow `pages.yml` monta e publica.
+
+Para testar localmente: `python web/scripts/preparar_estatico.py` e `cd web && npm run build:estatico && npx vite preview --mode estatico`.
+Sem `site/provas.db`, o workflow publica só o visualizador simples da OAB.

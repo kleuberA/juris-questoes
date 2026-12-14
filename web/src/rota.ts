@@ -3,7 +3,8 @@ import { useCallback, useSyncExternalStore } from 'react'
 // Rotas no hash (#/conferir?banca=fgv&sel=abc): o servidor só entrega arquivos estáticos, e o recorte
 // (filtros, questão aberta) fica no endereço — dá para recarregar, voltar e mandar o link.
 export type Vista = 'painel' | 'conferir' | 'cadernos' | 'mapa'
-export const VISTAS: Vista[] = ['painel', 'conferir', 'cadernos', 'mapa']
+import { ESTATICO } from './estatico'
+export const VISTAS: Vista[] = ESTATICO ? ['painel', 'mapa'] : ['painel', 'conferir', 'cadernos', 'mapa']
 
 function lerHash() {
   const bruto = location.hash.replace(/^#\/?/, '')

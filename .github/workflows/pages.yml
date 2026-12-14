@@ -22,11 +22,33 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Montar site estático
+      - name: Há banco exportado para o app?
+        id: banco
+        run: echo "existe=$([ -f site/provas.db ] && echo sim || echo nao)" >> "$GITHUB_OUTPUT"
+
+      # App completo (Painel e Mapa), somente leitura: o Python roda no navegador (Pyodide) sobre site/provas.db
+      - uses: actions/setup-node@v4
+        if: steps.banco.outputs.existe == 'sim'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Montar o app
+        if: steps.banco.outputs.existe == 'sim'
+        run: |
+          cd web && npm ci
+          cd .. && python3 web/scripts/preparar_estatico.py site/provas.db
+          cd web && npm run build:estatico
+          mkdir -p ../_site && cp -r dist/. ../_site/
+
+      # Sem banco exportado ainda: só o visualizador simples das questões da OAB
+      - name: Montar o visualizador simples
+        if: steps.banco.outputs.existe != 'sim'
         run: |
           mkdir _site
           cp visualizador-oab.html _site/index.html
           cp oab_dados/todas_questoes.json _site/
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

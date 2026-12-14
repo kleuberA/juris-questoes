@@ -1,4 +1,5 @@
 // Chamadas à API de dados do servidor Python (provas/dados_api.py). Tudo é leitura.
+import { buscar } from './estatico'
 
 export type Filtros = {
   banca: string
@@ -67,14 +68,14 @@ function query(f: Partial<Filtros> & Record<string, string | number | boolean | 
 }
 
 async function get<T>(rota: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
-  const r = await fetch(`/api/dados/${rota}?${query(params)}`)
+  const r = await buscar(`/api/dados/${rota}?${query(params)}`)
   const corpo = await r.json().catch(() => ({ erro: `resposta inválida (${r.status})` }))
   if (!r.ok) throw new Error(corpo.erro ?? `erro ${r.status}`)
   return corpo as T
 }
 
 async function post<T>(rota: string, corpo: object): Promise<T> {
-  const r = await fetch(`/api/dados/${rota}`, {
+  const r = await buscar(`/api/dados/${rota}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
   })
   const dados = await r.json().catch(() => ({ erro: `resposta inválida (${r.status})` }))
@@ -105,7 +106,7 @@ export const api = {
   questao: (id: string) => get<QuestaoDetalhe>('questao', { id }),
   // texto do artigo (rota da página de revisão)
   textoArtigo: async (norma: string, artigo: string) => {
-    const r = await fetch(`/api/revisao/artigo?${query({ norma, artigo })}`)
+    const r = await buscar(`/api/revisao/artigo?${query({ norma, artigo })}`)
     if (!r.ok) throw new Error(`erro ${r.status}`)
     return (await r.json()) as { texto: string; rubrica: string | null; secao: string | null; url: string | null; tem_texto: boolean }
   },
@@ -206,14 +207,14 @@ export type CadernoLinha = {
 async function conf<T>(rota: string, params: Record<string, string | number | undefined> = {}): Promise<T> {
   const p = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') p.set(k, String(v))
-  const r = await fetch(`/api/conf/${rota}?${p}`)
+  const r = await buscar(`/api/conf/${rota}?${p}`)
   const corpo = await r.json().catch(() => ({ erro: `resposta inválida (${r.status})` }))
   if (!r.ok) throw new Error(corpo.erro ?? `erro ${r.status}`)
   return corpo as T
 }
 
 async function enviar<T>(rota: string, corpo: object): Promise<T> {
-  const r = await fetch(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
+  const r = await buscar(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
   const dados = await r.json().catch(() => ({ erro: `resposta inválida (${r.status})` }))
   if (!r.ok) throw new Error(dados.erro ?? `erro ${r.status}`)
   return dados as T

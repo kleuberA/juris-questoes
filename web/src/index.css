@@ -557,3 +557,9 @@ kbd {
 @keyframes entra-lateral { from { transform: translateX(24px); opacity: 0; } }
 @keyframes entra-dialogo { from { transform: translateY(6px); opacity: 0; } }
 @keyframes entra-aviso { from { transform: translateY(8px); opacity: 0; } }
+
+/* Versão publicada (somente leitura): o que leva a telas de edição some ou fica sem clique. */
+.faixa-estatica { padding: 8px 16px; font-size: var(--t-pequeno, 0.85rem); background: var(--sup-2, rgba(127,127,127,.12)); border-bottom: 1px solid var(--borda, rgba(127,127,127,.3)); }
+.faixa-estatica code { font-family: ui-monospace, monospace; }
+a.btn[href^="#/conferir"], a.sec[href^="#/conferir"], a.sec[href^="#/cadernos"] { display: none; }
+a.linha-link[href^="#/conferir"], a.linha-link[href^="#/cadernos"] { pointer-events: none; cursor: default; }
