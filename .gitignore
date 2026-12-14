@@ -6,4 +6,5 @@ __pycache__/
 data/
 visualizador.html
 visualizador_oab.html
+painel.html
 *.log

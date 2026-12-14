@@ -459,3 +459,592 @@ Auditoria dos dados reais (FGV: 23 concursos; OAB: 47 exames) com **verificaçã
 - Alternativas **desenhadas** (fluxogramas, TCE-BA q.64) ou em **fonte de símbolos** (SEE-PE matemática): não há texto. Ficam em `revisar` com o alerta; a saída correta é guardar o recorte da página como imagem.
 - Questão com **quadro** no lugar das alternativas (PrefSJC q.59).
 - CI: `.github/workflows/ci.yml` roda lint (ruff) e os testes a cada push.
+
+## 11. Busca por ano e disciplina confiável (2026-10-31)
+
+### Busca por ano
+
+```bash
+.venv/Scripts/python.exe -m provas buscar fgv --ano 2026 --listar   # só mostra o que achou
+.venv/Scripts/python.exe -m provas buscar fgv --ano 2026            # coleta: todos os concursos, cargos, questões e gabaritos
+.venv/Scripts/python.exe -m provas exportar --ano 2026 --out data/fgv_2026.jsonl
+```
+
+- **Vale para qualquer banca com adapter**, exceto a OAB (`busca_por_ano = False`: exame unificado, coleta-se por exame).
+- **O ano vem da data de aplicação de cada prova** (o `<time>` do bloco da página), não do nome. O nome engana nos dois sentidos: `dnit23`, `tjgo2025` e `psutjrs25` tiveram prova em 2026; a página do CPNU 2 está cheia de editais de 2026, mas as provas foram em 2025. O nome só descarta de antemão o que é antigo demais (`busca.candidato`: de ano−4 a ano+1; ano desconhecido sempre é conferido).
+- Dentro de um concurso, só entram os cadernos aplicados no ano (`Politica.ano`); caderno sem data passa.
+- O site da FGV tem duas abas, e **quase todos os concursos do ano corrente estão em "Em andamento"** (o adapter só lia "Realizados"). Concursos fora de `/concursos/` (`/exames/cfc/2026.3`, `/processoseletivo/inb2026`) ganham slug com o caminho (`exames__cfc__2026.3`): o último trecho sozinho colidia (`2026.1` existe no CFC e no EQT).
+- Reexecutar é incremental: pula o concurso já no banco **com gabarito definitivo**; quem ainda está sem gabarito ou só com o preliminar é revisitado (a banca publica o definitivo semanas depois). `--refazer` força tudo.
+- Concurso do ano cuja prova ainda não saiu aparece no relatório como `--` ("nenhuma prova objetiva publicada"), em vez de sumir.
+
+Medido em 31/10/2026: 384 concursos no site, 315 conferidos, **42 com prova em 2026** e 16 de 2026 ainda sem prova publicada.
+
+### Disciplina (`provas/enrich/disciplinas.py`)
+
+Antes: `disciplina_raw` era o cabeçalho cru do PDF, e `disciplina_id` estava vazio em 100% das questões. Auditoria dos dados reais mostrou que o cabeçalho, sozinho, **erra em blocos inteiros**: quando o parser não lê o título da seção seguinte, o anterior "vaza" (201 questões de saúde sob "Raciocínio Lógico" em Nova Iguaçu; 84 de agropecuária sob "Direito Constitucional" na ADAB; CPC sob "Direito da Criança" no CSJT).
+
+Agora: vocabulário fechado de 60 disciplinas (tabela `disciplina`, com `grupo`), e uma decisão por questão em `questao_disciplina` com `status` (`ok`|`revisar`), `confianca`, `origem`, `motivos` e `alternativa` (2ª opção, para quem revisa). Roda sozinho depois de `buscar`, `coletar` e `coletar-lote`; manual: `classificar-disciplinas [--refazer]`.
+
+| Origem | Quando é `ok` |
+|---|---|
+| `cabecalho` | rótulo canonizado (caixa, acento, "Noções de", rótulo cortado na quebra de linha) **e** confirmado pelo texto; texto neutro só se a questão está entre confirmadas do mesmo bloco ou colada a uma. Bloco ≥ 6 questões com < 40% confirmadas é suspeito inteiro. Texto forte de outro grupo derruba o cabeçalho (vira `revisar`, com o cabeçalho em `alternativa`). |
+| `cabecalho+conteudo` | rótulo composto ("Direito Civil e Processual Civil") e o texto desempata com folga |
+| `cargo` | "Conhecimentos Específicos" de cargo de área única ("Professor de Biologia") **e** o texto confirma |
+| `vizinhas` | até 3 questões indecisas entre duas âncoras `ok` da mesma disciplina, sem texto contrário |
+
+**O texto sozinho nunca dá `ok`.** Medido nas 819 questões com cabeçalho conferido: o vocabulário acerta ~62% da disciplina exata (87% do grupo) e a lei citada, 42% (Administração cita a Lei 14.133; Legislação Educacional cita o ECA). Sem cabeçalho/cargo, a questão fica `revisar` com a sugestão do texto. Cargos jurídicos e policiais (Juiz, Procurador, Cabo PM) dizem que é Direito, mas não a subárea: também `revisar`.
+
+**Resultado medido** (banco anterior à coleta de 2026): FGV 1.545 `ok`; conferência manual de 60 sorteadas entre as `ok`: **57 certas (~95%)**; os 3 erros são vizinhos de área (Luckesi/avaliação sob "Legislação Educacional" é Pedagogia). A versão anterior desta mesma lógica, que aceitava cabeçalho com texto neutro, dava 47/60 (78%): por isso a regra de confirmação. OAB: tudo `revisar` (o PDF da OAB não tem cabeçalho de disciplina).
+
+Export: `disciplina` ganhou `nome`, `grupo`, `status`, `confianca`, `origem`, `motivos`, `alternativa`; cada aplicação ganhou `data_aplicacao`.
+
+Limites: classificar a subárea quando o PDF não traz cabeçalho (provas de juiz, OAB) exige entender o enunciado; palavra-chave não chega lá com confiança. O caminho para reduzir a fila `revisar` é um classificador por modelo de linguagem restrito ao vocabulário fechado, validado contra as questões `ok` (que servem de gabarito).
+
+## 12. Por que havia tantas questões "com defeito" (2026-10-31)
+
+Revisando a coleta de 2026, o usuário notou que quase toda questão marcada como defeituosa estava certa, e que o gabarito traz o cargo e o tipo no título da tabela. Medimos: das 6 que ele revisou, 5 eram falso positivo. As causas, todas corrigidas:
+
+| Causa | Efeito | Correção |
+|---|---|---|
+| **Gabarito definitivo de 2026 em formato novo** (`Cargo - 1 - Turno Manhã`, respostas intercaladas `1 A 2 C`; cabeçalho às vezes quebrado em 2 linhas). O leitor só entendia `PROVA TIPO 1` com respostas em blocos | 138 cadernos só com o preliminar e 242 aplicações sem resposta | `secoes_do_gabarito` (`bancas/fgv.py`): lê os dois layouts, separa cargo/tipo/turno; o turno da capa (`NÍVEL SUPERIOR – TARDE`) desempata cargo+tipo iguais. Resultado: definitivo em 2026 de 58 para 190 cadernos; sem resposta, 242 para 5. 294 de 296 cadernos conferem com o gravado |
+| **Última questão objetiva engolindo a prova discursiva** (`Prova Discursiva`, `Questões Discursivas`, `QUESTÃO DISCURSIVA`, `REDAÇÃO`, `Questão 1` reiniciando): alternativa E de até 14 mil caracteres | 68 dos 92 casos de alternativa gigante | `_fim_da_ultima` (`scrape_fgv_questoes.py`): corta antes desses títulos, só depois da alternativa (A), para não confundir com cabeçalho de seção |
+| **Bloco `READ TEXT` entre questões de inglês** caía na alternativa da questão anterior | alternativa gigante e a questão seguinte sem texto de apoio | vira `texto_apoio` das N questões seguintes (`QUESTIONS 21 TO 30`) |
+| **Sigla no rótulo do gabarito** (`Analista de Sistemas (TI)` x capa `Tecnologia da Informação`) | o rótulo genérico `Analista Judiciário` ganhava e entregava as respostas de outro cargo (TJRJ) | `SIGLAS_AREA`: TI, TIC e RH expandem antes de comparar |
+| **Resposta guardada vinda do preliminar** | o definitivo, que corrige respostas após recursos, acusava "gabarito diverge" em todos os cadernos que dividem a questão (6 questões geraram 61 cadernos em revisar) | `_apoiada_por_definitivo`: se a guardada só tem apoio de preliminar, o definitivo a substitui. Dois definitivos que discordam ainda alertam |
+| **Motivo `gabarito` pegajoso** (só saía por revisão manual) | 37 questões marcadas por leituras antigas e já consistentes | `curar_gabaritos`: sai sozinho quando todas as aplicações concordam com a resposta guardada. Questão corrigida à mão não é tocada |
+| **Checagem de "alternativas repetidas" usava texto normalizado** (apaga sinais) | `1.` e `-1.`, `y = 0` e `y ≠ 0` contavam como iguais | só texto idêntico conta |
+| **Rodapé `TIPO 1 – PÁGINA N`** vazava no texto (ENAM) sem marca de revisão | 29 defeitos silenciosos | `eh_cabecalho` reconhece o rodapé |
+| **Enunciado quase vazio** sem figura passava como ok | defeito silencioso | motivo `enunciado`: só a questão sai do export padrão, não o caderno |
+| **Leituras antigas ficavam órfãs** a cada recoleta | 281 questões sem caderno sujando auditor e contagens | `limpar_orfas` (roda ao fim de todo `coletar`): preserva as removidas e as corrigidas por você |
+
+**Resultado medido (FGV):** questões em `revisar` de 194 (1,6%) para 44 (0,4%); em 2026, de 250 para 57. Os 22 cadernos que sobram em `revisar` são, quase todos, limites reais: alternativas desenhadas como figura (TCE-BA q.64, ALERJ q.79, PC-PI q.14), PDF sem camada de texto (IBGE, FAMEMA), questão faltando (SJC História), e as duas reaplicações da NAV Brasil, que têm gabarito próprio.
+
+Conferência dos parsers: `python -m provas regressao` mostrou só 7 cadernos antigos alterados, todos nos casos corrigidos (última questão e blocos de inglês). Para refazer a coleta de um concurso: `python -m provas coletar fgv --concurso <slug>`; de um ano inteiro: `python -m provas buscar fgv --ano 2026 --refazer`.
+
+## 13. Classificação jurídica: quando a questão é "não" (2026-10-31)
+
+`questao_juridica.nivel` diz se a questão é de legislação/Direito. O que se descarta sem olhar é o `nao`, então ele é o que precisa de garantia. Regra de projeto: **"não" exige duas coisas ao mesmo tempo, nenhum sinal jurídico forte E evidência de que o assunto é outro. Na dúvida é `revisar`, nunca `nao`.**
+
+Auditoria feita à mão (leitura de ~330 questões sorteadas no banco FGV) achou falsos negativos no detector antigo, e todos têm causa conhecida:
+
+| Falha medida | Exemplo real | Correção |
+|---|---|---|
+| Norma citada com sigla de órgão entre o tipo e o número | `Portaria MTP nº 1.467/2022`, `Resolução CNPC nº 46/2021`, `Decreto Federal nº 70.274/1972`, `Circular Susep nº 648/2021`, `Resolução COFEN Nº 736/2024` | `REGEX_NORMA_CITADA` aceita tipo + até 3 palavras/siglas + `nº` (inclusive `Nº`) ou `número/ano`; também LDB, NR-N, Código de Ética/Administração |
+| Cabeçalho que vaza (`nao` só porque o título da seção era "Raciocínio Lógico") | questão de licitação sob cabeçalho de lógica | o cabeçalho não decide mais: vale `questao_disciplina` (confirmada pelo texto) |
+| Regra de gramática aplicada a qualquer questão | `Maria, brasileira nata, casou-se... cartório` marcada "português" | só vale com disciplina desconhecida ou Linguagens, e com no máximo 1 termo jurídico |
+| Vocabulário de Direito sem citar norma | `ilícitos`, `constitucionalmente`, `ajuizou... Juizado`, `licença ambiental`, `fatos alegados em um processo`, `nexo técnico previdenciário` | `REGEX_TERMO_JURIDICO` (fortes) e `REGEX_TERMO_FRACO` (dano, sanção, regulação...) |
+| Questão sem nenhuma evidência de domínio virava "não" por exclusão | Direito Empresarial narrado sem vocabulário típico | agora é `revisar` (`dominio_desconhecido`) |
+
+Caminhos do `nao` (todos exigem ausência de norma e de termo jurídico forte):
+
+| Regra | Evidência de outro assunto |
+|---|---|
+| `disciplina_fora_do_direito` | disciplina confirmada pelo texto fora do Direito (saúde, exatas, tecnologia, linguagens, gestão, educação...) |
+| `sem_sinal_juridico+dominio_provavel` | disciplina só sugerida pelo texto, e nenhum vocabulário fraco |
+| `disciplina_nao_juridica` | cabeçalho do PDF fora do Direito, sem sinal jurídico |
+| `lingua_portuguesa` / `lingua_inglesa` | marcadores gramaticais / texto em inglês |
+
+**Auditoria final (leitura cega no banco real):**
+- 110 "não" sorteados: **0 questões claramente de Direito**; 4 de fronteira (administração pública/regulação: referencial curricular, contratação de TI, acidente em serviço, avaliação biopsicossocial).
+- Faixa de risco (não com algum vocabulário jurídico fraco), 130 lidas: 5 falsos negativos, todos corrigidos depois com termos novos.
+- Estimativa do erro do `nao`: **abaixo de 1% de Direito de fato**, até ~4% se contarmos fronteira. Não é garantia: é o que 330 leituras permitem afirmar.
+
+**Distribuição (FGV, 12.342 questões):** não 5.930 (48,0%), sim 4.392 (35,6%), revisar 2.020 (16,4%). Em 2026: não 4.033, sim 3.299, revisar 1.465. OAB: tudo `sim`.
+
+O `revisar` (16%) é o preço da regra: são questões com termo jurídico sem norma, domínio desconhecido ou disciplina sugerida pelo Direito sem confirmação. O maior balde (`termo_juridico_sem_norma`, 836) é cerca de 70% Direito de verdade; não promovi a "sim" porque 30% eram falso positivo (`sociedade empresária` em questões de marketing).
+
+A classificação usa `questao_disciplina`, então `classificar-disciplinas` roda antes (a linha de comando já faz nessa ordem, inclusive após `coletar`).
+
+## 14. Normas e artigos citados (etapa 1 do detector de artigos, 2026-10-31)
+
+`provas/enrich/normas.py` preenche o que a fase 4 tinha desenhado e nunca ligado: `norma`, `questao_norma` (estavam vazias) e uma tabela nova, `questao_dispositivo`, com uma linha por artigo/parágrafo/inciso/alínea/súmula **citado no texto**. Roda sozinho depois de `coletar`, `coletar-lote` e `buscar`; manual: `python -m provas detectar-normas` (refaz tudo, ~40 s no banco atual). O export ganhou `normas` e `dispositivos`.
+
+**Tamanho do problema (medido):** das 8.592 questões jurídicas (`sim`), só ~9% citam artigo e ~45% citam só a lei. Esta etapa resolve a parte citada; inferir o artigo das demais exige o texto das leis (etapas seguintes).
+
+**Identidade da norma:** id estável, no espírito do URN LexML: `cf:1988`, `lei:8112:1990`, `dl:2848:1940`, `lc:101:2000`, `res:cnj:125:2010`, `lei-estadual:1234:2010`, `sv:13`, `sumula:stj:7`. Lei federal citada sem ano (`Lei nº 8.112`) ganha o ano pelo catálogo ou pelo ano dominante nas outras questões (a numeração de leis, LCs e decretos-lei federais é única). Normas sem texto único viram famílias: `ce:tocantins` (Constituição Estadual), `ri:alerj`, `lo:...`, `codigo-etica:medica`. Catálogo: ~75 normas com nome por extenso e sigla.
+
+**Como cada artigo encontra a sua norma (`origem`)** — só as quatro primeiras dão `ok`:
+
+| Origem | Exemplo real |
+|---|---|
+| `explicita` | `Art. 5º, LXIII, da CF`; `§ 1º do art. 17-B da Lei nº 8.429/1992`; `art. 1.025, CPC`; `(Art. 3 ao 25) da Convenção Americana` |
+| `antes` | `Lei nº 5.010/1966, Art. 62`; `Constituição Federal no seu art. 144` |
+| `lista` | `Art. 15 e Art. 16, §1º, ambos da Lei nº 10.826/03`; `Art. 138 c/c. o Art. 141 ... ambos do CP` |
+| `anafora` | `art. 68 do referido diploma`; `Lei nº 11.343/2006, a qual prevê, em seu Art. 57` |
+| `norma_do_enunciado` / `unica_da_questao` | artigo sem norma ao lado; a questão só cita uma (`revisar`: "a Lei 9.983 introduziu no artigo 168-A" é do CP) |
+| `sem_norma` | nenhuma pista (`revisar`, `norma_id` NULL) |
+
+Cada linha guarda também `papel` (`enunciado`, `apoio`, `correta`, `distrator`): artigo citado só em alternativa errada costuma ser distrator.
+
+**Armadilhas medidas e tratadas:** `CC` é número romano válido (200), então `422, do CC` virava inciso CC; romano solto só vale depois de vírgula/"e", nunca depois de "do/da". Siglas ambíguas (`CPP` = Curva de Possibilidades de Produção, `PERT/CPM`, `CC BY-SA`) e famílias genéricas (`Tratado de Psiquiatria`, `protocolo TCP`) só contam se um artigo aponta para elas ou se a norma aparece por extenso. `constituição` minúscula é substantivo comum; `Constituição de 1946` não é a CF/88.
+
+**Resultado (banco atual, 16.555 questões):** 1.355 dispositivos `ok` em 707 questões, 240 em `revisar`, 29 súmulas; 805 normas distintas. **Leitura cega de 90 `ok`** (60 sorteadas e as 30 das regras mais arriscadas: vírgula, parêntese, anáfora): **90/90 certas**. Cruzamento com `questao_juridica`: só 13 questões `nao` citam norma, e são normas reais em questões de outra área (Resoluções do CMN em auditoria, LDB em pedagogia).
+
+**Próximas etapas:** (2) baixar o texto das normas do catálogo (Planalto/LexML) dividido por dispositivo, com versão por data, e alinhar a alternativa correta com o texto da lei (a banca copia a "letra da lei"); (3) busca híbrida BM25 + embeddings, avaliada nas questões que citam o artigo (esconde-se a citação e mede-se se a busca a recupera); (4) reranking com modelo de linguagem restrito aos candidatos; (5) marcar questão desatualizada quando o artigo mudou depois da prova.
+
+## 15. Texto das leis e artigo inferido (etapa 2 do detector de artigos, 2026-10-31)
+
+### Texto das normas (`provas/enrich/leis.py`, `python -m provas coletar-leis`)
+
+Baixa do Planalto o texto compilado das normas citadas em ≥ 5 questões (100 normas, 13.850 artigos, 53.255 dispositivos) e divide por caput, parágrafo, inciso e alínea em `norma_dispositivo`. Proveniência em `norma_fonte` (URL + sha256); HTML original em `data/raw/normas/` (cache: rodar de novo não rebaixa, só redivide).
+
+- **Redação anterior guardada**: o Planalto risca (`<strike>`) a redação antiga e anota a nova ("Redação dada pela Lei nº 9.527, de 10.12.97"). Cada dispositivo tem `vigente`, `nota`, `alterado_por` (id da lei) e `ano_nota`. 4.437 dispositivos são redações anteriores ou revogados: é a base para marcar questão desatualizada (etapa 5).
+- **Rubrica e seção**: "Roubo", "Uso de documento falso", "Direito à Vida" (`rubrica`) e "TÍTULO II DOS CRIMES CONTRA O PATRIMÔNIO > CAPÍTULO II" (`secao`). A rubrica é o que liga a questão ("praticou roubo") ao texto do artigo ("subtrair coisa móvel... mediante grave ameaça").
+- **Endereço**: não há regra única (`l8112cons.htm`, `l10406compilada.htm`, `_ato2015-2018/2015/lei/l13105.htm`); `candidatos()` gera as variantes e a página só é aceita se o número da norma aparece no começo dela.
+
+Armadilhas encontradas nas páginas (todas com teste em `tests/test_leis.py`):
+
+| Armadilha | Efeito | Tratamento |
+|---|---|---|
+| Quebra de linha do código-fonte dentro do parágrafo (`Art.⏎427.`) | 189 dos 194 artigos da Lei 14.133 sumiam; o texto ia para o artigo anterior | fim de linha = fim de bloco HTML/`<br>`, nunca `\n` do fonte |
+| `Art. 100 - A ação penal` | virava "art. 100-A" (também no detector da etapa 1) | sufixo só colado ao número (`121-A`, `241- A`) |
+| Rodapé "Este texto não substitui o publicado" no topo (CLT, tratados) | a leitura parava no art. 2 | rodapé só encerra depois de artigos; se a numeração recomeça no art. 1º, o que veio antes era o ato de aprovação (decreto-lei da CLT) |
+| Página da CF traz CF + ADCT, e o índice do topo cita o ADCT | tudo ia para o ADCT | troca para o ADCT só depois do texto da CF |
+| Tratados (`ARTIGO 4` / `Direito à Vida` / `1. Toda pessoa...`) | sem artigos | modo tratado nos decretos de promulgação |
+| Nota que quebra de linha ou não fecha o parêntese | nota no meio do texto | notas separadas depois de juntar as linhas do dispositivo |
+| Página em UTF-16 (Lei Maria da Penha) | "não é esta norma" | detecta o BOM |
+
+Conferência: CF, ADCT, CP, CPC, ECA, Lei 8.112, 14.133, CDC, EAOAB, LDB, Pacto de São José sem nenhum artigo faltando; CC, CTN, CPP e CLT só sem artigos revogados em bloco ("Arts. 1.620 a 1.629. Revogados").
+
+### Artigo inferido (`provas/enrich/alinhamento.py`, `inferir-artigos`, `avaliar-artigos`)
+
+Para questões que citam norma com texto baixado mas não citam (ok) o artigo. Tabela `questao_artigo_inferido`; no export, `artigos_inferidos`.
+
+| Método | Como | Status |
+|---|---|---|
+| `literal_enunciado` | o enunciado transcreve um dispositivo: ≥ 6 trincas de palavras de conteúdo em comum e sobreposição ≥ 0,5 | `ok` |
+| `literal_correta` | a alternativa correta transcreve um dispositivo | `revisar` |
+| `bm25` | ranking dos artigos das normas citadas (texto + rubrica ×3 + seção) | `revisar` (sugestão) |
+
+**Avaliação automática** (`avaliar-artigos`): nas 536 questões que citam o artigo, apaga-se a citação e mede-se se o método a recupera.
+
+| Métrica | Valor |
+|---|---|
+| `literal_enunciado` com status ok | 48 previsões, **95,8%** certas (≈ 89–99% no intervalo de 95%) |
+| `literal_correta` | ~70% (por isso fica em revisar: a alternativa certa costuma parafrasear um artigo vizinho) |
+| BM25 acerto no 1º / 3 / 5 / 10 primeiros | **45% / 62% / 67% / 76%** |
+
+Evolução medida durante o trabalho: BM25 só com texto 35% no 1º; com rubrica 43%; com o texto das leis corrigido (quebra de linha, CLT) 45%. **Leitura cega de 35 inferências `ok`** nas questões que só citavam a lei: 33 certas, 1 duvidosa.
+
+**Resultado:** 215 questões novas com artigo `ok` por transcrição; 2.861 com sugestões. No export padrão das jurídicas, questões com artigo `ok` passaram de 460 (10,9%) para 637 (15,1%), e 1.432 (33,9%) têm sugestão para revisar.
+
+**Limite medido:** comparação de palavras não passa de ~45% no 1º lugar porque as questões de FGV/OAB são casos narrados ("Sérgio apresentou documento adulterado ao gerente"), não a letra da lei. O próximo salto exige semântica: embeddings para busca (etapa 3) e reranking por modelo de linguagem restrito aos candidatos do BM25 (etapa 4), que já entra com 76% de chance de ter o artigo certo entre os 10 primeiros.
+
+---
+
+## 16. Gabarito do cargo certo e mapa de artigos (2026-11-06)
+
+### O erro
+
+O gabarito de um concurso grande traz uma seção por cargo e tipo ("Professor de Física – Tipo 1"). O casamento antigo juntava *todas* as palavras da capa num saco só e aceitava sem conferir um PDF que só tinha uma seção. Relendo os 296 cadernos FGV do cache, 8 estavam com respostas de outro cargo:
+
+| Caderno | Recebia o gabarito de |
+|---|---|
+| see-pe Professor de Física | Professor de **Educação** Física ("educação" estava na capa: "Secretaria de Educação") |
+| pcpi25 Oficial Investigador e 3 Peritos | Delegado (o PDF do Delegado vinha antes na página e só tinha uma seção) |
+| tceba Agente Público | Analista de Controle Externo |
+| pssibge25 Supervisor de Coleta | Agente de Pesquisas e Mapeamento |
+| fempar27 (Tipo 1 Inglês × Espanhol) | a seção de Inglês, por ordem |
+
+### A regra nova (`bancas/fgv.vincular_gabarito`)
+
+- **Três evidências independentes do cargo:** o nome na página, o nome do arquivo da prova (`oficial-investigador-cns100-tipo-1.pdf`) e as linhas do topo da capa, em janelas de 1 a 3 linhas (o cargo vem numa linha própria: "PROFESSOR DE FÍSICA").
+- **Nota = F1 entre as palavras do título da seção e cada evidência:** palavra a mais no título ("Educação") derruba a precisão; título genérico demais ("Analista Judiciário") derruba a cobertura. Também vale só o final do título ("Técnico em Desenvolvimento ... - Assistente Administrativo" contra a capa "ASSISTENTE ADMINISTRATIVO"). Código do cargo igual nos dois lados (`CNS106`) decide.
+- **Grafia parecida exige o mesmo começo:** "Neurologista" e "Pneumologista" deixam de ser a mesma palavra.
+- **Nunca chuta:** nota < 0,30 com outras seções → recusa; empate → usa só as respostas em que as seções empatadas concordam; nota < 0,50 com a capa dizendo outro cargo → `conflito`, a seção nunca é usada.
+- **O pipeline (`pipeline.escolher_gabarito`) avalia todos os PDFs de gabarito da aplicação** e fica com o melhor: compatível com as questões, vínculo mais seguro, definitivo, nota. Antes era o primeiro que tivesse uma seção do tipo.
+
+Resultado nos 296 cadernos: 277 iguais com confiança alta, os 8 errados corrigidos (recoletando, cada um achou a própria seção em outro PDF), nenhum caderno certo perdido.
+
+### O que fica gravado
+
+- `caderno.gabarito_secao`, `gabarito_nota`, `gabarito_vinculo` (alta | media | baixa) e `capa` (esquema v3, migração automática).
+- `cargo.nome_oficial`: o nome como a banca escreve no gabarito quando o vínculo é seguro ("cns107-especialista-legislativo-..." → "Especialista Legislativo - Nível IV - Elaboração Legislativa"). Não substitui o nome da página quando a seção é mais genérica.
+- `conferir-gabaritos` refaz a conferência com os PDFs do cache (sem internet), preenche esses campos nos cadernos antigos e, com `--corrigir`, recoleta os concursos com gabarito de outro cargo.
+
+### Mapa de artigos (`enrich/mapa.py`)
+
+`questao_artigo` tem um artigo por questão, de onde vier: `citado` (etapa 1), `citado_distrator` (só alternativa errada cita: `revisar`), `inferido_<metodo>` (etapa 2, só o 1º colocado e só para quem não cita artigo). A view `v_mapa_artigos` cruza com banca, concurso, ano, cargo oficial, nível e disciplina. `python -m provas mapa` conta questões **distintas** (os 4 tipos de caderno contam uma vez) e concursos; por padrão só status `ok`. O export JSONL ganhou `artigos`, `cargos_oficiais`, e `cargo_oficial`/`nivel`/`gabarito_vinculo` em cada aplicação.
+
+`python -m provas autopilot fgv --anos 2025-2026` encadeia coleta, enriquecimento, texto das leis, nova inferência, mapa, conferência do gabarito e auditoria, e sai com código 1 se sobrar gabarito de outro cargo ou defeito fora da revisão.
+
+---
+
+## 17. Confiança medida e painel (2026-11-06)
+
+**Regra do projeto:** uma etapa só marca `ok` quando uma medição independente passa de **90%**; o resto entra como sugestão (`revisar`), visível no painel com "incluir sugestões". É a ideia de *selective prediction*: escolher o limiar em dados à parte para garantir a precisão alvo, aceitando cobrir menos.
+
+| Etapa | Como foi medido | Casos | Precisão | Uso |
+|---|---|---|---|---|
+| Gabarito do cargo certo | a mesma questão em cargos diferentes do concurso tem de ter a mesma resposta | 226 cadernos, 8.481 questões compartilhadas | **100%** (limite inferior ~99%) | todas as respostas |
+| Artigo citado no texto | leitura cega (seção 14) | 90 | **100%** | `ok` |
+| Transcrição no enunciado (regra antiga) | citação apagada de quem cita o artigo | 48 | 95,8% | `ok` |
+| **Transcrição + BM25 concordando** (nova) | idem; ≥ 4 trincas e o BM25 põe o mesmo artigo em 1º | 76 (soma) | **93,4%**; mediana 91,5% fora da amostra (2 metades, 300 sorteios) | `ok` |
+| BM25 em 1º lugar | idem | 536 | 45% (top-10: 76%) | sugestão |
+
+Sinais testados e descartados por não chegarem a 90% com volume: razão entre o 1º e o 2º escore do BM25 (85% com ≥ 2×), "uma norma só" (89,6%), concordância enunciado × alternativa (70%), transcrição na alternativa correta (61–83%).
+
+**Sem modelo de linguagem.** O projeto fica só com métodos locais (regex, transcrição, BM25): nada depende de API paga. O reranking por LLM (etapa 4 do plano) foi implementado e removido a pedido; o que o BM25 sugere continua como sugestão, fora do mapa padrão, porque não passa de 90%.
+
+**Painel (`painel.py`, comando `painel`, gerado também pelo `autopilot`).** HTML único, sem servidor: artigos e leis mais cobrados com filtros (banca, anos, lei, disciplina, cargo, incluir sugestões), clique no artigo para ver as questões, série por ano, tabela de confiança medida (lê `avaliacao_artigos.json` e refaz o teste de concordância) e lista de cadernos que pedem atenção.
+
+---
+
+## 18. Segunda rodada: os defeitos que o painel mostrou (2026-11-07)
+
+Com 786 cadernos FGV e 155 da OAB, o painel mostrou três números abaixo do esperado: concordância do gabarito entre cargos 92,9% (45 cadernos discordantes), transcrição de artigo 89,5% e ~150 cadernos da OAB com alerta `[cruzada]`. Causas e correções:
+
+### Gabarito do cargo certo (`bancas/fgv.py`, `pipeline.py`)
+
+| Causa (caso real) | Correção |
+|---|---|
+| O pipeline parava no 1º PDF com seção "alta" (MPRJ: Técnico recebia o gabarito do Analista; EBSERH: Físicos recebia "Radioterapia" do PDF dos médicos) | avalia todos os PDFs; a nota do cargo vem antes de definitivo/preliminar |
+| Erro de digitação tolerante demais: "Elétrica" ≈ "Eletrônica" (CPRM) | Levenshtein ≤ 1 com o mesmo começo, ou mesmo radical de 7 letras ("Defensor"/"Defensoria") |
+| Palavra repetida contava uma vez: "Controle Externo - Controle Externo" empatava com "Ciências Jurídicas" (TCE-RR) | casamento palavra a palavra (multiconjunto) |
+| Pedaço comum a todas as seções decidia: "Professor de Educação Básica" (SEDUC-MT), "Técnico em Geociências" | só pedaço que distingue a seção vale como evidência (ideia do IDF) |
+| Título com metade das palavras fora da capa era aceito: "Procurador Municipal" para "PROFESSOR DE ARTES" só por "MUNICIPAL" da prefeitura (Canaã) | precisão mínima de 0,66 |
+| Turno em linha sozinha na capa ("MANHÃ") e no começo do título ("MANHÃ - AUDITOR", "TURNO: MANHÃ"); tipo só na capa ("PROVA TIPO 1"); cor entre parênteses ("(BRANCA)") | lidos; se o turno elimina todas as seções, é ignorado (TRF5: capa "TARDE", gabarito "Manhã") |
+| Cargo no começo do título ("Pediatria - Acesso Direto") | o começo do título também é testado |
+| Código da prova ("PROVA A101", TRF3) | decide, como o CNS106 |
+| **Impressão digital das respostas** | nas questões que o caderno compartilha com outros cargos (com gabarito definitivo), o gabarito candidato tem de acertar a resposta já conhecida: o de outra prova concorda ~20%, o certo ~100%. Abaixo de 50% com 8+ questões conhecidas, é vetado |
+
+### OAB (`scrape_oab.py`)
+
+| Causa | Correção |
+|---|---|
+| O "Questionário de percepção sobre a prova" do fim do caderno ("muito bom / bom / regular / ruim") virava as alternativas da última questão: a questão 80 de cada tipo ficava diferente e os tipos não se cruzavam (2 alertas `[cruzada]` em quase todo exame) | o texto é cortado no questionário |
+| Rodapé colado no texto ("serviços. TIPO 1 – BRANCA – Página 10") e número de página no fim ("interessados. 2"): muda de tipo para tipo e a mesma questão virava duas (11548, 11549, 14709, 13415: 13 a 40 alertas) | removidos; "art. 5" e "inc. 2" ficam (só corta número depois de palavra de 4+ letras) |
+| Gabarito que é só a tabela de correspondência (11545): lia só o tipo 1 | lê os quatro tipos (a OAB embaralha as questões, não as alternativas: mesma letra em 936 de 936) |
+
+### Artigo por transcrição (`enrich/alinhamento.py`)
+
+Com 799 questões de teste a regra caiu para 89,5%. A leitura dos erros mostrou o art. 1º ("Esta Lei dispõe sobre...") casando com a apresentação da lei no enunciado ("A Lei 14.133 dispõe sobre..."), não com o que se cobra: 4 de 9 certas. Sem o art. 1º: **92,0% em 137 questões** no `avaliar-artigos` (mediana 91,4% em metades sorteadas). Vários "erros" restantes são o artigo de outra lei também citada na questão (o teste só conhece os artigos citados explicitamente), então a precisão real é maior que a medida.
+
+### Pendentes (medidos, não corrigidos)
+
+- 51 questões FGV com "alternativas inválidas" (0,3%): alternativas desenhadas em vetor (símbolos, código) ou frações quebradas em linhas. Ficam `revisar`, fora do export padrão.
+- Cadernos sem camada de texto ("as questões cobrem só 0% das palavras"): PDF escaneado, precisa de OCR.
+
+### Resultado (cópia do banco, 12 concursos recoletados)
+
+| | Antes | Depois |
+|---|---|---|
+| Cadernos discordantes nos 12 concursos (EBSERH, MPRJ, Canaã, TCE-RR, CPRM, SEDUC-MT, CGE-SP, TRF3, residência, Cuiabá, OAB 11545/11550) | 45 | **0** |
+| Concordância geral entre cargos (alta) | 561/589 (95,2%) | 600/610 (**98,4%**); os 10 restantes são de concursos ainda não recoletados |
+| Alertas `[cruzada]` da OAB recoletada | 2 por caderno | **0** |
+| OAB 11545 tipos 2-4 / CGM Cuiabá | sem gabarito | com gabarito |
+| Artigo `ok` por transcrição | 89,5% | **92,0%** |
+| Releitura dos 773 cadernos do cache com a regra nova | — | só mudam os 14 vínculos errados (12 professores e nutricionista de Canaã com gabarito de outro cargo, TI do TCE-RR) e a Pediatria (estava com Psiquiatria da Infância) |
+
+Erro evitado no caminho: a 1ª versão do corte do questionário apagava as 80 questões de toda prova da OAB (a capa diz "Além deste caderno... e o questionário de percepção"); a regressão pegou, e o corte passou a valer só na última menção, na metade final do texto. Outro: a impressão digital como veto se alimentava de respostas erradas antigas (o Técnico do MPRJ tinha as do Analista); virou só desempate.
+
+### Aplicar no banco
+
+`python -m provas recoletar` relê do cache todos os concursos do banco (os mesmos tipos que já estão lá), refaz o enriquecimento e o mapa.
+
+---
+
+## 19. Revisão humana dos artigos (2026-11-07)
+
+`python -m provas revisar` abre `http://127.0.0.1:8765/revisao.html`, servida pelo mesmo servidor local do visualizador (`servidor.py`, rotas `/api/revisao/*`; código em `revisao.py` e `revisao_pagina.py`).
+
+- **Fila** com filtros (situação, status, fonte, lei, banca, ano, disciplina, cargo) e duas ordens: **aleatória** (semente fixa por navegador; é a que mede) e **mais cobrados primeiro**.
+- **Questão:** enunciado, texto de apoio, alternativas com a correta em destaque, citações achadas no texto, página do PDF com a questão destacada.
+- **Sugestões:** os artigos do mapa e os candidatos seguintes do BM25, cada um com o **texto vigente do artigo** (`norma_dispositivo`) e a fonte. Botões Certo / Errado, "acrescentar artigo que faltou" (com prévia do texto da lei) e "não cobra artigo de lei". Teclado: ↑↓ escolhe, C certo, X errado, T texto, P PDF, Enter salva e vai à próxima, → pula.
+- **Procurar o artigo certo na lei** (substitui o "acrescentar"; `revisao.buscar`, rota `/api/revisao/buscar`): procura nas leis da questão, numa lei escolhida ou em todas (~10 s na 1ª vez, para montar os índices; depois é instantâneo, pois ficam em memória). O texto da busca pode ser um trecho selecionado no enunciado ou numa alternativa (aparece o botão "Procurar na lei"), palavras digitadas, "art. 37" (o artigo vem primeiro) ou, vazio, a própria questão. A nota junta trecho transcrito (trincas iguais, peso 0,6) e vocabulário (BM25 normalizado pelo maior entre todas as leis). As palavras em comum ficam marcadas. "Ler artigo" abre o texto com ◀ ▶ para os artigos vizinhos (o certo costuma estar ao lado), a seção e o link do Planalto (`#artN`). "✓ É este" marca como certo. Não usa iframe do Planalto: o navegador não deixa ler uma página de outro site, e o texto já está no banco (`coletar-leis`).
+- **Onde fica:** `questao_artigo_revisao` (decisão, fonte e status que a sugestão tinha, se foi na ordem aleatória). `mapa.aplicar_revisoes` aplica em toda reconstrução do mapa: confirmado vira `ok` (`questao_artigo.revisado = 1`), negado sai, acrescentado entra com fonte `revisado`, "sem artigo" tira a questão do mapa. A recoleta não apaga revisão.
+- **Medição:** a página e o painel mostram a precisão de cada fonte segundo as revisões na ordem aleatória (a ordem escolhida por você enviesa para os casos duvidosos). Com ≥ 30 casos por fonte vira a medição mais confiável do projeto: é leitura humana, não só o teste com a citação apagada.
+
+### Texto de outra lei transcrito (`enrich/leis.py`)
+
+A revisão mostrou "art. 1.783-A — Estatuto da Pessoa com Deficiência": o art. 116 da Lei 13.146 manda o Código Civil "passar a vigorar acrescido" do art. 1.783-A e transcreve o texto entre aspas, que o divisor tomava como artigo da 13.146. Agora o trecho entre aspas (do “ até o ” (NR), ou até o artigo seguinte da própria lei se as aspas não fecham) fica de fora. Saem ~1.000 dispositivos de 27 leis (Crimes Hediondos transcrevia arts. 159, 213, 214... do CP; a Reforma Trabalhista é quase toda texto da CLT; o CPC transcreve o Código Eleitoral nas disposições finais), nenhum próprio da lei. Medição depois: transcrição `ok` 92,0% (138), BM25 no 1º 47,6% (era 47,2%).
+
+## 20. Aprender com as revisões: questões parecidas já rotuladas (2026-11-07)
+
+`enrich/vizinhos.py`, comando `python -m provas aprender`. Também roda dentro de `inferir-artigos`, de `autopilot` e de quem chama `_enriquecer`. Cada questão do mapa com artigo `ok` é um exemplo rotulado: citação explícita, transcrição confiável ou confirmação sua na página de revisão. Os rótulos que vieram do próprio kNN ficam de fora, para o sistema não se reforçar sozinho. Uma questão sem artigo `ok` recebe o artigo do vizinho mais parecido. A semelhança é o cosseno TF-IDF de palavras e pares de palavras, com as citações apagadas. Votam os 5 mais parecidos, e termos presentes em mais de 20% dos exemplos ficam fora. Funciona também nas questões que **não citam lei nenhuma**, que eram ~11,8 mil das ~20 mil jurídicas e que o resto do detector não alcança.
+
+- **Calibração automática a cada execução**, deixando um de fora: cada exemplo, com as citações apagadas, é previsto pelos outros. Para cada regra, o limiar é o menor valor da grade 0,20…0,90 com precisão ≥ 90%, limite inferior de Wilson ≥ 87% (margem, porque o limiar sai da mesma amostra) e ≥ 30 casos. Sem isso a regra não dá `ok`. Há dois grupos, cada um medido como roda de verdade:
+  - **com_lei**: a questão cita a lei. Os vizinhos ficam restritos a ela e o BM25 roda nas leis citadas.
+  - **sem_lei**: vizinhos de qualquer lei e BM25 na lei do vizinho. É mais difícil.
+
+  E duas regras: **concorda** (o vizinho e o BM25 põem o mesmo artigo em 1º, duas evidências independentes) e **forte** (similaridade alta sozinha). Fica tudo em `calibracao_vizinho`, e o painel mostra.
+- **Medido em 2026-11-07**, numa cópia do banco com 1.703 exemplos:
+
+  | Regra | Limiar | Precisão | Casos | Wilson |
+  |---|---|---|---|---|
+  | com_lei:concorda | 0,20 | 94,3% | 262 | 0,908 |
+  | com_lei:forte | 0,50 | 94,9% | 98 | 0,886 |
+  | sem_lei:concorda | 0,45 | 95,7% | 92 | 0,893 |
+  | sem_lei:forte | 0,55 | 95,7% | 92 | 0,893 |
+
+  Resultado: 162 questões ganharam artigo `ok` no mapa (15 delas sem lei citada) e 462 ganharam sugestão. Questões que já citam o artigo, mesmo como `revisar`, ficam de fora, como no mapa. Numa leitura minha de 20 casos sorteados entre os `ok`, 18 estavam certos. Os 2 erros eram de improbidade com similaridade ~0,20: a questão narra a conduta (arts. 10/11), mas pergunta a pena (art. 12) ou o foro (art. 17). No piloto, tirar as quase duplicatas (similaridade > 0,9) mudou pouco (concorda ≥ 0,2: 94,8% em 269), ou seja, não é só a mesma questão repetida em outra prova.
+- **No mapa** (fonte `inferido_vizinho`), o resultado entra só quando é `ok` e a questão não tem outro artigo `ok`. Nesse caso substitui as sugestões `revisar` dela.
+- **Na revisão**, a sugestão mostra "questão parecida já rotulada com este artigo (similaridade X%)" com um link que abre a vizinha, para comparar.
+- **Ciclo:** revisar → `aprender` → mais exemplos → mais cobertura. O limiar se recalibra sozinho. Leva ~2 min no banco inteiro.
+
+## 21. Lei provável, mapa por lei, peso dos mais cobrados e leis novas (2026-11-08)
+
+Medição de partida, no banco real: das 14.052 questões jurídicas, só 1.905 (13,6%) tinham artigo `ok` e 7.748 não tinham nada; 6.104 não citam lei nenhuma. E o ranking "por lei" só contava quem tinha artigo.
+
+- **Onde a lei aparece** (`normas.detectar`, tabela `questao_norma_papel`): para cada lei citada, guarda o lugar mais forte entre enunciado, apoio, correta, alternativa (sem gabarito) e distrator. Lei citada só numa alternativa errada costuma ser a pegadinha.
+- **Mapa por lei** (`mapa.mapa_de_leis`, tabela `questao_lei`, view `v_mapa_leis`; `ranking(por="norma")` e a tabela de leis do painel usam essa view). Contam as seguintes fontes:
+  - a lei citada no enunciado, no apoio ou na alternativa certa (`ok`);
+  - a lei citada só numa alternativa (`revisar`);
+  - a lei de um artigo do mapa;
+  - a lei provável `ok`, para quem não tem lei `ok`.
+
+  "Não cobra artigo de lei" tira a questão também daqui.
+- **Lei provável** (`enrich/lei_provavel.py`, tabela `questao_norma_inferida`): a mesma base de vizinhos de `vizinhos.py`, com rótulo = a lei das questões que citam exatamente uma (no enunciado, no apoio ou na certa). A calibração deixa um de fora e usa as mesmas metas (≥ 90%, Wilson ≥ 87%, ≥ 30 casos), registrando em `calibracao_lei_provavel`. A confiança é a **soma dos votos** (as similaridades dos 5 vizinhos que têm a lei), não a similaridade do melhor vizinho. Medido em 6.503 exemplos: votos ≥ 0,5 dá 91,1% em 1.905 casos (Wilson 0,898), enquanto similaridade ≥ 0,35 dava 90,9% em só 618. Isso leva 769 questões sem lei para o mapa, contra 102. A lei `ok` também entra na busca do artigo (`alinhamento.classificar_banco` procura nela, como sugestão). Roda antes da inferência, em `inferir-artigos`, `aprender` e `autopilot`.
+- **Peso dos artigos mais cobrados no BM25** (`alinhamento.PESO_PRIOR`): `nota = bm25/maior + 0,1·ln(1 + vezes)`. As vezes vêm só de citação `ok` e da revisão humana, nunca de inferência, para o sistema não se reforçar sozinho. Na avaliação e na calibração dos vizinhos, a própria questão não conta (`excluir`). Medido em 798 questões com a citação escondida: 1º lugar de 48,0% para 52,8% (peso 0,05: 50,5%; 0,2: 49,5%; 0,3: 44,1%).
+- **Leis sem texto** (2.523 questões citavam lei sem texto baixado):
+  - `coletar-leis` agora baixa a partir de 2 citações (era 5): +468 questões em leis federais.
+  - Os decretos-leis e leis antigas também são procurados com 4 dígitos (`del0025.htm`): DL 25/1937 e DL 200/1967 não baixavam.
+  - Lei com número fictício e sem ano ("Lei nº 123" do Município Alfa, 1.234, 1.111...) não é mais detectada como lei (`normas.NUMEROS_FICTICIOS`).
+  - Entraram o Código de Ética e Disciplina da OAB (página do Conselho Federal, sem os 2 artigos da resolução que o aprova) e o Regulamento Geral do Estatuto (PDF oficial; `_html_da_fonte` converte, sem cabeçalho e número de página). São 87 questões, quase todas do Exame da OAB.
+
+## 22. Revisão mais rápida e questão desatualizada (2026-11-08)
+
+- **Lote por artigo** (botão "Lote por artigo" ou "Lote" em cada sugestão; `revisao.artigos_pendentes`, `lote`, `decidir_um`): o texto da lei aparece uma vez e, abaixo, todas as questões do mapa com aquele artigo. Cada uma mostra o enunciado e a alternativa certa, com ✓/✗, e há o atalho "marcar as não decididas como certas". `decidir_um` mexe só naquele artigo da questão. Não vale como amostra para medir as fontes (`aleatoria = 0`).
+- **Desfazer** (botão ou Ctrl+Z; `revisao.desfazer`): cada gravação (individual ou em lote) guarda antes como a questão estava (`questao_artigo_revisao_historico`). Desfazer volta a última, quantas vezes quiser.
+- **Backup**: a cada gravação, `data/revisoes_backup.json` é regravado com todas as decisões. Há também `python -m provas exportar-revisoes [--arquivo x.json]` e `importar-revisoes x.json`, que pula questões que não existem mais e refaz o mapa.
+- **Questão possivelmente desatualizada** (etapa 5; `enrich/desatualizada.py`, tabela `questao_desatualizada`; roda no fim de `inferir-artigos`/`aprender`, em segundos). Para cada artigo `ok` do mapa, compara o ano da prova (a aplicação mais antiga) com o `ano_nota` dos dispositivos do artigo:
+  - **alterado**: algum dispositivo vigente tem redação ou inclusão posterior à prova. Grava quais mudaram e a lei mais recente.
+  - **revogado**: o artigo inteiro está revogado, depois da prova.
+
+  É um aviso, não um veredito: pode ter mudado um inciso que a questão nem cobra. A revisão mostra o aviso no topo da questão e tem o filtro "só com artigo alterado depois da prova"; o painel mostra quantas são. Na cópia do banco, 202 das 1.958 questões com artigo `ok` têm o artigo alterado depois da prova. Exemplo: o art. 800 da CLT, cobrado em 2013, foi reescrito pela Reforma Trabalhista (Lei 13.467/2017).
+
+## 23. Lei provável com a disciplina como segunda pista (2026-11-11)
+
+Das 14.052 questões jurídicas "sim" do banco real, 5.604 não tinham nem lei nem artigo. São quase todas de lei de verdade (Processo Civil, Civil, Penal, Administrativo...), só que sem citação e sem vizinhos parecidos o bastante para a regra de votos (≥ 0,5).
+
+A regra nova em `lei_provavel` é `disciplina` (`Disciplinas`, `concorda_disciplina`): a lei dos vizinhos é também a lei mais comum da disciplina da questão, e é ao menos metade das questões rotuladas da disciplina (`FRACAO_DISCIPLINA`). São duas pistas independentes.
+
+Experimento no banco real, deixando um de fora:
+
+| Regra | Precisão | Casos |
+|---|---|---|
+| Só a disciplina | 74–84% | — |
+| Só os vizinhos, votos ≥ 0,5 | 90,5% | 1.837 |
+| Vizinhos + disciplina, votos ≥ 0,1 | 91,5% | 1.293 |
+| Vizinhos + disciplina, votos ≥ 0,3 | 94,2% | 792 |
+
+A calibração da regra `disciplina` usa só os casos que a regra `votos` ainda não cobre, então o que ela acrescenta também fica medido. As duas regras ficam em `calibracao_lei_provavel`, e a coluna `regra` de `questao_norma_inferida` diz qual valeu.
+
+## 24. Mapa visual de uma lei (2026-11-11)
+
+`python -m provas lei [--norma cf:1988]` abre `http://127.0.0.1:8765/lei.html`, no mesmo servidor local da revisão. O código está em `lei_mapa.py` (API `/api/lei/*`) e `lei_pagina.py` (HTML).
+
+- **Mapa**: a lei dividida na sua estrutura (título > capítulo > seção, de `norma_dispositivo.secao`). Cada artigo é uma célula pintada pelo número de questões distintas que o cobram, em escala logarítmica de 5 tons.
+  - Artigo revogado aparece hachurado.
+  - Um ponto laranja indica questão com o artigo alterado depois da prova (`questao_desatualizada`).
+  - Cada seção mostra quantas questões a cobram e quantos dos seus artigos já caíram, e pode ser recolhida.
+  - "Fora do texto baixado" agrupa artigos citados que não estão na lei atual.
+- **Números do topo**: questões que cobram a lei (`v_mapa_leis`), quantas têm artigo identificado, artigos cobrados entre todos os da lei e artigos com questão desatualizada. Abaixo vêm os 15 artigos mais cobrados, com a barra de confiáveis e sugestões, e a lista de questões que cobram a lei sem artigo identificado.
+- **Filtros** (calculados no navegador sobre as linhas compactas de `estrutura`): banca, anos, cargo e "incluir sugestões". Por padrão só conta o que é `ok`.
+- **Painel do artigo**: o texto por dispositivo (a redação antiga riscada, com a nota "Redação dada pela...") e a navegação ◀ ▶, também pelas setas do teclado. Mostra ainda o link do Planalto e as questões que cobram o artigo. Cada questão traz banca, ano, cargo e concurso, o enunciado e a alternativa certa, a fonte e o status, o aviso de desatualizada e o link "Abrir na revisão" (`revisao.html?id=...`, que agora abre a questão pedida).
+- A URL guarda a lei e o artigo (`?norma=cf:1988&art=37`), dá para salvar como favorito. A revisão tem o botão "Mapa da lei".
+
+Medido na cópia do banco: a CF tem 276 artigos, 78 seções, 1.708 questões que a cobram, 419 com artigo e 130 artigos cobrados; a página carrega em menos de 1 s.
+
+### Só os quadrados e exportar imagem (2026-11-11)
+
+- **"Só os quadrados (Art. N + cor)"**: mostra o mapa sem os títulos de seção. São quadrados grandes com "Art. N" e o número de questões, na ordem da lei ou dos mais cobrados. **Todos os artigos aparecem**: o nunca cobrado fica com a cor de zero (não some, para não parecer que o art. 2 não existe). "Esconder os nunca cobrados" é opcional, e a escolha fica guardada no navegador.
+- **"Exportar imagem"**: desenha o mapa num `<canvas>` (sem biblioteca externa) e baixa como PNG ou copia para a área de transferência. A imagem usa os filtros da página (banca, anos, cargo, sugestões).
+  - Formatos: Instagram feed 4:5 (1080×1350), quadrado (1080×1080), stories/reels/TikTok 9:16 (1080×1920), vídeo 16:9 (1920×1080) e 4K (3840×2160).
+  - Opções: quais artigos (padrão: todos os da lei, na ordem da lei, com os nunca cobrados apagados e a legenda "nunca cobrado"; ou os 20/30/50 mais cobrados, ou só os já cobrados), a ordem, o tema escuro ou claro, mostrar o nº de questões e a posição (1º, 2º...), além de título, subtítulo e rodapé (o seu @) editáveis.
+  - O tamanho dos quadrados é o maior que cabe no formato. A letra é a mesma em todos e ajusta-se ao rótulo mais largo. Se os quadrados ficam pequenos demais, a página avisa.
+
+## 25. Banca Cebraspe (antigo Cespe) (2026-11-12)
+
+`provas/bancas/cebraspe.py`. Coleta com `python -m provas coletar cebraspe --concurso PF_25`, `buscar cebraspe --ano 2025` ou `autopilot cebraspe --anos 2024-2025`.
+
+- **Fonte:** a API pública que o próprio site usa, sem raspar HTML.
+  - Lista de concursos: `apis.cebraspe.org.br/cebraspe/eventos/tipo/concursos/fase/encerrado` e `em-andamento`. Em 11/2026 eram 428 encerrados, de 2014 a 2026.
+  - Arquivos de cada concurso: `eventos/<SLUG>`, com descrição e data de cada um.
+  - PDFs: `cdn.cebraspe.org.br/concursos/<SLUG>/arquivos/<arquivo>`.
+- **Classificação pela descrição:** "PROVA OBJETIVA…", "CADERNO DE PROVAS…" e "PROVA PREAMBULAR (OBJETIVA)" são provas. "GABARITO DEFINITIVO/PRELIMINAR…" são gabaritos. Discursiva, oral, curso de formação e padrão de resposta ficam de fora. As versões ampliada, adaptada e Braille também saem, porque repetem a prova comum.
+- **Prova ↔ gabarito pela descrição (`chave`, `parear`):** o gabarito repete o que vem depois do tipo ("CONHECIMENTOS ESPECÍFICOS – CARGO 1"). Na falta de chave igual, vale a única quase igual letra a letra (erro de digitação do site: "RÉ-REQUISITO"), ou a única contida na outra com uma palavra que distingue. Há dois casos de gabarito em partes, lidas juntas (`gabaritos_do_caderno`, um gancho novo do pipeline que a FGV e a OAB não usam):
+  - **prova única** com gabaritos de básicos + específicos (PC-DF 2019);
+  - **caderno "CARGO N"** com o gabarito de básicos "para os cargos 13 e 14" + "específicos – cargo 14". Aqui o gabarito escolhido é o que cita o número do cargo; o genérico ("nível superior, exceto cargo 1") só entra se nenhum o cita (TJ-AM 2019).
+- **Cada caderno é um "cargo" no banco:** "Conhecimentos Específicos – Cargo 1: Delegado de Polícia Federal", com o nome oficial vindo de `eventoCargos`. Os cadernos de básicos e de específicos do mesmo cargo são provas diferentes; se ficassem com o mesmo nome, o pipeline os trataria como versões um do outro.
+- **Dois formatos de caderno:**
+  - **Certo/Errado:** cada item vira uma questão com `{"C": "Certo", "E": "Errado"}` (`models.OPCOES_CERTO_ERRADO`). O comando ("Com base na Lei n.º 8.429/1992, julgue os itens a seguir."), com o texto e o caso que vêm antes dele, vai para o texto de apoio dos itens até o próximo comando.
+  - **Múltipla escolha A–E:** cabeçalho "QUESTÃO N" (procurador, juiz, auditor fiscal). Dos 159 cadernos da amostra, 52 eram assim.
+- **A leitura usa a posição das linhas (pymupdf):**
+  - O número do item fica na margem da coluna, a continuação tem recuo de ~18 pt, e o comando e os textos começam na margem (ou com recuo de parágrafo, ~29 pt).
+  - A margem de cada linha é a menor das vizinhas a até 120 pt, porque a coluna às vezes desloca no meio da página.
+  - Os itens são a **maior sequência n, n+1, n+2…** entre as linhas que começam com número na margem. Isso descarta os números de linha dos textos (1, 5, 10…) e aceita o caderno de específicos que começa no 51.
+  - Pedaços curtos de fórmula soltos à direita continuam o item.
+  - A etiqueta "<IPAAM164010A01E3478>" ao lado de "Questão N" é removida.
+- **Gabarito pela posição (`ler_respostas_pdf`):** a marca fica logo abaixo do número do item. Se o PDF perdeu uma marca (SEDUC-AL 2017, item 29), só aquele item fica sem resposta; pela ordem do texto o bloco inteiro de 20 se desalinharia. Também aceita marca com caractere grudado ("C\\"). A leitura pelo texto, em blocos ou em pares, fica de reserva. "X" é item anulado.
+- **Ajustes no resto do sistema:**
+  - `alternativas_validas` aceita C/E no banco, na auditoria e no dedupe.
+  - A numeração só precisa ser sequencial a partir do primeiro item; começar fora do 1 continua alerta para as outras bancas.
+  - "certo", "errado", "julgue" e "itens" viraram palavras vazias do BM25.
+- **Formatos de 2024–2025:**
+  - **"PROVA E GABARITO DEFINITIVO"** (AGSUS): o mesmo PDF é a prova e o gabarito, e cada item traz "B0703445 - CORRETO |" (ou "– CORRETO - ANULADO").
+  - **"PROVA OBJETIVA (P1) E GABARITO PRELIMINAR COM JUSTIFICATIVAS"** (PC-DF, CAESB): depois de cada item vem "JUSTIFICATIVA - Errado. ...", ou "||JUSTIFICATIVAS|| ||C|| - Correta." na múltipla escolha. A resposta sai daí; o texto da justificativa não vira apoio, mas o comando que vem depois dele vira. Esses PDFs são lidos na ordem de gravação, porque o item às vezes continua no topo da coluna da direita depois da coluna da esquerda da página seguinte. A checagem de cobertura do texto (`CadernoLido.texto_extra`) não se aplica a eles.
+  - **Tipos de caderno** ("Perfil 1 – Analista Técnico II - Tipo 3", SEBRAE): é o mesmo cargo com `caderno_tipo`, como na FGV. O pipeline lê um tipo e confere os outros.
+  - Versões **"(Sem Efeito)"** e de acessibilidade ficam de fora.
+  - Na múltipla escolha, o enunciado que começa com o artigo "A" ("A respeito de...") não é a alternativa A: ela é a última linha "A ..." antes da "B ...".
+  - A sequência de itens é estendida com o número seguinte quando ele aparece uma vez só, fora da ordem das colunas.
+- **Medido:**
+  - Em 3 amostras aleatórias de concursos de 2015 a 2026, 209 de 210 cadernos bateram item a item com o gabarito (o que sobrou tinha 1 marca ausente no próprio PDF).
+  - Busca completa de 2025 (`buscar cebraspe --ano 2025`, banco limpo): 50 concursos, **700 cadernos, 678 "ok" (96,9%)**, 22 em revisar, nenhum erro. São 32.419 questões (27.414 C/E e 5.005 A–E), 99,85% sem defeito, 96% com resposta e 3,5% anuladas.
+  - O que ficou em revisar é de uma questão por caderno: alternativa que é fórmula (não existe como texto no PDF), item sem resposta no gabarito, ou divergência entre tipos.
+  - A recoleta reconhece todas as questões, sem duplicar.
+
+## 26. Citar não é cobrar: artigo cobrado x contexto do caso (2026-11-12)
+
+O mapa contava como cobrado todo artigo citado no enunciado. Li 251 citações `ok` de enunciado, em duas amostras aleatórias (`avaliacao/funcao_citacao_a.csv` e `_b.csv`), e marquei à mão se a questão cobra aquele artigo. **Só 67,7% cobravam.** O resto era contexto:
+
+- **o crime do caso:** "Antônio foi denunciado pelo roubo (art. 157 do CP)… De acordo com o CPP, a decisão do juiz está…";
+- **a resposta em outro artigo:** "o art. 138 do CC dispõe que…", e a alternativa certa transcreve o art. 144;
+- **a lei apresentada:** "A Lei 10.257/2001 regulamenta os arts. 182 e 183 da CF…";
+- **a faixa:** "com base nos artigos 37 a 42 da CF" vira 6 artigos, e a resposta está em um.
+
+**`enrich/interpretacao.py`** dá a cada citação do enunciado e do apoio uma função: `cobrado`, `contexto` ou `faixa`.
+
+- **Sinais** (`sinais`, todos 0/1):
+  - **a favor de cobrado:**
+    - a citação está no comando da pergunta, ou num item I, II, III que o comando manda julgar;
+    - a alternativa certa cita o mesmo artigo, ou o número dele aparece na pergunta;
+    - a citação abre o enunciado;
+    - o artigo é o 1º no BM25 da questão (sem as citações) ou da alternativa certa.
+  - **contra:**
+    - **tipificação:** "crime de furto (", "tipificado no", "incurso nas penas do", quando a pergunta não fala do crime. Se o comando diz "o crime", ou a resposta repete o nome do crime ("tráfico privilegiado"), o artigo é o cobrado;
+    - o comando pergunta por outra lei;
+    - a alternativa certa transcreve outro artigo da mesma lei (≥ 4 trincas e ≥ 50%);
+    - a citação está no meio de um caso narrado ("foi denunciado", "ajuizou"…) ou entre parênteses;
+    - o artigo fica fora dos 10 mais parecidos com a pergunta.
+- **Modelo:** regressão logística em Python puro (`_ajustar`, sem dependência nova), com pesos em `enrich/modelo_funcao.json`. O limiar é escolhido por **validação cruzada em 10 partes**: cada citação é prevista por um modelo que não a viu. A régua é a mesma das outras regras `ok`: precisão ≥ 90%, limite de Wilson ≥ 0,87, ≥ 30 casos. O comando `calibrar-funcao` refaz tudo; basta acrescentar linhas aos CSVs de `avaliacao/`.
+- **Medido (validação cruzada, 251 citações):** acima do limiar 0,686, **92,8% são cobradas de fato** (Wilson 0,876, 153 casos), e **90% das cobradas continuam `ok`**. Antes era 67,7%. Antes do modelo, as regras escritas à mão davam 90,7% na amostra usada para escrevê-las, mas só 80% na amostra nova. Por isso o modelo é medido sempre em dados que ele não viu.
+- **Faixa:** só o artigo que o vocabulário da questão aponta (BM25 só entre os artigos da faixa) fica `cobrado`.
+- **No resto do sistema:**
+  - **Mapa:** `citado_contexto` e `citado_faixa` entram como `revisar`.
+  - **Inferência:** a questão passa pela inferência de artigo (transcrição, BM25, questões parecidas) como se não citasse artigo. A transcrição que reencontra o próprio artigo de contexto (ele está transcrito no enunciado) não vira `ok`.
+  - **Lei:** citada só como contexto (todas as citações dela são contexto, e ela não aparece no comando nem na alternativa certa) vira `citada_contexto` (`revisar`) no mapa por lei. Ela também sai da busca de artigo e dos rótulos da lei provável.
+  - **Gabaritos internos:** o gabarito de `avaliar-artigos` e o peso dos mais cobrados (`carregar_prior`) só usam citações cobradas.
+  - **Revisão:** a página mostra "só contexto" em cada citação, com o motivo.
+- **Pergunta pela INCORRETA** (`alinhamento.texto_verdadeiro`, testado e **desligado**): em "assinale a incorreta" ou "exceto", a alternativa certa é a frase falsa, e a ideia era buscar o artigo nas outras alternativas, que são as verdadeiras. Medido: 1º lugar do BM25 52,6% → 52,5%. Só 10 das 833 questões de teste pedem a incorreta, pouco para concluir. Fica desligado (`USAR_POLARIDADE`) até haver mais exemplos.
+- **No banco real (cópia, 2026-11-12):**
+  - Das 1.238 citações de enunciado/apoio, 685 ficaram `cobrado`, 460 `contexto` e 93 `faixa`. Entre os motivos de contexto: tipificação 164, caso narrado 128, texto do artigo distante da pergunta 148, resposta em outro artigo 10.
+  - No mapa, `citado:ok` caiu de 1.223 para 766 linhas: 407 viraram `citado_contexto` e 92 `citado_faixa`. Ao todo, as questões com artigo `ok` passaram de 3.533 para 3.290. Saiu do mapa o que, pela medição, era em grande parte contexto; o mapa diminuiu e ficou mais confiável.
+  - Das questões com citação de contexto, 8 ganharam um artigo `ok` pela inferência e 204 ganharam sugestão para revisão. O artigo que de fato cobram costuma não estar transcrito, e aí só a revisão (ou mais rótulos para as questões parecidas) resolve.
+  - 267 leis foram citadas só como contexto e saíram do "ok" no mapa por lei (questões com lei `ok`: 13.165 → 12.937).
+
+## 27. Expansão dos artigos e reordenação aprendida (2026-11-12)
+
+O ponto fraco era achar o artigo quando a questão não o cita: o BM25 acertava o 1º lugar em 62,9% e punha o certo entre os 10 primeiros em 87,3%. Isso foi medido nas 569 questões que citam o artigo **cobrado** (seção 26), com a citação apagada. É a mesma tarefa da competição COLIEE (artigos do Código Civil japonês para questões do exame da ordem), e lá a receita sem rede neural é BM25 seguido de uma reordenação aprendida. **`enrich/reranker.py`** faz isso em duas partes:
+
+- **Expansão dos artigos (`Expansao`):** cada artigo ganha um segundo campo BM25 com as palavras das questões já rotuladas com ele. São as questões `ok` no mapa, tirando as que vieram das questões parecidas e as do próprio reordenador, para o sistema não se reforçar sozinho. Na medição, as palavras da própria questão saem do campo. Sozinha, somada ao BM25, a expansão piora (1º lugar 57,6%). Dentro do reordenador ela ajuda: sem ela, o 1º lugar cai de 72,2% para 71,4% e o `ok` cai de 245 para 214 casos. O ganho deve crescer com as revisões.
+- **Reordenação (`Contexto.candidatos`, `ajustar`):** a regressão logística (Newton/IRLS em Python puro, sem dependência nova) recebe os 20 primeiros do BM25 e os 10 primeiros da expansão, com 12 sinais:
+  - as notas do BM25 e da expansão;
+  - quantas vezes o artigo já foi cobrado;
+  - a transcrição no enunciado e na alternativa certa;
+  - **em quantas alternativas o artigo fica entre os 3 primeiros** (os distratores costumam ser o mesmo artigo alterado);
+  - os votos das questões parecidas;
+  - o nome do artigo (rubrica) na questão.
+- **`ok`:** o 1º lugar vira `ok` quando a probabilidade passa do limiar. A validação cruzada (5 partes por questão) é **repetida com 3 divisões**, e vale o limiar mais exigente entre elas. Perto de 90% a escolha oscilava de 0,75 a 0,85 conforme a divisão.
+- **Reprodutibilidade:** os empates (artigos de leis diferentes com a mesma nota, somas em ordem de conjunto) dependiam da semente de hash do Python. Agora a ordem é fixa, e o mesmo banco dá o mesmo resultado.
+- **Modelo por banco:** o modelo é refeito a cada `inferir-artigos` e fica gravado no próprio banco (`calibracao_reranker`). Banco sem calibração usa só o BM25.
+- **Na inferência (`alinhamento._com_reordenacao`):** a transcrição `ok` continua em 1º (91% medido). Depois entram os 3 primeiros do reordenador (`inferido_rerank`) e, por fim, as outras transcrições como sugestão.
+- **Medido (validação cruzada, 569 questões):**
+  - **1º lugar 62,9% → 72,5%**, top 3 78,7% → 83,9%, top 10 87,3% → 91,6%;
+  - `ok` acima do limiar 0,773: **90,9%** em 297 de 569 (Wilson 0,871).
+- **No banco real (cópia):**
+  - **questões com artigo `ok`: 3.265 → 4.991 (+53%)**, sendo 2.255 do reordenador;
+  - as questões parecidas passaram a cobrir menos (722 → 191), porque o reordenador chega antes a muitas delas;
+  - questões com lei `ok`: 12.921 → 13.007.
+- **Cuidado:** a medição usa questões que citam o artigo (com a citação apagada). As que não citam podem ser mais difíceis. O painel mede a fonte "reordenador" pelas suas revisões; revisar algumas questões `inferido_rerank` confirma a precisão de verdade.
+
+## 28. App web (Vite) para explorar o mapa (2026-11-13)
+
+Em `web/` há um app em React + TypeScript (Vite). O backend é o mesmo servidor Python (`provas/servidor.py`), que
+ganhou a API de leitura `provas/dados_api.py` (`/api/dados/*`).
+
+- **Filtros (lateral, guardados na URL):** banca, anos (vários), prova (busca por nome, órgão ou cargo, mostrando o
+  quanto de cada prova já tem artigo), cargo dentro da prova, lei e disciplina. "Incluir sugestões" soma o que ainda é
+  `revisar`. Sem essa opção, só conta o que é `ok`.
+- **Números do recorte:** questões, jurídicas, com lei, com artigo e artigos diferentes.
+- **Abas:**
+  - **artigos mais cobrados:** com o nome do artigo (rubrica), o nº de provas, os anos e a parte de sugestões;
+  - **leis:** inclui as questões sem artigo;
+  - **disciplinas:** um clique filtra pela disciplina;
+  - **questões:** todas as do recorte, paginadas.
+- **Detalhe de artigo ou lei:** o texto do artigo (com o link do Planalto e do mapa da lei), as questões por ano e
+  as questões do recorte. Cada questão abre numa janela com o enunciado, o gabarito marcado, os artigos ligados (com a
+  fonte e se é confiável) e as citações que são só contexto. De lá, "Revisar" abre a página de revisão.
+- **Comando:** `python -m provas app` serve a API e o app compilado (`web/dist`) na porta 8765. Para desenvolver,
+  `npm run dev` (porta 5173) repassa as rotas para o servidor Python.
+- **Desempenho (banco com 69 mil questões):** lista de provas 0,4 s, artigos 1 s, resumo 2 s. A cobertura de cada
+  prova é contada direto nas tabelas, porque pelas views levava 5 s.
+- **Testes:** `tests/test_dados_api.py`, com um banco pequeno, verifica o recorte por prova, a busca pelo cargo,
+  as questões de um artigo e a evolução por ano.
+
+## 29. Tirar do mapa as disciplinas que não são de lei (2026-11-13)
+
+Na aba **Disciplinas** do app, cada disciplina mostra quanto dela é de legislação: questões jurídicas ("sim") ou com lei/artigo `ok`. O botão **Remover** tira a disciplina inteira do mapa (`provas/exclusoes.py`).
+
+- **Nada é apagado.** As questões vão para `questao_removida` com o motivo "disciplina: <nome>", o mesmo mecanismo do visualizador. Elas somem do mapa, do app, da revisão e do `exportar`. **Restaurar** devolve só essas; uma remoção manual feita antes continua.
+- **A exclusão vale para o futuro.** Ela fica em `disciplina_excluida` e é reaplicada no fim de `inferir-artigos` e de cada coleta. As questões novas da disciplina também saem.
+- **Proteção (ligada por padrão):** a questão de legislação da disciplina fica. Isso foi medido no banco: as 162 questões "com lei" de Raciocínio Lógico são quase todas de lei mal classificadas ("De acordo com a Lei 14.133…", "À luz da Constituição…"). A classificação de disciplina erra, e sem a proteção elas se perderiam. A confirmação mostra quantas saem e quantas ficam, e dá para desligar a proteção.
+- **Exemplo (cópia do banco):** remover Medicina tira 4.160 questões e mantém 153 de legislação (Lei do SUS etc.). O total cai de 69.239 para 65.079.
+- **API:** `GET /api/dados/previa_exclusao?disciplina=`, `POST /api/dados/disciplina {nome, acao: excluir|restaurar, proteger}`. Testes em `tests/test_exclusoes.py`.
+
+## 30. Leitura de PDF mais fiel, sem LLM (2026-12-12)
+
+Medido contra os 849 cadernos FGV (≤120 páginas) e as provas da OAB já baixadas: nenhum caderno piorou; 11 FGV e 4 OAB melhoraram.
+
+| Defeito | Causa | Correção |
+|---|---|---|
+| Caderno só com específicas (começa na questão 41) lia 0 questões | o leitor exigia a sequência começando em 1 | `_inicios_das_questoes`: tenta outros números iniciais, vale a maior sequência (≥3). O número **impresso** é preservado (casa com o gabarito) |
+| "Questão 17 – texto" e "40 A Norma…" na mesma linha | o número não ficava sozinho | `_desgrudar_numeros`: separa o número só quando é o próximo da sequência e alternativas vêm depois |
+| Questão 11 antes da 9 / questão perdida | bloco com geometria absurda (matriz do PDF) e número de questão em coluna errada | `_blocos_da_pagina` recalcula o bbox pelas linhas normais; número que precede enunciado de largura total fica na coluna 0 |
+| OAB 2010.2 lia 5 de 100 | o código da questão ("A00130") era cortado como cabeçalho, junto com o número | assinatura de cabeçalho precisa de ≥3 letras |
+| Fórmulas viravam "( , ) = 1 − −" | fonte sem mapa para Unicode: o byte de controle era apagado em `limpar` sem aviso | `glifos_perdidos` conta antes de limpar; a questão vai para `revisar` com motivo `simbolos` |
+| `θ`, `≤`, `±`, `Ω`, `µ` apareciam como U+F0xx | fonte Symbol/Wingdings | `core/simbolos.py` traduz (tabela padrão da Symbol); o que sobra sem tradução também marca `simbolos`. `Banco.decodificar_simbolos()` corrige as já gravadas (177 questões) |
+| Página inteira ilegível (OAB `13415`: 56 de 80) | fonte sem mapa: nenhuma lib de PDF recupera as letras | `core/ocr.py`: só essa página vai para o Tesseract (idioma `por`; o RapidOCR perde espaços e acentos). Detector por densidade de palavras + proporção alfanumérica (0 falsos positivos em 2.787 páginas, incluindo gabaritos e folhas de rascunho). Sem Tesseract, nada muda |
+
+Fica por fazer: recorte visual das questões com fórmula/figura (Cebraspe não extrai figuras), lacunas de numeração e nota de confiança por questão.
+
+## 31. Mesa de conferência: novo front end e API `/api/conf/*` (2026-12-12)
+
+O front (`web/`) foi refeito como ferramenta de verificação, não de exploração. Padrões de página: Painel = dashboard,
+Conferir = split pane, Cadernos = lista/índice, Mapa = analítico (a tela anterior, reestilizada). Rotas no hash, o recorte
+(filtros e questão aberta) fica no endereço.
+
+- **`provas/conferencia.py`**: `opcoes`, `resumo` (cache 60 s), `cadernos`, `questoes` (uma linha por questão; junções só
+  quando algum filtro pede; lista ordenada em cache por 5 min), `questao` (texto, alternativas, imagens, `sinais`
+  de problema com nível erro/aviso/info, `edicao` para o editor) e `conferir` (POST). `invalidar()` roda em todo POST.
+- **Tabela `conferencia`** (`questao_id`, `estado` ok|erro, `tipo`, `nota`, `conferida_em`) + índices; criada por `garantir`.
+  Os tipos de erro: enunciado, alternativas, gabarito, figura, cargo, outro.
+- **Fila padrão do Conferir**: leitor = revisar e conferência = pendente. "Está certa" (V) avança; tudo tem desfazer.
+- Correção, remoção e restauração reaproveitam `/api/corrigir`, `/api/remover`, `/api/restaurar`.
+- A página do PDF vem de `/api/localizar` + `/api/pagina` (retângulo destacado). Revisão de artigos e mapa das leis
+  seguem como páginas Python (`/revisao.html`, `/lei.html`), linkadas no menu; não foram portadas.
+- Testes: `tests/test_conferencia.py`.
+
+Conferência humana na exportação (2026-12-13): `exportar` inclui as questões que você marcou como certas (mesmo com
+`qa_status = revisar` ou caderno com alerta) e deixa de fora as marcadas com erro, a não ser com `--incluir-revisar`.
+Cada registro ganhou o campo `conferida` (ok | erro | null). O `qa_status` automático não é alterado. O mapa de artigos (views `v_mapa_*`,
+`dados_api`, `lei_mapa`, `revisao`) trata questão com erro marcado como removida: ela sai das contagens até ser conferida como certa.
+As views foram recriadas no banco real; a tabela `conferencia` agora é criada junto com `questao_removida`.
+
+### Remoção em massa por filtro (Conferir)
+
+O Conferir tem o filtro **Disciplina** (a classificada em `questao.disciplina_id`; "Sem disciplina" pega as 10 mil ainda
+sem) e, com algum filtro que restrinja (disciplina, banca, concurso, caderno, motivo, busca...), o botão **Remover as N**.
+`POST /api/conf/remover_filtro {filtros, esperadas, motivo, restaurar}` grava em `questao_removida` todas as questões que o
+filtro mostra (nada é apagado). `esperadas` é a contagem que o usuário viu: se mudou, responde 409 e não remove. Sem filtro
+que restrinja responde 422 (não remove o banco inteiro). O aviso traz "Desfazer", e `Mais filtros › Removidas › Só as
+removidas` com o botão **Restaurar as N** devolve depois. Remover sai da lista, do mapa e da exportação, também as que
+estavam conferidas como certas.
+
+### Conferir: PDF fixo ao lado, gabarito e zoom
+
+Em telas largas o detalhe tem duas colunas independentes: o texto lido (rola; com zoom de 80% a 240%, teclas `+`, `-`, `0`,
+lembrado em localStorage) e o painel do PDF (fica parado; rola só por dentro). O painel alterna **Prova** (imagem da página
+com a questão destacada, também com zoom) e **Gabarito** (tecla `T`): o PDF do gabarito do caderno num `<iframe>` já na
+página da seção usada (`/api/pdf?cad=..&tipo=gabarito`, `/api/localizar?cad=..&n=..&tipo=gabarito`, ver
+`pagina.pagina_do_gabarito`). Abaixo de 1280 px a divisão vira abas (Como foi lido / PDF).

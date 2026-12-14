@@ -77,34 +77,38 @@ def coletar_lote(adapter, db, data_dir, n, politica=None, anos=None, aleatorio=F
     resumos = []
     for i, ref in enumerate(escolhidos, 1):
         log(f"\n[{adapter.id}] ({i}/{len(escolhidos)}) {ref.slug}")
-        try:
-            res = coletar(adapter, ref.slug, db, data_dir, politica, cliente, log)
-        except Exception as exc:       # um concurso quebrado não derruba o lote
-            log(f"  [erro   ] {type(exc).__name__}: {exc}")
-            resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "erro",
-                                          detalhe=f"{type(exc).__name__}: {exc}"))
-            continue
-        r = ResumoConcurso(adapter.id, ref.slug, ref.nome, "coletado" if res else "vazio", cadernos=len(res))
-        if not res:     # sem prova objetiva publicada ainda, ou o adapter não reconheceu os documentos
-            r.detalhe = "NENHUM caderno coletado"
-        for x in res:
-            if x.erro:
-                r.falhas += 1
-                r.alertas.append(f"{x.cargo}: {x.erro}")
-            elif x.relatorio.status == "ok":
-                r.ok += 1
-            else:
-                r.revisar += 1
-                if x.relatorio.alertas:
-                    r.alertas.append(f"{x.cargo} t{x.tipo}: {x.relatorio.alertas[0]}")
-            if x.relatorio:
-                r.questoes += x.relatorio.lidas
+        r = coletar_e_resumir(adapter, ref, db, data_dir, politica, cliente, log)
         linha = db.con.execute("SELECT ano FROM concurso WHERE id=?",
                                (f"{adapter.id}:{ref.slug}",)).fetchone()
-        if anos and linha and linha["ano"] and linha["ano"] not in anos:
+        if r.status != "erro" and anos and linha and linha["ano"] and linha["ano"] not in anos:
             r.detalhe = f"ano real {linha['ano']} fora do filtro"
         resumos.append(r)
     return resumos
+
+
+def coletar_e_resumir(adapter, ref, db, data_dir, politica, cliente, log=print):
+    """Coleta um concurso e devolve o resumo; um concurso quebrado não derruba o lote."""
+    try:
+        res = coletar(adapter, ref.slug, db, data_dir, politica, cliente, log)
+    except Exception as exc:
+        log(f"  [erro   ] {type(exc).__name__}: {exc}")
+        return ResumoConcurso(adapter.id, ref.slug, ref.nome, "erro", detalhe=f"{type(exc).__name__}: {exc}")
+    r = ResumoConcurso(adapter.id, ref.slug, ref.nome, "coletado" if res else "vazio", cadernos=len(res))
+    if not res:     # sem prova objetiva publicada ainda, ou o adapter não reconheceu os documentos
+        r.detalhe = "NENHUM caderno coletado"
+    for x in res:
+        if x.erro:
+            r.falhas += 1
+            r.alertas.append(f"{x.cargo}: {x.erro}")
+        elif x.relatorio.status == "ok":
+            r.ok += 1
+        else:
+            r.revisar += 1
+            if x.relatorio.alertas:
+                r.alertas.append(f"{x.cargo} t{x.tipo}: {x.relatorio.alertas[0]}")
+        if x.relatorio:
+            r.questoes += x.relatorio.lidas
+    return r
 
 
 def imprimir_relatorio(resumos, log=print):
@@ -115,7 +119,8 @@ def imprimir_relatorio(resumos, log=print):
         log("Nenhum concurso coletado (todos já estavam no banco? use --refazer).")
         return
     for r in resumos:
-        marca = {"coletado": "ok" if not (r.revisar or r.falhas) else "!!", "erro": "XX", "vazio": "--"}.get(r.status, "--")
+        marca = {"coletado": "ok" if not (r.revisar or r.falhas) else "!!", "erro": "XX", "vazio": "--",
+                 "pulado": "==", "listado": ".."}.get(r.status, "--")
         log(f"[{marca}] {r.banca}:{r.slug:18} cadernos={r.cadernos:3} ok={r.ok:3} revisar={r.revisar:3} "
             f"falhas={r.falhas:2} questões lidas={r.questoes:5} {r.detalhe}")
         for a in r.alertas[:3]:
@@ -132,7 +137,7 @@ def imprimir_relatorio(resumos, log=print):
     for r in resumos:
         por_banca.setdefault(r.banca, []).append(r)
     for banca, lista in por_banca.items():
-        if len(lista) >= 3 and all(r.cadernos == 0 for r in lista):
+        if len(lista) >= 3 and all(r.cadernos == 0 and r.status != "listado" for r in lista):
             log(f"ATENÇÃO: nenhum caderno coletado em {len(lista)} concursos de '{banca}': provável "
                 "problema no adapter (listar_documentos/classificação), não nos concursos.")
     log("Cadernos em 'revisar' ficam fora do export padrão (use exportar --incluir-revisar).")

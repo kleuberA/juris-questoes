@@ -5,7 +5,8 @@ from datetime import date
 from pathlib import Path
 
 from ..core.http import Cliente
-from ..core.models import CARGO_UNICO, Concurso, GabaritoItem, QuestaoLida
+from ..core.instituicao import derivar
+from ..core.models import CARGO_UNICO, Concurso, GabaritoItem, QuestaoLida, VinculoGabarito
 
 TIPOS_DOC = {"edital", "prova_objetiva", "prova_outra", "gabarito_prelim", "gabarito_def", "outro"}
 
@@ -15,6 +16,7 @@ class ConcursoRef:
     slug: str
     nome: str
     url: str
+    nome_completo: str | None = None     # nome oficial, quando a fonte informa (API do Cebraspe)
 
 
 @dataclass
@@ -38,11 +40,13 @@ class CadernoLido:
     data: date | None = None
     nivel: str | None = None
     alertas: list[str] = field(default_factory=list)   # problemas de leitura que o adapter já sabe
+    texto_extra: bool = False       # o PDF tem texto que não é questão (justificativas): não comparar a cobertura
 
 
 class BancaAdapter(ABC):
     id: str
     nome: str
+    busca_por_ano = True             # participa de `buscar --ano` (todos os concursos aplicados no ano)
 
     @abstractmethod
     def listar_concursos(self, cliente: Cliente) -> list[ConcursoRef]: ...
@@ -63,9 +67,23 @@ class BancaAdapter(ABC):
                      ) -> dict[int, GabaritoItem]:
         """Gabarito do caderno `doc` a partir dos PDFs de gabarito (já em ordem de preferência)."""
 
+    def gabaritos_do_caderno(self, doc: Documento, gabaritos: list[Documento]) -> list[list[Documento]]:
+        """Quais PDFs de gabarito tentar para o caderno `doc`, em grupos lidos juntos (um gabarito dividido em
+        partes, como "conhecimentos básicos" + "específicos" de um caderno único). Padrão: todos, um a um; o
+        pipeline escolhe pela nota do vínculo. Bancas que sabem casar pela descrição restringem aqui."""
+        return [[g] for g in gabaritos]
+
+    def vincular_gabarito(self, doc: Documento, cargo: str, textos: list[tuple[Documento, Path]]
+                          ) -> VinculoGabarito | None:
+        """Como ler_gabarito, mas dizendo qual seção foi usada e com que segurança. Bancas cujo gabarito
+        não se divide por cargo (OAB) ficam com este padrão: confiança média, sem título."""
+        respostas = self.ler_gabarito(doc, cargo, textos)
+        return VinculoGabarito(respostas, confianca="media") if respostas else None
+
     def montar_concurso(self, ref: ConcursoRef) -> Concurso:
+        orgao, esfera = derivar(self.id, ref.slug, ref.nome, ref.nome_completo)
         return Concurso(id=f"{self.id}:{ref.slug}", banca_id=self.id, slug=ref.slug,
-                        nome=ref.nome, url_pagina=ref.url)
+                        nome=ref.nome, url_pagina=ref.url, orgao=orgao, esfera=esfera)
 
 
 def cargo_ou_unico(doc):

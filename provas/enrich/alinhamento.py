@@ -1,0 +1,359 @@
+"""Artigo provável de uma questão que cita a norma mas não o artigo (etapa 2 do detector de artigos).
+
+Compara a questão com o texto das normas que ela cita (norma_dispositivo, ver enrich/leis.py):
+
+  literal_enunciado  o enunciado transcreve um dispositivo (sequências de 3 palavras de conteúdo em comum).
+                     Dá `ok` com transcrição longa: medido 46/47 certas (ARQUITETURA.md, seção 15).
+                     Também dá `ok` quando a transcrição (>= 4 trincas) e o BM25 apontam o mesmo artigo. Nunca
+                     para o art. 1º, que casa com a apresentação da lei. As duas regras juntas: 92,0% em 137
+                     questões de teste (ARQUITETURA.md, seções 17 e 18).
+  literal_correta    a alternativa correta transcreve um dispositivo. Sempre `revisar`: medido ~70% de acerto
+                     (a alternativa certa costuma parafrasear um artigo vizinho do cobrado).
+  bm25      ranking dos artigos das normas citadas pelo vocabulário (texto + rubrica + seção). Sempre
+            `revisar`: é sugestão para quem revisa e candidato para as etapas seguintes (embeddings, reranking).
+
+Avaliação (`avaliar`, comando `avaliar-artigos`): nas questões que CITAM o artigo, a citação é apagada do texto
+e mede-se se o método a recupera. É a mesma ideia do teste de regressão: um número que qualquer mudança pode
+conferir. Os limiares de `ok` vêm dessa medição (ver ARQUITETURA.md, seção 15).
+"""
+import math
+import re
+import sqlite3
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from .normas import REGEX_ARTIGO, mencoes_de_normas
+
+VERSAO = 1
+LIMIAR_LITERAL = 0.5           # sobreposição mínima (fração das trincas do lado menor) para `ok`
+TRINCAS_OK = 6                 # e pelo menos tantas trincas em comum: com 3-4, frase comum casa por acaso
+TRINCAS_CONFIRMADA = 4         # transcrição mais curta vale se o BM25 escolhe o mesmo artigo (duas evidências)
+MIN_TRINCAS = 3                # mínimo para sugerir (revisar)
+PESO_RUBRICA = 3               # o nome do artigo ("Roubo") vale por 3 ocorrências no BM25
+PESO_PRIOR = 0.1               # quanto vale ser artigo muito cobrado: nota = bm25/maior + 0,1 * ln(1 + vezes).
+                               # Medido 2026-11-08: 1º lugar 48,0% -> 52,8% (798 questões; 0,05: 50,5%; 0,2: 49,5%)
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS questao_artigo_inferido (
+  questao_id TEXT NOT NULL REFERENCES questao(id) ON DELETE CASCADE,
+  rank INTEGER NOT NULL,
+  norma_id TEXT NOT NULL, artigo TEXT NOT NULL,
+  metodo TEXT NOT NULL,               -- literal_enunciado | literal_correta | bm25
+  score REAL NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('ok','revisar')),
+  evidencia TEXT,                     -- trecho do dispositivo que casou (literal) ou rubrica (bm25)
+  versao INTEGER NOT NULL,
+  PRIMARY KEY (questao_id, rank)
+);
+"""
+
+_VAZIAS = """a o e é de da do das dos em no na nos nas um uma uns umas que se ou por para com sem ao aos à às
+pelo pela pelos pelas sua seu suas seus como mais mas não ser são ter tem foi será este esta esse essa isso
+aquele aquela lhe lhes já quando onde qual quais sobre entre até também art artigo lei caput inciso parágrafo
+único alínea assinale afirmativa afirmativas correta incorreta opção alternativa seguir acordo termos
+considerando caso situação hipotética respeito analise certo errado julgue item itens seguir seguintes
+subsequentes próximos""".split()
+
+
+def _sem_acento(s):
+    return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")
+
+
+VAZIAS = {_sem_acento(w) for w in _VAZIAS}
+
+
+def palavras(texto):
+    """Palavras de conteúdo, sem acento, cortadas em 7 letras (radical grosseiro: 'falsificados' ~ 'falsifica')."""
+    return [w[:7] for w in re.findall(r"[a-z]+", _sem_acento(texto or "")) if len(w) > 2 and w not in VAZIAS]
+
+
+def trincas(ws):
+    return {tuple(ws[i:i + 3]) for i in range(len(ws) - 2)}
+
+
+def esconder_citacoes(texto):
+    """Apaga "art. 5º" e os nomes de normas (para avaliar sem dar a resposta ao método)."""
+    t = REGEX_ARTIGO.sub(" ", texto or "")
+    for m in reversed(mencoes_de_normas(t)):
+        t = t[:m.inicio] + " " + t[m.fim:]
+    return t
+
+
+@dataclass
+class Sugestao:
+    norma_id: str
+    artigo: str
+    metodo: str
+    score: float
+    evidencia: str | None = None
+    trincas: int = 0
+    confirmada: bool = False     # o BM25 escolheu o mesmo artigo em 1º lugar
+    aprovado: bool = False       # rerank: a probabilidade passou do limiar medido (enrich/reranker.py)
+
+    @property
+    def status(self):
+        if self.metodo == "rerank":
+            return "ok" if self.aprovado else "revisar"
+        if self.metodo != "literal_enunciado" or self.artigo == "1":
+            return "revisar"    # art. 1º ("Esta Lei dispõe sobre...") casa com a apresentação da lei no enunciado,
+                                # não com o que se cobra: 4 de 9 certas na medição de 2026-11-07
+        forte = self.score >= LIMIAR_LITERAL and self.trincas >= TRINCAS_OK
+        return "ok" if forte or (self.confirmada and self.trincas >= TRINCAS_CONFIRMADA) else "revisar"
+
+
+class Indice:
+    """Texto das normas em memória: trincas por dispositivo (literal) e BM25 por artigo."""
+
+    def __init__(self, con, normas=None, k1=1.2, b=0.75):
+        filtro = f"WHERE norma_id IN ({','.join('?' * len(normas))})" if normas else ""
+        self.unidades = defaultdict(list)                     # norma -> [(artigo, trincas, texto)]
+        self.por_trinca = defaultdict(lambda: defaultdict(list))
+        docs = defaultdict(lambda: defaultdict(list))          # norma -> artigo -> palavras
+        self.rubrica = {}
+        vistos = set()
+        for nid, art, texto, rubrica, secao in con.execute(
+                f"SELECT norma_id, artigo, texto, rubrica, secao FROM norma_dispositivo {filtro} "
+                "ORDER BY norma_id, seq",
+                list(normas or ())):
+            ws = palavras(texto)
+            k = len(self.unidades[nid])
+            sh = trincas(ws)
+            self.unidades[nid].append((art, sh, texto))
+            for s in sh:
+                self.por_trinca[nid][s].append(k)
+            docs[nid][art] += ws
+            if (nid, art) not in vistos:            # rubrica e seção entram uma vez por artigo
+                vistos.add((nid, art))
+                docs[nid][art] += palavras(rubrica) * PESO_RUBRICA + palavras(secao)
+                if rubrica:
+                    self.rubrica[(nid, art)] = rubrica
+        self.prior = carregar_prior(con)
+        self.bm25 = {}
+        for nid, arts in docs.items():
+            nomes = list(arts)
+            tf = [Counter(arts[a]) for a in nomes]
+            tam = [len(arts[a]) for a in nomes]
+            media = sum(tam) / max(len(tam), 1)
+            df = Counter(w for t in tf for w in t)
+            n = len(nomes)
+            idf = {w: math.log(1 + (n - d + 0.5) / (d + 0.5)) for w, d in df.items()}
+            self.bm25[nid] = (nomes, tf, tam, media, idf)
+        self.k1, self.b = k1, b
+
+    @property
+    def normas(self):
+        return set(self.unidades)
+
+    def literal(self, texto, normas, fonte="enunciado"):
+        """Melhor dispositivo transcrito no texto: Sugestao ou None."""
+        qsh = trincas(palavras(texto))
+        if len(qsh) < MIN_TRINCAS:
+            return None
+        melhor, chave = None, (0, 0)
+        for nid in sorted(normas & self.normas):          # ordem fixa: empate não depende do hash do Python
+            hits = Counter(k for s in qsh for k in self.por_trinca[nid].get(s, ()))
+            for k, h in hits.items():
+                if h < MIN_TRINCAS:
+                    continue
+                art, ush, txt = self.unidades[nid][k]
+                score = h / min(len(qsh), len(ush))
+                if (score, h) > chave:
+                    melhor = Sugestao(nid, art, f"literal_{fonte}", round(score, 3), txt[:200], h)
+                    chave = (score, h)
+        return melhor
+
+    def ranking(self, texto, normas, n=5, excluir=()):
+        """Artigos por BM25 com o peso de quantas vezes cada um já foi cobrado (`excluir`: rótulos que não
+        contam no peso, para a avaliação não usar a resposta da própria questão)."""
+        q = sorted(set(palavras(texto)))       # soma sempre na mesma ordem (resultado reprodutível)
+        out = []
+        for nid in sorted(normas & self.normas):
+            nomes, tf, tam, media, idf = self.bm25[nid]
+            for i, t in enumerate(tf):
+                s = 0.0
+                for w in q:
+                    f = t.get(w)
+                    if f:
+                        s += idf[w] * f * (self.k1 + 1) / (f + self.k1 * (1 - self.b + self.b * tam[i] / media))
+                if s:
+                    out.append(Sugestao(nid, nomes[i], "bm25", s, self.rubrica.get((nid, nomes[i]))))
+        topo = max((x.score for x in out), default=0) or 1
+        for x in out:
+            vezes = self.prior.get((x.norma_id, x.artigo), 0) - ((x.norma_id, x.artigo) in excluir)
+            x.score = round(x.score / topo + PESO_PRIOR * math.log1p(max(vezes, 0)), 3)
+        out.sort(key=lambda x: (-x.score, x.norma_id, x.artigo))
+        return out[:n]
+
+
+def _so_cobrado(con):
+    """Filtro SQL (sobre `questao_dispositivo d`) que tira a citação que é só contexto do caso (interpretacao.py);
+    vazio se a interpretação ainda não rodou neste banco."""
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_dispositivo_funcao'").fetchone():
+        return ""
+    return ("AND NOT EXISTS (SELECT 1 FROM questao_dispositivo_funcao f WHERE f.questao_id = d.questao_id "
+            "AND f.seq = d.seq AND f.funcao != 'cobrado')")
+
+
+def carregar_prior(con):
+    """Quantas questões cobram cada artigo, pelo que é certo: citação explícita `ok` (no enunciado ou na
+    alternativa certa) e o que você confirmou na revisão. Não usa inferência, para não se reforçar sozinho."""
+    prior = Counter()
+    try:
+        for n, a, k in con.execute(f"""SELECT norma_id, artigo, COUNT(DISTINCT questao_id) FROM questao_dispositivo d
+                                       WHERE status='ok' AND artigo IS NOT NULL AND norma_id IS NOT NULL
+                                       AND papel IN ('enunciado','correta') {_so_cobrado(con)} GROUP BY 1, 2"""):
+            prior[(n, a)] += k
+        for n, a, k in con.execute("""SELECT norma_id, artigo, COUNT(*) FROM questao_artigo_revisao r
+                                      WHERE decisao='certo' AND NOT EXISTS (SELECT 1 FROM questao_dispositivo d
+                                      WHERE d.questao_id=r.questao_id AND d.norma_id=r.norma_id AND d.artigo=r.artigo
+                                      AND d.status='ok') GROUP BY 1, 2"""):
+            prior[(n, a)] += k
+    except sqlite3.OperationalError:        # banco sem as etapas: sem peso
+        pass
+    return prior
+
+
+def confirmar(literal, ranking):
+    """Marca a transcrição que o BM25 também põe em 1º lugar (dois métodos independentes concordando)."""
+    if literal and ranking and (literal.norma_id, literal.artigo) == (ranking[0].norma_id, ranking[0].artigo):
+        literal.confirmada = True
+    return literal
+
+
+def inferir(indice, enunciado, correta, normas, n=3):
+    """Sugestões de artigo para uma questão: a melhor transcrição (se houver) e o top-n do BM25."""
+    sugestoes = []
+    rank = indice.ranking(f"{enunciado} {correta}", normas, n)
+    for s in (confirmar(indice.literal(enunciado, normas), rank), indice.literal(correta, normas, "correta")):
+        if s and not any((x.norma_id, x.artigo) == (s.norma_id, s.artigo) for x in sugestoes):
+            sugestoes.append(s)
+    for s in rank:
+        if not any((x.norma_id, x.artigo) == (s.norma_id, s.artigo) for x in sugestoes):
+            sugestoes.append(s)
+    return sugestoes[:n + 2]
+
+
+def texto_verdadeiro(enunciado, alts, correta, polaridade=None):
+    """O texto que diz o que a lei diz: a alternativa certa; mas, se a questão pede a INCORRETA ("exceto", "não
+    corresponde"), a certa é a frase falsa e as verdadeiras são as outras."""
+    from .interpretacao import negativa
+    polaridade = USAR_POLARIDADE if polaridade is None else polaridade
+    if correta is None:
+        return ""
+    if polaridade and len(alts) > 2 and negativa(enunciado):
+        return " ".join(t for o, t in sorted(alts.items()) if o != correta)
+    return alts.get(correta, "")
+
+
+USAR_POLARIDADE = False       # medido 2026-11-12: 1º lugar 52,6% -> 52,5% (só 10 das 833 questões de teste pedem a
+                              # incorreta: sem ganho medido, fica desligado até haver mais exemplos)
+
+
+def _carregar(con, polaridade=None):
+    alts = defaultdict(dict)
+    for q, o, t in con.execute("SELECT questao_id, ordem, texto FROM alternativa"):
+        alts[q][o] = t
+    quest = {r[0]: (r[1], texto_verdadeiro(r[1], alts[r[0]], r[2], polaridade))
+             for r in con.execute("SELECT id, enunciado, alt_correta_ordem FROM questao")}
+    normas_q = defaultdict(set)
+    for q, n in con.execute("SELECT questao_id, norma_id FROM questao_norma"):
+        normas_q[q].add(n)
+    return quest, normas_q
+
+
+def classificar_banco(caminho_db, log=print):
+    """Sugere o artigo das questões que citam norma com texto baixado mas não citam (ok) o artigo."""
+    con = sqlite3.connect(str(caminho_db))
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript(ESQUEMA)
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='norma_dispositivo'").fetchone():
+        con.close()
+        return {"sem_texto_de_lei": 1}
+    indice = Indice(con)
+    quest, normas_q = _carregar(con)
+    from .lei_provavel import normas_inferidas
+    for q, ns in normas_inferidas(con).items():      # quem não cita lei: procura na lei provável (medida)
+        normas_q.setdefault(q, set()).update(ns)
+    from .interpretacao import normas_de_contexto, questoes_com_cobrado
+    com_artigo = questoes_com_cobrado(con)      # citação que é só contexto do caso não conta (interpretacao.py)
+    for q, ns in normas_de_contexto(con).items():    # lei citada só como contexto: procura nas outras
+        if normas_q.get(q, set()) - ns:
+            normas_q[q] = normas_q[q] - ns
+    from . import reranker
+    modelo_rr = reranker.modelo(con)
+    ctx = reranker.Contexto(con, indice) if modelo_rr else None
+    con.execute("DELETE FROM questao_artigo_inferido")
+    contagem = Counter()
+    for q, (enun, correta) in quest.items():
+        normas = normas_q.get(q, set()) & indice.normas
+        if not normas or q in com_artigo:
+            continue
+        sugestoes = inferir(indice, enun, correta, normas)
+        if ctx is not None:
+            sugestoes = _com_reordenacao(ctx, q, normas, modelo_rr, sugestoes)
+            contagem["questoes_com_rerank_ok"] += any(s.metodo == "rerank" and s.status == "ok" for s in sugestoes)
+        con.executemany("INSERT INTO questao_artigo_inferido VALUES (?,?,?,?,?,?,?,?,?)",
+                        [(q, k, s.norma_id, s.artigo, s.metodo, s.score, s.status, s.evidencia, VERSAO)
+                         for k, s in enumerate(sugestoes)])
+        contagem["questoes_com_sugestao"] += bool(sugestoes)
+        contagem["questoes_com_artigo_literal_ok"] += any(s.status == "ok" for s in sugestoes)
+    con.commit()
+    con.close()
+    return dict(contagem)
+
+
+def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
+    """A transcrição `ok` continua em 1º (91% medido); depois vêm os 3 primeiros do reordenador (o 1º é `ok` se a
+    probabilidade passa do limiar medido) e as outras transcrições como sugestão."""
+    from .reranker import reordenar
+    lista = reordenar(ctx, q, normas, modelo)[:n]
+    limiar = modelo.get("limiar")
+    rr = [Sugestao(l[0], l[1], "rerank", round(p, 3), ctx.indice.rubrica.get(l),
+                   aprovado=(i == 0 and limiar is not None and p >= limiar)) for i, (l, p) in enumerate(lista)]
+    lit_ok = [s for s in sugestoes if s.status == "ok"]
+    resto = [s for s in sugestoes if s.metodo.startswith("literal") and s.status != "ok"]
+    saida = []
+    for s in lit_ok + rr + resto:
+        if not any((x.norma_id, x.artigo) == (s.norma_id, s.artigo) for x in saida):
+            saida.append(s)
+    return saida
+
+
+def avaliar(caminho_db, log=print, destino=None):
+    """Esconde as citações explícitas e mede quanto cada método recupera. Devolve as métricas e, com
+    `destino`, grava-as em JSON (o painel mostra a confiança medida a partir dele)."""
+    con = sqlite3.connect(str(caminho_db))
+    indice = Indice(con)
+    quest, normas_q = _carregar(con)
+    ouro = defaultdict(set)
+    for q, n, a in con.execute(f"""SELECT d.questao_id, d.norma_id, d.artigo FROM questao_dispositivo d
+                                   WHERE d.status='ok' AND d.artigo IS NOT NULL AND d.papel IN ('enunciado','correta')
+                                   {_so_cobrado(con)}"""):
+        if n in indice.normas:              # só o que é cobrado: citação de contexto não é gabarito
+            ouro[q].add((n, a))
+    con.close()
+    lit = {"previsoes": 0, "acertos": 0}
+    pos = []
+    for q, gold in ouro.items():
+        enun, correta = (esconder_citacoes(t) for t in quest[q])
+        normas = normas_q[q] & indice.normas
+        rank = indice.ranking(f"{enun} {correta}", normas, 10, excluir=gold)
+        s = confirmar(indice.literal(enun, normas), rank)
+        if s and s.status == "ok":
+            lit["previsoes"] += 1
+            lit["acertos"] += (s.norma_id, s.artigo) in gold
+        pos.append(next((i for i, s in enumerate(rank) if (s.norma_id, s.artigo) in gold), None))
+    n = len(pos) or 1
+    m = {"questoes_avaliadas": len(pos),
+         "literal_ok_previsoes": lit["previsoes"],
+         "literal_ok_precisao": round(lit["acertos"] / max(lit["previsoes"], 1), 3),
+         **{f"bm25_top{k}": round(sum(p is not None and p < k for p in pos) / n, 3) for k in (1, 3, 5, 10)}}
+    for k, v in m.items():
+        log(f"  {k:24} {v}")
+    if destino:
+        import json
+        from datetime import date
+        Path(destino).write_text(json.dumps({**m, "medido_em": date.today().isoformat()}, indent=1), encoding="utf-8")
+    return m

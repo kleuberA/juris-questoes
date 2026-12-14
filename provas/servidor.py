@@ -9,7 +9,7 @@ Escuta só em 127.0.0.1; os POSTs exigem JSON (o navegador não os envia de outr
 import json
 import sqlite3
 
-from . import correcao
+from . import conferencia, correcao, dados_api, lei_mapa, pagina, revisao
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS questao_removida (
   questao_id TEXT PRIMARY KEY REFERENCES questao(id) ON DELETE CASCADE,
   motivo TEXT NOT NULL DEFAULT '', removida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS conferencia (
+  questao_id TEXT PRIMARY KEY REFERENCES questao(id) ON DELETE CASCADE,
+  estado TEXT NOT NULL, tipo TEXT NOT NULL DEFAULT '', nota TEXT NOT NULL DEFAULT '',
+  conferida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -25,11 +30,13 @@ def garantir_tabela(caminho_db):
     con = sqlite3.connect(str(caminho_db))
     con.executescript(ESQUEMA)
     correcao.garantir_tabela(con)
+    revisao.garantir(con)
+    conferencia.garantir(con)
     con.commit()
     con.close()
 
 
-def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
+def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
     caminho_db, raiz = Path(caminho_db), str(Path(raiz).resolve())
     garantir_tabela(caminho_db)
     hosts = {f"127.0.0.1:{porta}", f"localhost:{porta}"}
@@ -75,9 +82,98 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
                     return self._json(correcao.corrigidas(con))
                 finally:
                     con.close()
+            if self.path.split("?")[0] in ("/api/localizar", "/api/pagina", "/api/pdf"):
+                return self._pdf()
+            if self.path.split("?")[0] == "/api/conf/imagem":
+                from urllib.parse import parse_qs, urlparse
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                arq = conferencia.caminho_da_imagem(caminho_db.parent, q.get("arquivo", ""))
+                if arq is None:
+                    return self._json({"erro": "imagem não encontrada"}, 404)
+                tipo = "image/png" if arq.suffix.lower() == ".png" else "image/jpeg"
+                return self._bytes(arq.read_bytes(), tipo)
+            if self.path.startswith("/api/conf/"):
+                from urllib.parse import parse_qs, urlparse
+                url = urlparse(self.path)
+                con = abrir()
+                try:
+                    return self._json(*conferencia.api_get(con, url.path, {k: v[0] for k, v in parse_qs(url.query).items()},
+                                                           caminho_db.parent))
+                finally:
+                    con.close()
+            if self.path.split("?")[0] == "/revisao.html":
+                from .revisao_pagina import HTML
+                # sem cache: a página muda com o código, e a versão velha no navegador escondia a nova
+                return self._bytes(HTML.encode("utf-8"), "text/html; charset=utf-8", "no-store")
+            if self.path.split("?")[0] == "/lei.html":
+                from .lei_pagina import HTML as HTML_LEI
+                return self._bytes(HTML_LEI.encode("utf-8"), "text/html; charset=utf-8", "no-store")
+            if self.path.startswith(("/api/revisao/", "/api/lei/", "/api/dados/")):
+                from urllib.parse import parse_qs, urlparse
+                url = urlparse(self.path)
+                modulo = (revisao if url.path.startswith("/api/revisao/") else
+                          dados_api if url.path.startswith("/api/dados/") else lei_mapa)
+                con = abrir()
+                try:
+                    return self._json(*modulo.api_get(con, url.path, {k: v[0] for k, v in parse_qs(url.query).items()}))
+                finally:
+                    con.close()
             return super().do_GET()
 
+        def _pdf(self):
+            """Página da questão no PDF em cache (ver provas/pagina.py)."""
+            import pymupdf
+            from urllib.parse import parse_qs, urlparse
+            url = urlparse(self.path)
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            try:
+                cad = int(q.get("cad", ""))
+            except ValueError:
+                return self._json({"erro": "cad inválido"}, 400)
+            con = abrir()
+            try:
+                gab = q.get("tipo") == "gabarito"
+                caminho = pagina.pdf_local(con, cad, caminho_db.parent, gabarito=gab)
+                if caminho is None:
+                    return self._json({"erro": ("PDF do gabarito" if gab else "PDF deste caderno")
+                                       + " não está no cache local"}, 404)
+                if url.path == "/api/pdf":
+                    return self._bytes(caminho.read_bytes(), "application/pdf")
+                with pymupdf.open(str(caminho)) as doc:
+                    if url.path == "/api/localizar" and gab:
+                        secao = con.execute("SELECT gabarito_secao FROM caderno WHERE id = ?", (cad,)).fetchone()[0]
+                        return self._json({"pagina": pagina.pagina_do_gabarito(doc, secao), "total": len(doc), "rect": None})
+                    if url.path == "/api/localizar":
+                        n = int(q.get("n", "0") or 0)
+                        return self._json(pagina.localizar(doc, n, *pagina.dados_da_questao(con, cad, n)))
+                    hl = [float(x) for x in q["hl"].split(",")] if q.get("hl") else None
+                    return self._bytes(pagina.png_da_pagina(doc, int(q.get("pg", "0") or 0),
+                                                            hl if hl and len(hl) == 4 else None), "image/png")
+            except (ValueError, RuntimeError) as exc:
+                return self._json({"erro": f"{type(exc).__name__}: {exc}"}, 422)
+            finally:
+                con.close()
+
+        def _bytes(self, corpo, tipo, cache="max-age=3600"):
+            self.send_response(200)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Disposition", "inline")      # abre no navegador, não baixa
+            self.send_header("Content-Length", str(len(corpo)))
+            self.send_header("Cache-Control", cache)
+            self.end_headers()
+            self.wfile.write(corpo)
+
         def do_POST(self):
+            try:
+                self._post()
+            except sqlite3.OperationalError as exc:
+                # outro programa (recoleta, enriquecimento) está gravando no banco: avisa em vez de derrubar a conexão
+                ocupado = "locked" in str(exc) or "busy" in str(exc)
+                self._json({"erro": "O banco está ocupado com outra gravação (uma coleta em andamento?). "
+                                    "Tente de novo em instantes." if ocupado else f"erro no banco: {exc}"},
+                           503 if ocupado else 500)
+
+        def _post(self):
             if not self._host_ok():
                 return self._json({"erro": "host inválido"}, 403)
             if "application/json" not in (self.headers.get("Content-Type") or ""):
@@ -88,6 +184,25 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
             except (ValueError, TypeError):
                 return self._json({"erro": "JSON inválido"}, 400)
             rota = self.path.split("?")[0]
+            conferencia.invalidar()          # qualquer gravação pode mudar as listas em memória
+            if rota.startswith("/api/conf/"):
+                con = abrir()
+                try:
+                    return self._json(*conferencia.api_post(con, rota, corpo))
+                finally:
+                    con.close()
+            if rota.startswith("/api/dados/"):
+                con = abrir()
+                try:
+                    return self._json(*dados_api.api_post(con, rota, corpo))
+                finally:
+                    con.close()
+            if rota.startswith("/api/revisao/"):
+                con = abrir()
+                try:
+                    return self._json(*revisao.api_post(con, caminho_db, rota, corpo))
+                finally:
+                    con.close()
             if rota in ("/api/corrigir", "/api/reverter"):
                 return self._corrigir(rota, corpo)
             if rota not in ("/api/remover", "/api/restaurar"):
@@ -134,7 +249,7 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True):
         import threading
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return srv
-    print(f"Visualizador em http://127.0.0.1:{porta}/visualizador.html  (Ctrl+C para parar)")
+    print(aviso or f"Visualizador em http://127.0.0.1:{porta}/visualizador.html  (Ctrl+C para parar)")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

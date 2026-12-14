@@ -22,6 +22,7 @@ class Politica:
     tipo: str | None = None          # força um tipo específico
     cargos: tuple = ()               # filtro por trecho do nome; vazio = todos
     gabarito: str = "definitivo"     # 'definitivo' (cai para preliminar, marcado) | 'preliminar'
+    ano: int | None = None           # só cadernos aplicados neste ano (os sem data passam)
 
 
 @dataclass
@@ -108,11 +109,100 @@ def gabarito_compativel(gab, questoes):
     return erradas <= len(questoes) * 0.05
 
 
+ORDEM_CONFIANCA = {"alta": 2, "media": 1, "baixa": 0}
+MINIMO_CONHECIDAS = 8       # questões com resposta já conhecida (de outros cargos) para o veto valer
+CONCORDANCIA_MINIMA = 0.5   # gabarito de outro cargo concorda ~20-25% por acaso; o certo, ~100%
+FAIXA_NOTA = 0.1            # notas tão próximas são o mesmo cargo com outra grafia
+
+
+def concordancia(respostas, questoes, conhecidas):
+    """(iguais, comparadas): nas questões deste caderno cuja resposta certa já é conhecida (de cadernos de
+    outros cargos com gabarito definitivo), quantas o gabarito candidato acerta. É a "impressão digital"
+    do gabarito: um gabarito de outro cargo ou de outra prova concorda só por acaso."""
+    iguais = comparadas = 0
+    for q in questoes:
+        certo, item = conhecidas.get(q.numero), respostas.get(q.numero)
+        if certo is None or item is None or not item.letra or item.letra not in q.alternativas:
+            continue
+        comparadas += 1
+        iguais += normalizar(q.alternativas[item.letra]) == certo
+    return iguais, comparadas
+
+
+def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=None, log=print, conhecidas=None):
+    """((respostas, situação, url, vínculo), alertas) do melhor gabarito do caderno entre TODOS os PDFs da
+    aplicação (nunca o primeiro que serve: o PDF dos médicos tem "Radioterapia" e o certo para o caderno de
+    Físicos era o da área assistencial). Vence, nesta ordem: compatível com as questões, nota do cargo,
+    vínculo mais seguro, definitivo e, no empate, quem concorda com as respostas já conhecidas. Seção que
+    contradiz a capa nunca é usada; discordar das respostas conhecidas vira alerta (para revisar)."""
+    falhas = set() if falhas is None else falhas
+    conhecidas = conhecidas or {}
+    opcoes, recusas = [], []
+    grupos = (adapter.gabaritos_do_caderno(doc, gabaritos) if hasattr(adapter, "gabaritos_do_caderno")
+              else [[g] for g in gabaritos])
+    for grupo in grupos:
+        g = grupo[0]
+        try:
+            v = adapter.vincular_gabarito(doc, doc.cargo or CARGO_UNICO, [(x, pdf_gabarito(x)) for x in grupo])
+        except Exception as exc:    # link morto/PDF ilegível: tenta o próximo gabarito
+            if g.url not in falhas:
+                falhas.add(g.url)
+                log(f"  [aviso  ] gabarito indisponível ({type(exc).__name__}): {g.url}")
+            continue
+        if v is None:
+            continue
+        if not v.respostas:
+            recusas.append((g, v))
+            continue
+        iguais, comparadas = concordancia(v.respostas, questoes, conhecidas)
+        taxa = iguais / comparadas if comparadas else None
+        if comparadas >= MINIMO_CONHECIDAS and taxa < CONCORDANCIA_MINIMA:
+            # só aviso: as respostas guardadas podem ter vindo de um vínculo errado antigo (MPRJ: o Técnico tinha
+            # as do Analista), e vetar por elas perpetuaria o erro. A nota do cargo manda; isto só desempata.
+            v.motivo = (f"a seção '{v.rotulo}' acerta só {iguais} de {comparadas} questões cuja resposta já estava "
+                        "no banco por outros cargos")
+        compativel = gabarito_compativel(v.respostas, questoes)
+        chave = (ORDEM_CONFIANCA[v.confianca], g.tipo_doc == "gabarito_def", taxa if taxa is not None else 0.5,
+                 v.nota or 0)
+        opcoes.append((compativel, v.nota or 0, chave, (v.respostas, _situacao(g), g.url, v)))
+    alertas = []
+    if opcoes:
+        # notas a menos de 0,1 da melhor são o mesmo cargo escrito de outro jeito ("ACUPUNTURA" no preliminar,
+        # "Grupo - Acupuntura" no definitivo): entre elas decide confiança, definitivo e concordância
+        compativeis = [o for o in opcoes if o[0]] or opcoes
+        melhor_nota = max(o[1] for o in compativeis)
+        *_, escolha = max((o for o in compativeis if o[1] >= melhor_nota - FAIXA_NOTA), key=lambda o: o[2])
+        v = escolha[3]
+        if v.motivo:
+            alertas.append(f"gabarito: {v.motivo}")
+        elif v.confianca == "baixa" and v.n_cargos > 1:
+            alertas.append(f"gabarito: seção '{v.rotulo}' escolhida com nota baixa ({v.nota})")
+        return escolha, alertas
+    for g, v in sorted(recusas, key=lambda r: not r[1].conflito)[:1]:
+        alertas.append(f"gabarito: {v.motivo} ({g.url.rsplit('/', 1)[-1]})")
+    return ({}, None, None, None), alertas
+
+
+def cargo_oficial(vinculo, cargo):
+    """Nome do cargo como a banca escreve no gabarito ("Analista Judiciário - Assistente Social") quando
+    o vínculo é seguro; o nome da página é às vezes o slug do arquivo ("analista-judiciario-...-ns-a02")."""
+    if not (vinculo and vinculo.respostas and vinculo.rotulo) or vinculo.confianca == "baixa":
+        return None
+    if re.fullmatch(r"[a-z0-9\-]+", cargo or ""):
+        return vinculo.rotulo       # nome da página é o slug do arquivo: qualquer título seguro é melhor
+    if set(normalizar(vinculo.rotulo).split()) < set(normalizar(cargo or "").split()):
+        return None     # seção comum a várias especialidades: o nome da página é mais específico
+    # gabarito de um cargo só: o título pode ser o nome do exame ("CFC - Exame de Suficiência")
+    return vinculo.rotulo if vinculo.confianca == "alta" and vinculo.n_cargos > 1 else None
+
+
 def selecionar(docs, politica):
     """{(cargo, fase): cadernos candidatos} já na ordem de tentativa."""
     grupos = {}
     for d in docs:
         if d.tipo_doc != "prova_objetiva" or d.fase not in politica.fases:
+            continue
+        if politica.ano and d.data and d.data.year != politica.ano:
             continue
         cargo = d.cargo or CARGO_UNICO
         if politica.cargos and not any(normalizar(c) in normalizar(cargo) for c in politica.cargos):
@@ -176,23 +266,10 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                 for q in lido.questoes:
                     q.imagens = [f"{rel_img}/{n}" for n in q.imagens]
 
-                gab, situacao, url_gab = {}, None, None
-                for g in gabaritos_da_aplicacao(gabaritos, doc):
-                    try:
-                        lido_gab = adapter.ler_gabarito(doc, doc.cargo or CARGO_UNICO,
-                                                        [(g, pdf_gabarito(g))])
-                    except Exception as exc:    # link morto/PDF ilegível: tenta o próximo gabarito
-                        if g.url not in gab_falhas:
-                            gab_falhas.add(g.url)
-                            log(f"  [aviso  ] gabarito indisponível ({type(exc).__name__}): {g.url}")
-                        continue
-                    if not lido_gab:
-                        continue
-                    if not gab:     # guarda o 1º que leu, mesmo incompatível, para o QA acusar
-                        gab, situacao, url_gab = lido_gab, _situacao(g), g.url
-                    if gabarito_compativel(lido_gab, lido.questoes):
-                        gab, situacao, url_gab = lido_gab, _situacao(g), g.url
-                        break
+                escolha, alertas_gab = escolher_gabarito(
+                    adapter, doc, lido.questoes, gabaritos_da_aplicacao(gabaritos, doc), pdf_gabarito,
+                    gab_falhas, log, db.respostas_conhecidas(lido.questoes, doc.url))
+                gab, situacao, url_gab, vinculo = escolha
                 data = lido.data or doc.data
                 if data:
                     anos.add(data.year)
@@ -201,14 +278,22 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     nivel=lido.nivel or doc.nivel, fase=fase, tipo=doc.caderno_tipo,
                     data_aplicacao=data, n_questoes_esperado=lido.n_esperado,
                     url_gabarito=url_gab, gabarito_situacao=situacao,
-                    extrator_versao=f"{VERSAO_EXTRATOR}-{adapter.id}")
+                    extrator_versao=f"{VERSAO_EXTRATOR}-{adapter.id}",
+                    gabarito_secao=vinculo.rotulo if vinculo else None,
+                    gabarito_nota=vinculo.nota if vinculo else None,
+                    gabarito_vinculo=vinculo.confianca if vinculo and vinculo.respostas else None,
+                    cargo_oficial=cargo_oficial(vinculo, cargo), capa=doc.capa)
                 rel = db.importar_caderno(caderno, lido.questoes, gab,
-                                          [*lido.alertas, *_alertas_de_fidelidade(caminho_pdf, lido.questoes)])
+                                          [*lido.alertas, *alertas_gab,
+                                           *([] if lido.texto_extra else
+                                             _alertas_de_fidelidade(caminho_pdf, lido.questoes))])
                 resultados.append(Resultado(cargo, doc.caderno_tipo, rel))
                 alerta = f" | {len(rel.alertas)} alerta(s): {rel.alertas[0]}" if rel.alertas else ""
+                secao = (f" [seção '{vinculo.rotulo[:50]}', {vinculo.confianca}]"
+                         if vinculo and vinculo.respostas and vinculo.rotulo else "")
                 log(f"  [{rel.status:7}] {cargo} tipo {doc.caderno_tipo}: {rel.lidas} questões "
                     f"({rel.novas} novas, {rel.reaproveitadas} já existiam, {rel.fundidas} por similaridade), "
-                    f"gabarito {situacao or 'AUSENTE'}{alerta}")
+                    f"gabarito {situacao or 'AUSENTE'}{secao}{alerta}")
         except Exception as exc:    # um cargo ruim não derruba o concurso inteiro
             resultados.append(Resultado(cargo, None, erro=f"{type(exc).__name__}: {exc}"))
             log(f"  [erro   ] {cargo}: {type(exc).__name__}: {exc}")
@@ -217,9 +302,12 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
         concurso.ano = min(anos)
         db.upsert_concurso(concurso)
 
+    db.completar_metadados(concurso.id)     # ano/nível que faltam, pela capa das provas
+
     for v in db.verificar_cruzado(concurso.id):
         div = f", divergências {v['divergentes']}" if v["divergentes"] else ""
         log(f"  [cruzada] {v['cargo']}: tipos {v['tipos']} -> {v['comuns']} questões em comum{div}")
+    db.limpar_orfas()       # leituras antigas que esta coleta substituiu
     for r in resultados:    # a verificação pode ter curado (ou acusado) cadernos
         if r.relatorio:
             linha = db.con.execute("SELECT qa_status, qa_alertas FROM caderno WHERE id=?",

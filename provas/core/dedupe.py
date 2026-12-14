@@ -85,5 +85,6 @@ def mapear_alternativas(novas, guardadas):
 def defeitos(enunciado, alternativas):
     """Quantos problemas de extração a leitura tem (menos é melhor)."""
     valores = list(alternativas.values()) if isinstance(alternativas, dict) else list(alternativas)
-    return (sum(1 for a in valores if not a.strip()) + (0 if len(valores) in (4, 5) else 1)
+    from .models import alternativas_validas
+    return (sum(1 for a in valores if not a.strip()) + (0 if alternativas_validas(alternativas) else 1)
             + (0 if enunciado.strip() else 1))

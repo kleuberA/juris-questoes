@@ -1,0 +1,33 @@
+{
+ "vies": 0.948,
+ "pesos": {
+  "comando": 1.077,
+  "item": 2.271,
+  "na_correta": 1.423,
+  "tipificacao": -1.919,
+  "outra_lei": -0.576,
+  "resposta_outro": -2.083,
+  "parenteses": -0.654,
+  "fundamento": -0.081,
+  "apresenta": -0.284,
+  "narrativa": -0.78,
+  "inicio": 1.057,
+  "artigo_na_pergunta": 1.849,
+  "rank_0": 0.796,
+  "rank_1_9": -0.546,
+  "rank_fora": -0.941,
+  "correta_0": 1.151,
+  "correta_1_4": 0.472,
+  "sem_texto": 0.891,
+  "negativa": 0.257
+ },
+ "limiar": 0.729,
+ "medicao": {
+  "rotulos": 251,
+  "cobrado_antes": 0.677,
+  "precisao": 0.926,
+  "wilson": 0.872,
+  "cobrados": 148,
+  "cobertura": 0.871
+ }
+}

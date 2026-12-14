@@ -3,14 +3,26 @@ import hashlib
 import re
 import unicodedata
 
+from .simbolos import decodificar
+
 REGEX_LIXO = re.compile(r"[Ͱ-Ͽ\x00-\x08\x0e-\x1f]")
 REGEX_IMG = re.compile(r"\[\[IMG:[^\]]+\]\]")
 REGEX_MARCADOR = re.compile(r"^\s*\(?[A-E]\)\s*")
 
 
+REGEX_GLIFO_PERDIDO = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffd]")
+
+
+def glifos_perdidos(*textos):
+    """Quantos caracteres de controle/U+FFFD o texto BRUTO tem. Em fórmulas, o PDF guarda as variáveis (x, y, f) numa
+    fonte sem mapa para Unicode e a leitura devolve um byte de controle no lugar: `limpar` apaga esse byte e o
+    enunciado fica "função ( , ) = 1 − −", sem sinal de que faltou algo. Contar antes de limpar é o aviso."""
+    return sum(len(REGEX_GLIFO_PERDIDO.findall(t or "")) for t in textos)
+
+
 def limpar(texto):
-    """Remove bytes de controle/lixo gráfico e colapsa espaços."""
-    return " ".join(REGEX_LIXO.sub("", texto or "").split())
+    """Troca símbolos de Symbol/Wingdings pelo Unicode, remove bytes de controle/lixo gráfico e colapsa espaços."""
+    return " ".join(REGEX_LIXO.sub("", decodificar(texto or "")).split())
 
 
 def normalizar(texto):

@@ -6,10 +6,12 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import dedupe
-from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio
-from .normalize import hash_questao, limpar, normalizar
+from .instituicao import ano_da_capa, nivel_da_capa
+from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio, alternativas_validas, letra_posicional
+from .normalize import glifos_perdidos, hash_questao, limpar, normalizar
+from .simbolos import residuos
 
-VERSAO_ESQUEMA = 2
+VERSAO_ESQUEMA = 3
 
 ESQUEMA = """
 CREATE TABLE banca (id TEXT PRIMARY KEY, nome TEXT NOT NULL);
@@ -26,6 +28,7 @@ CREATE TABLE cargo (
   id INTEGER PRIMARY KEY,
   concurso_id TEXT NOT NULL REFERENCES concurso(id),
   nome TEXT NOT NULL, nome_norm TEXT NOT NULL, nivel TEXT, area TEXT,
+  nome_oficial TEXT,                -- como a banca escreve no gabarito (o `nome` pode ser slug do arquivo)
   UNIQUE (concurso_id, nome_norm)
 );
 
@@ -41,7 +44,10 @@ CREATE TABLE caderno (
   url_prova TEXT NOT NULL, url_gabarito TEXT, gabarito_situacao TEXT,
   pdf_sha256 TEXT NOT NULL, coletado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   extrator_versao TEXT NOT NULL,
-  qa_status TEXT NOT NULL DEFAULT 'ok', qa_alertas TEXT NOT NULL DEFAULT '[]'
+  qa_status TEXT NOT NULL DEFAULT 'ok', qa_alertas TEXT NOT NULL DEFAULT '[]',
+  gabarito_secao TEXT, gabarito_nota REAL,
+  gabarito_vinculo TEXT,            -- alta | media | baixa (seção do gabarito x cargo); NULL = sem gabarito
+  capa TEXT                         -- topo da capa da prova, que traz o cargo
 );
 CREATE UNIQUE INDEX ux_caderno ON caderno (concurso_id, cargo_id, fase, COALESCE(tipo, ''));
 
@@ -99,6 +105,11 @@ CREATE TABLE IF NOT EXISTS questao_removida (
   questao_id TEXT PRIMARY KEY REFERENCES questao(id) ON DELETE CASCADE,
   motivo TEXT NOT NULL DEFAULT '', removida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS conferencia (          -- conferência humana (provas/conferencia.py)
+  questao_id TEXT PRIMARY KEY REFERENCES questao(id) ON DELETE CASCADE,
+  estado TEXT NOT NULL, tipo TEXT NOT NULL DEFAULT '', nota TEXT NOT NULL DEFAULT '',
+  conferida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 LIMITE_ALTERNATIVA = 1500     # alternativa maior que isso quase sempre é vazamento de leitura
 
@@ -113,8 +124,10 @@ class Banco:
             self.con.executescript(ESQUEMA)
             self.con.execute(f"PRAGMA user_version = {VERSAO_ESQUEMA}")
             self.con.commit()
-        elif versao == 1:
-            self._migrar_1_para_2()
+        elif versao in (1, 2):
+            if versao == 1:
+                self._migrar_1_para_2()
+            self._migrar_2_para_3()
         elif versao != VERSAO_ESQUEMA:
             raise RuntimeError(f"Esquema v{versao} incompatível (esperado v{VERSAO_ESQUEMA}).")
         from .. import correcao                 # tabelas que não dependem da versão do esquema
@@ -139,7 +152,18 @@ class Banco:
                       (dedupe.texto_norm(q["enunciado"], q["texto_apoio"], alts), ordem,
                        "legado" if q["qa_status"] != "ok" else "", q["id"]))
             c.execute("INSERT OR IGNORE INTO questao_alias VALUES (?,?)", (q["id"], q["id"]))
-        c.execute(f"PRAGMA user_version = {VERSAO_ESQUEMA}")
+        c.execute("PRAGMA user_version = 2")
+        c.commit()
+
+    def _migrar_2_para_3(self):
+        """Vínculo do gabarito (qual seção, nota, confiança), capa e nome oficial do cargo."""
+        c = self.con
+        for tabela, coluna in (("caderno", "gabarito_secao TEXT"), ("caderno", "gabarito_nota REAL"),
+                               ("caderno", "gabarito_vinculo TEXT"), ("caderno", "capa TEXT"),
+                               ("cargo", "nome_oficial TEXT")):
+            if coluna.split()[0] not in {r[1] for r in c.execute(f"PRAGMA table_info({tabela})")}:
+                c.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna}")
+        c.execute("PRAGMA user_version = 3")
         c.commit()
 
     def fechar(self):
@@ -156,22 +180,52 @@ class Banco:
         self.con.execute(
             """INSERT INTO concurso (id, banca_id, slug, nome, orgao, esfera, ano, url_pagina, url_edital)
                VALUES (?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, orgao=excluded.orgao,
-                 esfera=excluded.esfera, ano=excluded.ano, url_pagina=excluded.url_pagina,
+               ON CONFLICT(id) DO UPDATE SET nome=excluded.nome,
+                 orgao=COALESCE(excluded.orgao, orgao), esfera=COALESCE(excluded.esfera, esfera),
+                 ano=COALESCE(excluded.ano, ano), url_pagina=excluded.url_pagina,
                  url_edital=excluded.url_edital""",
             (c.id, c.banca_id, c.slug, c.nome, c.orgao, c.esfera, c.ano, c.url_pagina, c.url_edital))
         self.con.commit()
 
-    def _cargo(self, concurso_id, nome, nivel):
+    def _cargo(self, concurso_id, nome, nivel, nome_oficial=None):
         norm = normalizar(nome)
         self.con.execute(
-            """INSERT INTO cargo (concurso_id, nome, nome_norm, nivel) VALUES (?,?,?,?)
+            """INSERT INTO cargo (concurso_id, nome, nome_norm, nivel, nome_oficial) VALUES (?,?,?,?,?)
                ON CONFLICT(concurso_id, nome_norm) DO UPDATE SET
-                 nivel = COALESCE(excluded.nivel, cargo.nivel)""",
-            (concurso_id, nome, norm, nivel))
+                 nivel = COALESCE(excluded.nivel, cargo.nivel),
+                 nome_oficial = COALESCE(excluded.nome_oficial, cargo.nome_oficial)""",
+            (concurso_id, nome, norm, nivel, nome_oficial))
         return self.con.execute(
             "SELECT id FROM cargo WHERE concurso_id=? AND nome_norm=?", (concurso_id, norm)
         ).fetchone()[0]
+
+    def completar_metadados(self, concurso_id=None):
+        """Preenche o que falta, SÓ com o que a capa das provas diz: `concurso.ano` ('Concurso Público 2016', se todas as
+        capas concordam) e `cargo.nivel` ('Nível Superior'). Nunca sobrescreve um valor existente. Devolve
+        (concursos com ano novo, cargos com nível novo)."""
+        filtro, args = ("AND k.id=?", (concurso_id,)) if concurso_id else ("", ())
+        anos = niveis = 0
+        capas = defaultdict(list)
+        for r in self.con.execute(f"""SELECT k.id, c.capa FROM concurso k JOIN caderno c ON c.concurso_id=k.id
+                                      WHERE k.ano IS NULL AND c.capa IS NOT NULL {filtro}""", args):
+            capas[r[0]].append(r[1])
+        for cid, lista in capas.items():
+            ano = ano_da_capa(lista)
+            if ano:
+                self.con.execute("UPDATE concurso SET ano=? WHERE id=? AND ano IS NULL", (ano, cid))
+                anos += 1
+        capas = defaultdict(list)
+        for r in self.con.execute(f"""SELECT c.cargo_id, c.capa FROM caderno c JOIN cargo g ON g.id=c.cargo_id
+                                      JOIN concurso k ON k.id=c.concurso_id
+                                      WHERE g.nivel IS NULL AND c.capa IS NOT NULL {filtro}""", args):
+            capas[r[0]].append(r[1])
+        for gid, lista in capas.items():
+            nivel = nivel_da_capa(lista)
+            if nivel:
+                self.con.execute("UPDATE cargo SET nivel=? WHERE id=? AND nivel IS NULL", (nivel, gid))
+                niveis += 1
+        self.con.commit()
+        return anos, niveis
 
     # --------------------------------------------------------- importação ---
     def importar_caderno(self, caderno: Caderno, questoes: list[QuestaoLida],
@@ -186,18 +240,20 @@ class Banco:
             raise
 
     def _importar(self, cad, questoes, gabarito, alertas_extra=()):
-        cargo_id = self._cargo(cad.concurso_id, cad.cargo, cad.nivel)
+        cargo_id = self._cargo(cad.concurso_id, cad.cargo, cad.nivel, cad.cargo_oficial)
         data = cad.data_aplicacao.isoformat() if cad.data_aplicacao else None
         achado = self.con.execute(
             "SELECT id FROM caderno WHERE concurso_id=? AND cargo_id=? AND fase=? AND COALESCE(tipo,'')=?",
             (cad.concurso_id, cargo_id, cad.fase, cad.tipo or "")).fetchone()
         valores = (data, cad.n_questoes_esperado, cad.url_prova, cad.url_gabarito,
-                   cad.gabarito_situacao, cad.pdf_sha256, cad.extrator_versao)
+                   cad.gabarito_situacao, cad.pdf_sha256, cad.extrator_versao, cad.gabarito_secao,
+                   cad.gabarito_nota, cad.gabarito_vinculo, (cad.capa or "")[:1500] or None)
         if achado:
             caderno_id = achado[0]
             self.con.execute(
                 """UPDATE caderno SET data_aplicacao=?, n_questoes_esperado=?, url_prova=?,
                    url_gabarito=?, gabarito_situacao=?, pdf_sha256=?, extrator_versao=?,
+                   gabarito_secao=?, gabarito_nota=?, gabarito_vinculo=?, capa=?,
                    coletado_em=CURRENT_TIMESTAMP WHERE id=?""", (*valores, caderno_id))
             antigas = [r[0] for r in self.con.execute(
                 "SELECT DISTINCT questao_id FROM aplicacao WHERE caderno_id=?", (caderno_id,))]
@@ -222,7 +278,8 @@ class Banco:
             caderno_id = self.con.execute(
                 """INSERT INTO caderno (concurso_id, cargo_id, fase, tipo, data_aplicacao,
                    n_questoes_esperado, url_prova, url_gabarito, gabarito_situacao,
-                   pdf_sha256, extrator_versao) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                   pdf_sha256, extrator_versao, gabarito_secao, gabarito_nota, gabarito_vinculo, capa)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (cad.concurso_id, cargo_id, cad.fase, cad.tipo, *valores)).lastrowid
 
         rel = Relatorio(caderno_id=caderno_id, lidas=len(questoes))
@@ -230,8 +287,12 @@ class Banco:
         for a in alertas_extra:
             alerta(a)
         numeros = [q.numero for q in questoes]
-        if numeros != list(range(1, len(numeros) + 1)):
-            alerta("numeração não é sequencial 1..N")
+        # sequencial a partir do primeiro: o caderno de específicos da Cebraspe começa no item 51 (continua o de
+        # conhecimentos básicos); buraco ou repetição no meio é que indica leitura errada
+        if numeros and numeros != list(range(numeros[0], numeros[0] + len(numeros))):
+            alerta("numeração não é sequencial")
+        elif numeros and numeros[0] != 1 and not cad.concurso_id.startswith("cebraspe:"):
+            alerta("numeração não começa em 1 (questões iniciais perdidas na leitura?)")
         if cad.n_questoes_esperado and len(questoes) != cad.n_questoes_esperado:
             alerta(f"esperado {cad.n_questoes_esperado} questões, lidas {len(questoes)}")
         if not questoes:
@@ -249,14 +310,23 @@ class Banco:
             enunciado, apoio = limpar(q.enunciado), limpar(q.texto_apoio) or None
             rotulo = f"questão {q.numero}"
             motivos = set()
+            perdidos = glifos_perdidos(q.enunciado, q.texto_apoio, *q.alternativas.values())
+            residuo = residuos(" ".join([enunciado, apoio or "", *alts.values()]))
+            if perdidos or residuo:
+                motivos.add("simbolos")       # fórmula/símbolo que a leitura não conseguiu: o texto está incompleto
+                rel.avisos.append(f"{rotulo}: {perdidos + len(residuo)} símbolo(s) não lido(s) (fórmula?)")
             if not enunciado:
                 alerta(f"{rotulo}: enunciado vazio")
-            if len(alts) not in (4, 5) or any(not v for v in alts.values()):
+            elif len(enunciado) < 15 and not q.imagens:
+                motivos.add("enunciado")      # só uma questão ruim, não o caderno: sai do export padrão
+                rel.avisos.append(f"{rotulo}: enunciado quase vazio ({enunciado!r}): texto perdido na leitura?")
+            if not alternativas_validas(alts) or any(not v for v in alts.values()):
                 alerta(f"{rotulo}: alternativas inválidas ({sorted(alts)})")
             else:
                 # Defeito de conteúdo de UMA questão: ela sai do export padrão (qa 'revisar'), mas o
                 # caderno não é rebaixado, senão uma questão ruim esconderia as outras 99.
-                if len({normalizar(v) for v in alts.values()}) < len(alts):
+                # repetida = texto idêntico; normalizar() apaga sinais ("1." e "-1.", "y = 0" e "y ≠ 0")
+                if len({v.casefold() for v in alts.values()}) < len(alts):
                     motivos.add("alternativas")
                     rel.avisos.append(f"{rotulo}: alternativas repetidas (símbolos perdidos na leitura?)")
                 if max(len(v) for v in alts.values()) > LIMITE_ALTERNATIVA:
@@ -326,8 +396,17 @@ class Banco:
                         letra, status = None, "ausente"
                         motivos.add("gabarito")
                     elif guardada["alt_correta_ordem"] is not None and guardada["alt_correta_ordem"] != mapa[letra]:
-                        alerta(f"{rotulo}: gabarito diverge de outro caderno com a mesma questão")
-                        motivos.add("gabarito")
+                        if cad.gabarito_situacao == "definitivo" and not self._apoiada_por_definitivo(
+                                alvo, guardada["alt_correta_ordem"]):
+                            # a resposta guardada veio só de gabarito preliminar: o definitivo (que corrige
+                            # respostas após recursos) manda. Dois definitivos que discordam ainda alertam.
+                            self.con.execute(
+                                """UPDATE questao SET alt_correta_ordem=?, alt_correta_texto=(
+                                   SELECT texto FROM alternativa WHERE questao_id=? AND ordem=?) WHERE id=?""",
+                                (mapa[letra], alvo, mapa[letra], alvo))
+                        else:
+                            alerta(f"{rotulo}: gabarito diverge de outro caderno com a mesma questão")
+                            motivos.add("gabarito")
                     elif guardada["alt_correta_ordem"] is None:
                         self.con.execute(
                             """UPDATE questao SET alt_correta_ordem=?, alt_correta_texto=(
@@ -339,7 +418,8 @@ class Banco:
             self._marcar(alvo, motivos)
             self.con.execute(
                 "INSERT INTO aplicacao VALUES (?,?,?,?,?,?,?)",
-                (caderno_id, q.numero, alvo, letra, status, prelim, letras_json))
+                (caderno_id, q.numero, alvo, letra_posicional(letra, letras), status,
+                 letra_posicional(prelim, letras), letras_json))
 
         lidos = {q.numero for q in questoes}
         for numero, linha in protegidas.items():    # corrigida num número que a nova leitura não trouxe
@@ -352,7 +432,37 @@ class Banco:
                          (rel.status, json.dumps(rel.alertas, ensure_ascii=False), caderno_id))
         return rel
 
+    def respostas_conhecidas(self, questoes, url_prova):
+        """{número: texto normalizado da alternativa certa} das questões deste caderno que já estão no banco
+        com resposta apoiada por gabarito DEFINITIVO de OUTRO caderno (outra prova). Serve de impressão
+        digital para escolher o gabarito (pipeline.escolher_gabarito)."""
+        saida = {}
+        for q in questoes:
+            alts = {k.upper(): limpar(v) for k, v in q.alternativas.items()}
+            h = hash_questao(limpar(q.enunciado), alts, limpar(q.texto_apoio) or None, q.imagens_sha)
+            r = self.con.execute(
+                """SELECT x.alt_correta_texto FROM questao_alias a JOIN questao x ON x.id = a.questao_id
+                   WHERE a.hash = ? AND x.alt_correta_texto IS NOT NULL AND EXISTS (
+                     SELECT 1 FROM aplicacao p JOIN caderno k ON k.id = p.caderno_id
+                     WHERE p.questao_id = x.id AND k.url_prova != ? AND k.gabarito_situacao = 'definitivo'
+                       AND p.gabarito_status IN ('valido', 'alterada'))""", (h, url_prova)).fetchone()
+            if r:
+                saida[q.numero] = normalizar(r[0])
+        return saida
+
     # ----------------------------------------------- apoio à fusão / QA ---
+    def _apoiada_por_definitivo(self, qid, ordem):
+        """Algum caderno com gabarito DEFINITIVO já marca esta alternativa (ordem canônica) como certa?"""
+        for r in self.con.execute(
+                """SELECT a.letra, a.letras_json FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id
+                   WHERE a.questao_id=? AND k.gabarito_situacao='definitivo' AND a.letra IS NOT NULL
+                   AND a.gabarito_status IN ('valido','alterada')""", (qid,)):
+            ordens = json.loads(r["letras_json"])
+            i = ord(r["letra"]) - 65
+            if 0 <= i < len(ordens) and ordens[i] == ordem:
+                return True
+        return False
+
     def _candidatas(self, concurso_id, caderno_id):
         """Questões já vistas neste concurso (em outros cadernos): alvo da fusão por similaridade."""
         linhas = self.con.execute(
@@ -361,6 +471,41 @@ class Banco:
                WHERE k.concurso_id = ? AND k.id != ? AND q.texto_norm IS NOT NULL""",
             (concurso_id, caderno_id)).fetchall()
         return {r["id"]: (r["texto_norm"], set(r["texto_norm"].split())) for r in linhas}
+
+    def decodificar_simbolos(self):
+        """Traduz, nas questões já gravadas, os símbolos Symbol/Wingdings (U+F0xx) para Unicode e marca `simbolos`
+        onde sobrou algum sem tradução. O id da questão não muda; o hash novo do texto vira alias do id, para a
+        próxima coleta achar a questão (e não criar outra). Devolve (questões traduzidas, marcadas)."""
+        from .simbolos import REGEX_RESIDUO, decodificar
+        traduzidas = marcadas = 0
+        textos = defaultdict(list)
+        for r in self.con.execute("SELECT questao_id, ordem, texto FROM alternativa ORDER BY questao_id, ordem"):
+            textos[r["questao_id"]].append((r["ordem"], r["texto"]))
+        com_imagem = {r[0] for r in self.con.execute("SELECT DISTINCT questao_id FROM imagem")}
+        for q in self.con.execute("SELECT id, enunciado, texto_apoio, alt_correta_ordem FROM questao").fetchall():
+            qid, alts = q["id"], textos.get(q["id"], [])
+            todos = " ".join([q["enunciado"] or "", q["texto_apoio"] or "", *(t for _, t in alts)])
+            if not REGEX_RESIDUO.search(todos):
+                continue
+            enun, apoio = limpar(q["enunciado"]), (limpar(q["texto_apoio"]) or None)
+            novas = {o: limpar(t) for o, t in alts}
+            if (enun, apoio, novas) != (q["enunciado"], q["texto_apoio"], dict(alts)):
+                traduzidas += 1
+                self.con.execute("UPDATE questao SET enunciado=?, texto_apoio=?, texto_norm=? WHERE id=?",
+                                 (enun, apoio, dedupe.texto_norm(enun, apoio, novas), qid))
+                for o, t in novas.items():
+                    self.con.execute("UPDATE alternativa SET texto=? WHERE questao_id=? AND ordem=?", (t, qid, o))
+                if q["alt_correta_ordem"] in novas:
+                    self.con.execute("UPDATE questao SET alt_correta_texto=? WHERE id=?",
+                                     (novas[q["alt_correta_ordem"]], qid))
+                if qid not in com_imagem:       # com figura o hash inclui o conteúdo dela: não dá para refazer aqui
+                    self.con.execute("INSERT OR IGNORE INTO questao_alias VALUES (?,?)",
+                                     (hash_questao(enun, {str(o): t for o, t in novas.items()}, apoio), qid))
+            if REGEX_RESIDUO.search(" ".join([enun, apoio or "", *novas.values()])):
+                marcadas += 1
+                self._marcar(qid, {"simbolos"})
+        self.con.commit()
+        return traduzidas, marcadas
 
     def _alternativas(self, qid):
         return [r["texto"] for r in self.con.execute(
@@ -392,9 +537,64 @@ class Banco:
         atual = self.con.execute("SELECT qa_motivo FROM questao WHERE id=?", (qid,)).fetchone()[0]
         conjunto = {m for m in atual.split(",") if m}
         conjunto.discard("alternativas")
+        conjunto.discard("enunciado")
+        conjunto.discard("simbolos")        # sai sozinho se uma leitura melhor passar a trazer o símbolo
         conjunto |= set(motivos)
         self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
                          (",".join(sorted(conjunto)), "revisar" if conjunto else "ok", qid))
+
+    def limpar_orfas(self):
+        """Apaga questão que nenhum caderno usa mais (leitura antiga que uma recoleta substituiu).
+        Fica a que você removeu ou corrigiu à mão: a decisão é sua e não pode sumir. Devolve quantas."""
+        ids = [r[0] for r in self.con.execute(
+            """SELECT q.id FROM questao q
+               WHERE NOT EXISTS (SELECT 1 FROM aplicacao a WHERE a.questao_id = q.id)
+               AND NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = q.id)
+               AND NOT EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = q.id)""")]
+        for tabela in ("questao_alias", "alternativa", "imagem", "questao_norma"):
+            self.con.executemany(f"DELETE FROM {tabela} WHERE questao_id=?", [(i,) for i in ids])
+        self.con.executemany("DELETE FROM questao WHERE id=?", [(i,) for i in ids])
+        return len(ids)
+
+    def curar_gabaritos(self, concurso_id=None):
+        """Tira o motivo 'gabarito' de questão que hoje está consistente. O motivo é pegajoso de
+        propósito (só a revisão manual o tirava), mas ele nasce de leituras antigas: gabarito casado
+        com o cargo errado, preliminar contra definitivo. Cura quando TODAS as aplicações têm
+        resposta, concordam entre si (anuladas à parte) e batem com a resposta guardada; o alerta
+        correspondente também sai do caderno. Questão corrigida à mão não é tocada. Devolve quantas."""
+        filtro, args = ("AND k.concurso_id = ?", (concurso_id,)) if concurso_id else ("", ())
+        candidatas = self.con.execute(
+            f"""SELECT DISTINCT q.id, q.alt_correta_ordem, q.qa_motivo FROM questao q
+                JOIN aplicacao a ON a.questao_id = q.id JOIN caderno k ON k.id = a.caderno_id
+                WHERE q.qa_motivo LIKE '%gabarito%' AND q.alt_correta_ordem IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = q.id) {filtro}""",
+            args).fetchall()
+        curadas = 0
+        for q in candidatas:
+            aps = self.con.execute(
+                "SELECT caderno_id, numero, letra, gabarito_status, letras_json FROM aplicacao WHERE questao_id=?",
+                (q["id"],)).fetchall()
+            ordens = set()
+            for a in aps:
+                if a["gabarito_status"] == "ausente":
+                    ordens.add(None)
+                elif a["gabarito_status"] != "anulada":
+                    mapa, i = json.loads(a["letras_json"]), ord(a["letra"]) - 65
+                    ordens.add(mapa[i] if 0 <= i < len(mapa) else None)
+            if ordens != {q["alt_correta_ordem"]}:
+                continue
+            restantes = sorted(m for m in q["qa_motivo"].split(",") if m and m != "gabarito")
+            self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
+                             (",".join(restantes), "revisar" if restantes else "ok", q["id"]))
+            for a in aps:
+                alerta = f"questão {a['numero']}: gabarito diverge de outro caderno com a mesma questão"
+                antigos = json.loads(self.con.execute(
+                    "SELECT qa_alertas FROM caderno WHERE id=?", (a["caderno_id"],)).fetchone()[0])
+                if alerta in antigos:
+                    self.con.execute("UPDATE caderno SET qa_alertas=? WHERE id=?", (
+                        json.dumps([x for x in antigos if x != alerta], ensure_ascii=False), a["caderno_id"]))
+            curadas += 1
+        return curadas
 
     def verificar_cruzado(self, concurso_id=None):
         """Compara os tipos (cadernos) de um mesmo cargo/fase: devem conter as mesmas questões.
@@ -402,6 +602,7 @@ class Banco:
         - quem tem questões que o outro tipo não tem recebe um alerta "[cruzada]";
         - alertas de "alternativas inválidas" já curados por outra leitura são removidos;
         - o status do caderno é recalculado. Devolve um resumo por (concurso, cargo, fase)."""
+        self.curar_gabaritos(concurso_id)
         filtro, args = ("WHERE k.concurso_id = ?", (concurso_id,)) if concurso_id else ("", ())
         cadernos = self.con.execute(
             f"""SELECT k.id, k.concurso_id, k.fase, k.tipo, k.qa_status, k.qa_alertas, g.id AS cargo_id,
@@ -458,21 +659,56 @@ class Banco:
         return resumo
 
     # ------------------------------------------------------------- export ---
-    def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False):
+    def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False, ano=None):
         """Um registro por questão, no mesmo formato para qualquer banca.
-        Por padrão só questões ok, de cadernos sem alertas; devolve quantas gravou.
+        Por padrão só questões ok, de cadernos sem alertas, mais as que você conferiu como certas; as marcadas
+        com erro ficam de fora; devolve quantas gravou.
         `juridica`: None = todas; "sim" = só as de legislação; "sim+revisar" = também as duvidosas
-        (classificação em `questao_juridica`, ver provas/enrich/juridica.py)."""
+        (classificação em `questao_juridica`, ver provas/enrich/juridica.py).
+        `ano`: só questões aplicadas nesse ano (data do caderno; sem data, o ano do concurso)."""
         niveis = {}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_juridica'").fetchone():
             niveis = {r["questao_id"]: (r["nivel"], r["regra"]) for r in
                       self.con.execute("SELECT questao_id, nivel, regra FROM questao_juridica")}
+        disciplinas = {}
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_disciplina'").fetchone():
+            disciplinas = {r["questao_id"]: r for r in self.con.execute(
+                """SELECT x.*, d.nome, d.grupo FROM questao_disciplina x
+                   LEFT JOIN disciplina d ON d.id = x.disciplina_id""")}
+        normas, dispositivos = defaultdict(list), defaultdict(list)     # ver provas/enrich/normas.py
+        for r in self.con.execute("""SELECT x.*, n.nome FROM questao_norma x LEFT JOIN norma n ON n.id = x.norma_id
+                                     ORDER BY x.questao_id, x.confianca DESC, x.norma_id"""):
+            normas[r["questao_id"]].append({"id": r["norma_id"], "nome": r["nome"], "artigos": json.loads(r["artigos"]),
+                                            "origem": r["origem"], "confianca": r["confianca"]})
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_dispositivo'").fetchone():
+            for r in self.con.execute("SELECT * FROM questao_dispositivo ORDER BY questao_id, seq"):
+                dispositivos[r["questao_id"]].append(r)
+        inferidos = defaultdict(list)       # artigo provável de quem cita só a lei (enrich/alinhamento.py)
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_artigo_inferido'").fetchone():
+            for r in self.con.execute("SELECT * FROM questao_artigo_inferido ORDER BY questao_id, rank"):
+                inferidos[r["questao_id"]].append({"norma": r["norma_id"], "artigo": r["artigo"], "metodo": r["metodo"],
+                                                   "score": r["score"], "status": r["status"],
+                                                   "evidencia": r["evidencia"]})
+        mapa = defaultdict(list)            # artigo consolidado de cada questão (enrich/mapa.py)
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_artigo'").fetchone():
+            for r in self.con.execute("""SELECT x.*, n.nome FROM questao_artigo x LEFT JOIN norma n ON n.id = x.norma_id
+                                         ORDER BY x.questao_id, x.status, x.norma_id, x.artigo"""):
+                mapa[r["questao_id"]].append({"norma": r["norma_id"], "norma_nome": r["nome"], "artigo": r["artigo"],
+                                              "fonte": r["fonte"], "status": r["status"]})
         corrigidas = {r[0] for r in self.con.execute("SELECT questao_id FROM questao_corrigida")}
         removidas = {}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_removida'").fetchone():
             removidas = {r[0]: r[1] for r in self.con.execute("SELECT questao_id, motivo FROM questao_removida")}
+        conferidas = {}          # conferência humana (provas/conferencia.py): ok libera a questão, erro a segura
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='conferencia'").fetchone():
+            conferidas = {r[0]: r[1] for r in self.con.execute("SELECT questao_id, estado FROM conferencia")}
         aceitos = {"sim": {"sim"}, "sim+revisar": {"sim", "revisar"}}.get(juridica)
-        filtro_q = "" if incluir_revisar else "WHERE q.qa_status = 'ok'"
+        if incluir_revisar:
+            filtro_q = ""
+        elif conferidas:
+            filtro_q = "WHERE q.qa_status = 'ok' OR q.id IN (SELECT questao_id FROM conferencia WHERE estado = 'ok')"
+        else:
+            filtro_q = "WHERE q.qa_status = 'ok'"
         questoes = self.con.execute(
             f"SELECT q.* FROM questao q {filtro_q} ORDER BY q.id").fetchall()
         textos = defaultdict(dict)
@@ -483,8 +719,9 @@ class Banco:
             imagens[r["questao_id"]].append(r["arquivo"])
         aplic = defaultdict(list)
         for r in self.con.execute(
-            """SELECT a.*, c.tipo, c.fase, c.qa_status AS cad_status, g.nome AS cargo, g.nivel,
-                      k.id AS concurso_id, k.nome AS concurso_nome, k.ano, k.orgao, k.banca_id
+            """SELECT a.*, c.tipo, c.fase, c.qa_status AS cad_status, c.data_aplicacao, g.nome AS cargo, g.nivel,
+                      COALESCE(g.nome_oficial, g.nome) AS cargo_oficial, c.gabarito_vinculo,
+                      k.id AS concurso_id, k.nome AS concurso_nome, k.ano, k.orgao, k.esfera, k.banca_id
                FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id
                JOIN cargo g ON g.id = c.cargo_id JOIN concurso k ON k.id = c.concurso_id
                ORDER BY k.id, g.nome, c.tipo, a.numero"""):
@@ -500,11 +737,17 @@ class Banco:
                     continue
                 if q["id"] in removidas and not incluir_removidas:
                     continue                      # removida à mão no visualizador
+                humano = conferidas.get(q["id"])
+                if humano == "erro" and not incluir_revisar:
+                    continue                      # você marcou erro: fica de fora até ser corrigida e conferida
                 nivel, regra = niveis.get(q["id"], (None, None))
                 if aceitos is not None and nivel not in aceitos:
                     continue
-                if not incluir_revisar and any(a["cad_status"] != "ok" for a in aps):
+                if not incluir_revisar and humano != "ok" and any(a["cad_status"] != "ok" for a in aps):
                     continue
+                if ano and not any(int((a["data_aplicacao"] or "")[:4] or a["ano"] or 0) == ano for a in aps):
+                    continue
+                dsc = disciplinas.get(q["id"])
                 primeira = aps[0]
                 ordens = json.loads(primeira["letras_json"])
                 alternativas = {chr(65 + i): textos[q["id"]][o] for i, o in enumerate(ordens)}
@@ -513,22 +756,34 @@ class Banco:
                             if ordem_certa in ordens and primeira["gabarito_status"] != "anulada" else None)
                 registro = {
                     "id": q["id"],
+                    "formato": "certo_errado" if len(alternativas) == 2 else "multipla_escolha",
                     "bancas": sorted({a["banca_id"] for a in aps}),
                     "concursos": [
-                        {"id": cid, "nome": nome, "orgao": orgao, "ano": ano}
-                        for cid, nome, orgao, ano in sorted(
-                            {(a["concurso_id"], a["concurso_nome"], a["orgao"], a["ano"]) for a in aps},
+                        {"id": cid, "nome": nome, "orgao": orgao, "esfera": esfera, "ano": ano}
+                        for cid, nome, orgao, esfera, ano in sorted(
+                            {(a["concurso_id"], a["concurso_nome"], a["orgao"], a["esfera"], a["ano"]) for a in aps},
                             key=lambda t: (t[0], str(t[3])))
                     ],
                     "cargos": sorted({a["cargo"] for a in aps}),
+                    "cargos_oficiais": sorted({a["cargo_oficial"] for a in aps}),
                     "aplicacoes": [
-                        {"concurso": a["concurso_id"], "cargo": a["cargo"], "fase": a["fase"],
+                        {"concurso": a["concurso_id"], "cargo": a["cargo"], "cargo_oficial": a["cargo_oficial"],
+                         "nivel": a["nivel"], "fase": a["fase"], "gabarito_vinculo": a["gabarito_vinculo"],
+                         "data_aplicacao": a["data_aplicacao"],
                          "tipo": a["tipo"], "numero": a["numero"], "letra": a["letra"],
                          "gabarito_status": a["gabarito_status"],
                          "letra_preliminar": a["letra_preliminar"]}
                         for a in aps
                     ],
-                    "disciplina": {"id": q["disciplina_id"], "raw": q["disciplina_raw"]},
+                    "disciplina": {
+                        "id": q["disciplina_id"], "raw": q["disciplina_raw"],
+                        "nome": dsc["nome"] if dsc else None, "grupo": dsc["grupo"] if dsc else None,
+                        "status": dsc["status"] if dsc else None,          # ok | revisar (ver enrich/disciplinas.py)
+                        "confianca": dsc["confianca"] if dsc else None,
+                        "origem": dsc["origem"] if dsc else None,
+                        "motivos": json.loads(dsc["motivos"]) if dsc else [],
+                        "alternativa": dsc["alternativa"] if dsc else None,
+                    },
                     "juridica": None if q["juridica"] is None else bool(q["juridica"]),
                     "juridica_nivel": nivel,            # sim | revisar | nao (None = não classificada)
                     "juridica_regra": regra,
@@ -541,7 +796,20 @@ class Banco:
                     "resposta_status": primeira["gabarito_status"],
                     "alt_correta_texto": q["alt_correta_texto"],
                     "imagens": imagens.get(q["id"], []),
+                    "normas": normas.get(q["id"], []),
+                    "dispositivos": [
+                        {"norma": d["norma_id"], "artigo": d["artigo"], "paragrafo": d["paragrafo"],
+                         "inciso": d["inciso"], "alinea": d["alinea"], "parte": d["parte"],
+                         "alternativa": (chr(65 + ordens.index(d["alternativa"]))
+                                         if d["alternativa"] in ordens else None),
+                         "papel": d["papel"], "origem": d["origem"], "confianca": d["confianca"],
+                         "status": d["status"], "trecho": d["trecho"]}
+                        for d in dispositivos.get(q["id"], [])
+                    ],
+                    "artigos_inferidos": inferidos.get(q["id"], []),
+                    "artigos": mapa.get(q["id"], []),   # o que entra no mapa: citado ou inferido, com status
                     "qa_status": q["qa_status"],
+                    "conferida": humano,                # ok | erro | None (conferência humana)
                 }
                 f.write(json.dumps(registro, ensure_ascii=False) + "\n")
                 n += 1

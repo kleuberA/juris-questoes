@@ -330,3 +330,73 @@ class Auditoria(unittest.TestCase):
         from provas.auditoria import LIGADURA
         self.assertIsNone(LIGADURA.search("CREATE TABLE #VendaLivro (PrecoVenda DECIMAL)"))
         self.assertIsNotNone(LIGADURA.search("a invesVgação"))
+
+
+class ClassificacaoJuridicaNormasEFalsosNegativos(unittest.TestCase):
+    """Casos reais que o detector antigo marcava "não" e eram legislação (medidos no banco FGV)."""
+    def nivel(self, enun, disc=None, **kw):
+        return classificar(enun, {"A": "sim", "B": "não"}, disc, "fgv", (), kw.get("disciplina"))[0]
+
+    def test_norma_com_sigla_de_orgao_entre_o_tipo_e_o_numero(self):
+        for enun in ("De acordo com a Portaria MTP nº 1.467/2022, assinale a opção correta.",
+                     "A Resolução CNPC nº 46/2021 dispõe sobre os planos de benefícios.",
+                     "avalie, com base no Decreto Federal nº 70.274/1972, as afirmativas.",
+                     "Segundo a Circular Susep nº 648/2021, a norma contábil prevê",
+                     "A Instrução Normativa CBMSC nº 04/2024 estabelece procedimentos",
+                     "Conforme a Resolução - RDC nº 275/2002 da Anvisa, o estabelecimento",
+                     "A Lei de Diretrizes e Bases da Educação Nacional (LDB) tem sido atualizada"):
+            self.assertEqual(self.nivel(enun), "sim", enun)
+
+    def test_numero_solto_nao_e_norma(self):
+        for enun in ("Resolva o item 3 da lista e some 12 com 7.", "A resolução de problemas 3 exige cálculo.",
+                     "O gráfico mostra a Lei de Ohm aplicada ao circuito."):
+            self.assertNotEqual(self.nivel(enun), "sim", enun)
+
+    def test_texto_sem_nenhum_sinal_e_dominio_desconhecido_nunca_vira_nao_por_exclusao(self):
+        self.assertEqual(self.nivel("A cidade Alfa foi atingida por uma enchente nos meses de janeiro e fevereiro."),
+                         "revisar")
+
+    def test_civil_basico_nao_e_marcado_como_gramatica(self):
+        enun = ("Maria, brasileira nata, casou-se com Pablo, de nacionalidade espanhola, no Reino do Bahrein, "
+                "tendo comparecido ao cartório local; analise o texto 1.")
+        self.assertNotEqual(self.nivel(enun), "nao")
+
+    def test_termo_juridico_sem_norma_nao_vira_nao(self):
+        self.assertEqual(self.nivel("João ajuizou ação em face de Maria perante o Juizado Especial Cível."), "sim")
+        self.assertEqual(self.nivel("Sobre o crime de furto, assinale a correta.", "Língua Portuguesa"), "revisar")
+
+    def test_disciplina_confirmada_fora_do_direito_vira_nao(self):
+        d = {"id": "medicina", "grupo": "saude", "status": "ok", "origem": "cargo", "juridica": False}
+        self.assertEqual(self.nivel("Paciente de 8 anos apresenta febre e tosse há três dias.", disciplina=d), "nao")
+
+    def test_disciplina_confirmada_fora_do_direito_com_termo_forte_vai_para_revisao(self):
+        d = {"id": "medicina", "grupo": "saude", "status": "ok", "origem": "cargo", "juridica": False}
+        self.assertEqual(self.nivel("O paciente foi preso em flagrante por crime de lesão corporal.", disciplina=d),
+                         "revisar")
+
+    def test_disciplina_juridica_confirmada_e_sim(self):
+        d = {"id": "direito_civil", "grupo": "direito", "status": "ok", "origem": "cabecalho", "juridica": True}
+        self.assertEqual(self.nivel("João vendeu o imóvel a Pedro sem escritura.", disciplina=d), "sim")
+
+    def test_disciplina_so_sugerida_nao_confirma_nao(self):
+        d = {"id": "informatica", "grupo": "tecnologia", "status": "revisar", "origem": "conteudo", "juridica": False}
+        self.assertEqual(self.nivel("A regulação da conduta do usuário na rede é fiscalizada por um órgão público.",
+                                    disciplina=d), "revisar")
+
+
+class ClassificacaoJuridicaDefeitosDeRegex(unittest.TestCase):
+    def resultado(self, enun):
+        return classificar(enun, {"A": "sim", "B": "não"}, None, "fgv", ())
+
+    def test_n_maiusculo_e_norma(self):
+        self.assertEqual(self.resultado("Segundo a Resolução COFEN Nº 736/2024, analise as afirmativas.")[0], "sim")
+
+    def test_pronome_suas_nao_e_o_sistema_suas(self):
+        self.assertNotEqual(self.resultado("O administrador toma decisões e suas escolhas orientam a equipe.")[2],
+                            "vocabulario_fraco")
+        self.assertEqual(self.resultado("Os serviços do SUAS são organizados em níveis de proteção social.")[2],
+                         "vocabulario_fraco")
+
+    def test_s_a_em_balanco_nao_e_sinal_juridico(self):
+        self.assertNotEqual(self.resultado("A Cia. C S.A. registrou o ativo imobilizado em 31/12/X1 pelo custo.")[2],
+                            "vocabulario_fraco")

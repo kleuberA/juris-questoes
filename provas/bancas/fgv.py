@@ -8,18 +8,23 @@ import difflib
 import hashlib
 import re
 import unicodedata
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
+import requests
 from bs4 import BeautifulSoup
 
 from ..core.http import Cliente
-from ..core.models import GabaritoItem, QuestaoLida
+from ..core.models import CARGO_UNICO, GabaritoItem, QuestaoLida, VinculoGabarito
 from ..core.normalize import normalizar
 from .base import BancaAdapter, CadernoLido, ConcursoRef, Documento
 
-URL_CONCURSOS = "https://conhecimento.fgv.br/concursos"
+RAIZ = "https://conhecimento.fgv.br"
+URL_CONCURSOS = f"{RAIZ}/concursos"
+ABAS = {"andamento": "#tab-text-127-content .view-concursos-em-andamento",
+        "realizados": "#tab-text-129-content .view-concursos-realizados"}
 REGEX_TIPO_ROTULO = re.compile(r"^\s*tipo\s*0*(\w+)\s*$", re.I)
 REGEX_TIPO_ARQUIVO = re.compile(r"tipo[\s_\-]*0*([a-z0-9]+?)(?:[\s_\-.]|$)", re.I)
 REGEX_NIVEL = re.compile(r"(?i)\bn[íi]vel\s+(superior|m[ée]dio|fundamental|t[ée]cnico)\b")
@@ -35,6 +40,20 @@ def _sem_acento(t):
 def _nivel(texto):
     m = REGEX_NIVEL.search(texto or "")
     return NIVEIS[_sem_acento(m.group(1))] if m else None
+
+
+def slug_da_url(url):
+    """'/concursos/tjpb26' -> 'tjpb26'; fora de /concursos/ o caminho inteiro, com '__' no lugar
+    de '/' ('/exames/cfc/2026.3' -> 'exames__cfc__2026.3'): o último trecho sozinho colide
+    ('2026.1' existe no CFC e no EQT)."""
+    partes = urlparse(url).path.strip("/").split("/")
+    if len(partes) == 2 and partes[0] == "concursos":
+        return partes[1]
+    return "__".join(partes) if len(partes) > 1 else partes[0]
+
+
+def url_do_slug(slug):
+    return f"{RAIZ}/{slug.replace('__', '/')}" if "__" in slug else f"{URL_CONCURSOS}/{slug}"
 
 
 # ------------------------------------------------------------ página HTML ---
@@ -176,76 +195,415 @@ REGEX_CABECALHO_GAB = re.compile(
 
 
 PALAVRAS_VAZIAS = {"de", "da", "do", "das", "dos", "e", "em", "a", "o", "para", "com", "nivel", "prova",
-                   "tipo", "cargo", "especialidade", "ed", "edital"}
+                   "tipo", "cargo", "especialidade", "ed", "edital", "cbo"}
+RUIDO_CAPA = {"branca", "amarela", "verde", "rosa", "cinza", "manha", "tarde", "noite", "turno", "objetiva",
+              "discursiva", "sua", "caderno", "provas"}     # linhas da capa que não falam do cargo
+REGEX_CODIGO = re.compile(r"(?i)\b(cn[sm]\d{3}|[a-z]{2}\d{2}-[a-z]{2}\d{3}|[a-e]\d{3})\b")   # "CNS106", "ED02-NS002", "A101"
 SIGLAS_NIVEL = {"nm": "medio", "ns": "superior", "nf": "fundamental", "nt": "tecnico"}
-REGEX_FIM_CAPA = re.compile(r"(?i)al[ée]m deste|as quest[õo]es|instru[çc][õo]es|verifique se")
+REGEX_FIM_CAPA = re.compile(r"(?i)al[ée]m deste|as quest[õo]es|instru[çc][õo]es|verifique se|sua prova")
+
+
+SIGLAS_AREA = {"ti": ["tecnologia", "informacao"], "tic": ["tecnologia", "informacao", "comunicacao"],
+               "rh": ["recursos", "humanos"]}       # "Analista de Sistemas (TI)" x "Tecnologia da Informação" na capa
 
 
 def _tokens_cargo(texto):
-    """Palavras que identificam um cargo: sem acento, sem artigos/rótulos, "NM" -> "medio"."""
+    """Palavras que identificam um cargo: sem acento, sem artigos/rótulos, "NM" -> "medio", "TI" -> "tecnologia informacao"."""
     brutos = normalizar(re.sub(r"\(.*?\)", lambda m: " " + m.group(0)[1:-1] + " ", texto or "")).split()
-    return [SIGLAS_NIVEL.get(t, t) for t in brutos if t not in PALAVRAS_VAZIAS and not re.fullmatch(r"\d+", t)]
+    saida = []
+    for t in brutos:
+        if t in PALAVRAS_VAZIAS or re.fullmatch(r"\d+", t):
+            continue
+        saida.extend(SIGLAS_AREA.get(t) or [SIGLAS_NIVEL.get(t, t)])
+    return saida
+
+
+def _distancia(a, b, limite=3):
+    """Distância de edição (Levenshtein), parando em `limite`."""
+    if abs(len(a) - len(b)) >= limite:
+        return limite
+    anterior = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        atual = [i]
+        for j, cb in enumerate(b, 1):
+            atual.append(min(anterior[j] + 1, atual[j - 1] + 1, anterior[j - 1] + (ca != cb)))
+        anterior = atual
+    return min(anterior[-1], limite)
 
 
 def _parecidos(a, b):
-    """Mesma palavra a menos de um erro de grafia ("Brailista"/"Braillista")."""
-    return a == b or (min(len(a), len(b)) >= 6 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.88)
+    """Mesma palavra a menos de um erro de digitação ("Brailista"/"Braillista") ou da terminação
+    ("Defensor"/"Defensoria"). Não basta parecer: "Elétrica" x "Eletrônica" e "Neurologista" x
+    "Pneumologista" são cargos diferentes (2 letras de diferença; começo diferente)."""
+    if a == b:
+        return True
+    if min(len(a), len(b)) >= 6 and a[:3] == b[:3] and _distancia(a, b) <= 1:
+        return True
+    return min(len(a), len(b)) >= 8 and a[:7] == b[:7]
 
 
-def _contido(tokens, em):
-    return bool(tokens) and all(any(_parecidos(t, o) for o in em) for t in tokens)
+def _casar(tk, ev):
+    """Quantas palavras do título casam, uma a uma, com palavras distintas da evidência. Conta
+    repetição: "Controle Externo - Controle Externo" tem 5 palavras e não cabe em "CONTROLE EXTERNO"."""
+    livres, casadas = list(ev), 0
+    for t in tk:
+        for i, e in enumerate(livres):
+            if _parecidos(t, e):
+                del livres[i]
+                casadas += 1
+                break
+    return casadas
 
 
-def pontuar_cargo(rotulo, alvo, capa):
-    """Quanto o cargo escrito num título de seção do gabarito corresponde ao caderno em mãos.
-    `alvo`: nomes do cargo vindos da página; `capa`: texto da capa da prova (traz o cargo real)."""
-    c = normalizar(rotulo)
-    tk = _tokens_cargo(rotulo)
-    if not tk:
-        return 0.5
-    melhor = 0
-    for nome in alvo:
-        n = normalizar(nome)
-        if c == n:
-            melhor = max(melhor, 3)
-        elif c and n and (c in n or n in c):
-            melhor = max(melhor, 1)
-        nt = _tokens_cargo(nome)
-        if nt and sorted(tk) == sorted(nt):
-            melhor = max(melhor, 3)
-        elif _contido(tk, nt) and _contido(nt, tk):
-            melhor = max(melhor, 2.5)
-    if capa and _contido(tk, capa):
-        melhor = max(melhor, 2 + 0.01 * len(tk))     # o mais específico vence ("Analista Jurídico" > "Analista")
-    return melhor
+NIVEIS_SOLTOS = {"superior", "medio", "fundamental"}   # "Advogado (Superior)": nível que a capa às vezes omite
 
 
-def gabarito_do_texto(texto, tipo, cargo, capa=None):
-    """Seção "<cargo> – TIPO N" do gabarito; escolhe pelo cargo quando há vários.
-    `cargo`: nome (ou lista de nomes) do cargo; `capa`: texto da capa da prova, para quando o nome
-    da página não é o do gabarito ("Único", "Edital nº 02", grafia diferente)."""
-    marcas = list(REGEX_CABECALHO_GAB.finditer(texto))
-    alvo = [cargo] if isinstance(cargo, str) else list(cargo)
-    capa_tokens = _tokens_cargo(REGEX_FIM_CAPA.split(capa or "", 1)[0][:800]) if capa else []
-    candidatos = []
-    for k, m in enumerate(marcas):
-        if (m.group("tipo") or "").upper() != str(tipo).upper():
+def _f1(tk, ev):
+    """(F1, precisão) entre as palavras do título da seção (tk) e as de uma evidência (ev): a precisão
+    pune palavra do título que a evidência não tem ("Educação Física" contra "Professor de Física"), a
+    cobertura pune título genérico demais ("Analista Judiciário" contra "... - Assistente Social").
+    Nível de escolaridade no título que a evidência não tem não conta contra."""
+    if not tk or not ev:
+        return 0.0, 0.0
+    m = _casar(tk, ev)
+    sobra_nivel = sum(1 for t in tk if t in NIVEIS_SOLTOS and not any(_parecidos(t, e) for e in ev))
+    p = m / max(len(tk) - sobra_nivel, 1)
+    r = m / len(ev)
+    return (2 * p * r / (p + r) if p + r else 0.0), p
+
+
+@dataclass
+class Evidencias:
+    """O que o caderno diz do próprio cargo, para conferir com o título de cada seção do gabarito."""
+    nomes: list = field(default_factory=list)     # tokens do nome na página e no nome do arquivo da prova
+    capa: list = field(default_factory=list)      # tokens de janelas de 1 a 3 linhas do topo da capa
+    codigos: set = field(default_factory=set)     # "cns106": código do cargo no arquivo ou na capa
+    capa_identifica: bool = False                 # o topo da capa tem texto (deveria trazer o cargo)
+
+
+def evidencias_do_caderno(cargo, capa=None, url_prova=None):
+    """Três fontes independentes do cargo: o nome na página do concurso, o nome do arquivo da prova e
+    as linhas do topo da capa (o cargo vem numa linha própria: "PROFESSOR DE FÍSICA")."""
+    nomes = [cargo] if isinstance(cargo, str) else list(cargo or [])
+    if url_prova:
+        nomes.append(_cargo_do_arquivo(url_prova))
+    ev = Evidencias()
+    for n in nomes:
+        n = re.sub(r"\s*\((?:reaplica[çc][ãa]o)\)\s*$", "", n or "", flags=re.I)
+        tk = [t for t in _tokens_cargo(n) if not REGEX_CODIGO.fullmatch(t)]
+        if tk and normalizar(n) != normalizar(CARGO_UNICO) and tk not in ev.nomes:
+            ev.nomes.append(tk)
+    cabeca = REGEX_FIM_CAPA.split(capa or "", 1)[0][:1200]
+    linhas = [[t for t in _tokens_cargo(l) if t not in RUIDO_CAPA] for l in cabeca.split("\n")]
+    linhas = [l for l in linhas if l]
+    for i in range(len(linhas)):
+        for w in (1, 2, 3):
+            if i + w <= len(linhas):
+                ev.capa.append([t for l in linhas[i:i + w] for t in l])
+    for l in cabeca.split("\n"):        # "E ENSINO MÉDIO – ARTES": a especialidade vem depois do travessão
+        partes = [p for p in re.split(r"\s+[-–—]\s+", l) if p.strip()]
+        for p in partes[1:] if len(partes) > 1 else []:
+            tk = [t for t in _tokens_cargo(p) if t not in RUIDO_CAPA]
+            if tk and tk not in ev.capa:
+                ev.capa.append(tk)
+    ev.capa_identifica = sum(len(l) for l in linhas) >= 2
+    ev.codigos = {c.lower() for c in REGEX_CODIGO.findall(f"{unquote(url_prova or '')} {cabeca} {' '.join(nomes)}")}
+    return ev
+
+
+def variantes_do_titulo(rotulo):
+    """[(tokens, peso)] do título inteiro (peso 1) e dos pedaços entre travessões: o final ("... - Assistente
+    Administrativo", a capa só diz "ASSISTENTE ADMINISTRATIVO") e o começo ("Cirurgia Geral - Acesso Direto")."""
+    segmentos = [s for s in re.split(r"\s+[-–—]\s+|\s*[–—]\s*", rotulo or "") if s.strip()]
+    variantes = [(_tokens_cargo(rotulo), 1.0)]
+    variantes += [(_tokens_cargo(" ".join(segmentos[i:])), 0.95) for i in range(1, len(segmentos))]
+    variantes += [(_tokens_cargo(" ".join(segmentos[:i])), 0.9) for i in range(1, len(segmentos))]
+    return [(tk, peso) for tk, peso in variantes if tk or peso == 1.0]
+
+
+def pedacos_comuns(rotulos):
+    """Pedaços de título (começo ou final) que aparecem em mais de um cargo do gabarito: "Professor de Educação
+    Básica" está em todas as seções e não diz qual é a de Filosofia. Só pedaço que distingue vale como evidência
+    (a mesma ideia do IDF: palavra que está em todo documento não discrimina nenhum)."""
+    vistos, distintos = {}, {normalizar(r): r for r in rotulos}     # o normalizado tira o travessão
+    for chave, r in distintos.items():
+        for tk, peso in variantes_do_titulo(r)[1:]:
+            vistos.setdefault(tuple(sorted(tk)), set()).add(chave)
+    return {k for k, donos in vistos.items() if len(donos) > 1}
+
+
+def _menos_uma_vez(palavras, comuns):
+    """As palavras sem a 1ª ocorrência de cada palavra comum: "Educação" de "Educação Básica" sai, mas o de
+    "Educação Física" fica (é o que separa esse cargo de "Física")."""
+    faltam, saida = set(comuns), []
+    for t in palavras:
+        if t in faltam:
+            faltam.discard(t)
+        else:
+            saida.append(t)
+    return saida
+
+
+def palavras_em_todas(rotulos, minimo=3):
+    """Palavras presentes no título de todas as seções do gabarito (com pelo menos `minimo` títulos distintos)."""
+    distintos = {normalizar(r): set(_tokens_cargo(r)) for r in rotulos}
+    if len(distintos) < minimo:
+        return frozenset()
+    return frozenset(set.intersection(*distintos.values()))
+
+
+def pontuar_secao(rotulo, ev, codigo=None, comuns=frozenset(), ubiquos=frozenset()):
+    """(nota 0..1+, desempate, precisão) do título de uma seção do gabarito para este caderno. Vale a
+    melhor concordância com qualquer evidência, para o título inteiro ou um pedaço que distingue a seção
+    (ver variantes_do_titulo e pedacos_comuns). `precisão`: fração das palavras do título que a melhor
+    evidência tem. Título vazio ("PROVA TIPO 1") é neutro: 0,5. Código de cargo igual decide; diferente
+    derruba."""
+    if codigo and ev.codigos:
+        return (1.5, 1.5, 1.0) if codigo.lower() in ev.codigos else (0.0, 0.0, 0.0)
+    variantes = variantes_do_titulo(rotulo)
+    if not variantes[0][0]:
+        return 0.5, 0.5, 1.0
+    variantes = variantes[:1] + [(tk, peso) for tk, peso in variantes[1:] if tuple(sorted(tk)) not in comuns]
+    fontes = (ev.nomes, ev.capa)
+    if ubiquos:
+        # palavra que está no título de TODAS as seções ("Professor de Educação Básica") não distingue nenhuma:
+        # contava como acerto igual para "Artes" e "Língua estrangeira - Inglês" e o título mais curto ganhava
+        variantes = [(_menos_uma_vez(tk, ubiquos) or tk, peso) for tk, peso in variantes]
+        fontes = tuple([_menos_uma_vez(e, ubiquos) or e for e in fonte] for fonte in fontes)
+    por_fonte, melhor = [], (0.0, 0.0)
+    for fonte in fontes:
+        topo = (0.0, 0.0)
+        for tk, peso in variantes:
+            for e in fonte:
+                f, p = _f1(tk, e)
+                topo = max(topo, (f * peso, p))
+        por_fonte.append(topo[0])
+        melhor = max(melhor, topo)
+    return melhor[0], sum(por_fonte), melhor[1]
+
+
+def pontuar_cargo(rotulo, alvo, capa=None):
+    """Atalho: nota do título `rotulo` para os nomes `alvo` e o texto da capa."""
+    return pontuar_secao(rotulo, evidencias_do_caderno(alvo, capa))[0]
+
+
+REGEX_MARCA = re.compile(r"[A-E]\*{0,2}|\*")
+REGEX_PAGINA = re.compile(r"(?i)p[áa]gina\s+\d+\s+de\s+\d+")
+REGEX_FORA_DO_CABECALHO = re.compile(r"(?i)gabarito|aplicadas?\b|anulad|^\(\*\)")
+REGEX_TURNO_CAB = re.compile(r"(?i)\s*[-–—]\s*turno\s*:?\s*(manh[ãa]|tarde|noite)\s*$")
+REGEX_TURNO_CAPA = re.compile(r"(?im)(?:[-–—]\s*|^\W*)(manh[ãa]|tarde|noite)\b(?=\W*$|\s*[-–—)])")  # "– MANHÃ", linha "MANHÃ"
+REGEX_TURNO_PREFIXO = re.compile(r"(?i)^\s*(?:turno\s*:?\s*)?(manh[ãa]|tarde|noite)\s*(?:[-–—:]\s*|\s(?=\S))")  # "MANHÃ - AUDITOR", "TURNO: MANHÃ AUDITOR"
+REGEX_COR_NO_FIM = re.compile(r"(?i)\s*\((?:branca|verde|amarela|azul|rosa|cinza)\)\s*$")    # "... PROVA TIPO 1 (BRANCA)"
+REGEX_TIPO_CAPA = re.compile(r"(?i)\b(?:prova\s+)?tipo\s*[:\-–]?\s*0*(\d)\b")
+REGEXES_TIPO_CAB = [      # do mais explícito ao mais frouxo; o tipo é número ou uma letra (não "Tipografia")
+    re.compile(r"(?i)[-–—\s]*\b(?:prova\s+)?tipo\s*[:_]?\s*(\d+|[a-z])\b(?:\s*[-–—]\s*[^-–—]*)?$"),
+    re.compile(r"(?i)[-–—\s]*\bprova\s+(\d+|[a-z])\b(?:\s*[-–—]\s*[^-–—]*)?$"),
+    re.compile(r"[-–—]\s*(\d+)\s*$"),
+]
+
+
+def _item_do_gabarito(t):
+    if t == "*":
+        return GabaritoItem(None, "anulada")
+    return GabaritoItem(t[0], "alterada") if t.endswith("**") else GabaritoItem(t[0])
+
+
+def _linhas_do_gabarito(texto):
+    """Linhas sem vazias; "1 A" numa linha só vira duas ("1", "A")."""
+    saida = []
+    for bruta in texto.split("\n"):
+        linha = " ".join(bruta.split())
+        if not linha:
             continue
+        m = re.fullmatch(r"(\d+) ([A-E]\*{0,2}|\*)", linha)
+        saida.extend(m.groups() if m else [linha])
+    return saida
+
+
+def _inicio_de_secao(L, i):
+    """Na linha i (que é "1") começa uma tabela de respostas? 'intercalada' ("1 A 2 C 3 B": o gabarito
+    definitivo de 2026) | 'blocos' (todos os números, depois todas as letras) | None."""
+    if L[i] != "1" or i + 4 >= len(L):
+        return None
+    if REGEX_MARCA.fullmatch(L[i + 1]):
+        return "intercalada" if L[i + 2] == "2" and REGEX_MARCA.fullmatch(L[i + 3]) else None
+    return "blocos" if L[i:i + 5] == ["1", "2", "3", "4", "5"] else None
+
+
+def _cabecalho_antes(L, i):
+    """Até 3 linhas de texto logo acima da tabela (o cargo pode quebrar em duas): para na última
+    resposta da tabela anterior, no "Página N de M" e nas linhas de título do documento."""
+    partes = []
+    for j in range(i - 1, max(-1, i - 4), -1):
+        if L[j].isdigit() or REGEX_MARCA.fullmatch(L[j]) or REGEX_PAGINA.fullmatch(L[j]) \
+                or REGEX_FORA_DO_CABECALHO.search(L[j]):
+            break
+        partes.insert(0, L[j])
+    while partes and partes[0][:1].islower():     # título de cargo começa com maiúscula: o resto é prosa
+        partes.pop(0)
+    return partes
+
+
+def decompor_cabecalho(partes):
+    """(cargo, tipo, turno) de "Cargo – Tipo 1", "Cargo - PROVA 2", "Cargo - 1 - Turno Manhã"..."""
+    h = REGEX_COR_NO_FIM.sub("", " ".join(" ".join(partes).split()))
+    turno = None
+    m = REGEX_TURNO_CAB.search(h)
+    if m:
+        turno, h = _sem_acento(m.group(1)), h[:m.start()]
+    m = REGEX_TURNO_PREFIXO.match(h)
+    if m:
+        turno, h = _sem_acento(m.group(1)), h[m.end():]
+    tipo = None
+    for rx in REGEXES_TIPO_CAB:
+        m = rx.search(h)
+        if m:
+            tipo, h = m.group(1).upper(), h[:m.start()]
+            break
+    cargo = re.sub(r"^\s*cn[sm]\d+\s*[-–—]\s*", "", h.strip(" -–—"), flags=re.I)
+    return cargo, tipo, turno
+
+
+def _codigo_do_cabecalho(partes):
+    m = REGEX_CODIGO.search(" ".join(partes))
+    return m.group(1).lower() if m else None
+
+
+def secoes_do_gabarito(texto):
+    """[(cargo, tipo, turno, {número: GabaritoItem}, código)] de um PDF de gabarito, nos dois layouts:
+    "Cargo – Tipo 1" com as respostas em blocos, e "Cargo - 1 - Turno Manhã" com número e letra
+    intercalados. O cargo e o tipo vêm do título acima de cada tabela."""
+    L = _linhas_do_gabarito(texto)
+    achadas = []
+    for i in range(len(L)):
+        forma = _inicio_de_secao(L, i)
+        if forma:
+            partes = _cabecalho_antes(L, i)
+            achadas.append((i - len(partes), i, forma, partes))
+    secoes = []
+    for k, (_, i, forma, partes) in enumerate(achadas):
+        if forma == "intercalada":
+            respostas, esperado, j = {}, 1, i
+            while j + 1 < len(L) and L[j] == str(esperado) and REGEX_MARCA.fullmatch(L[j + 1]):
+                respostas[esperado] = _item_do_gabarito(L[j + 1])
+                esperado, j = esperado + 1, j + 2
+        else:
+            fim = achadas[k + 1][0] if k + 1 < len(achadas) else len(L)
+            respostas = _ler_respostas("\n".join(L[i:fim]))
+        if respostas and len(respostas) >= 5:
+            secoes.append((*decompor_cabecalho(partes), respostas, _codigo_do_cabecalho(partes)))
+    return secoes
+
+
+def _secoes_pelo_regex(texto):
+    """Leitor antigo (só "PROVA TIPO N" com respostas em blocos): rede de segurança."""
+    marcas = list(REGEX_CABECALHO_GAB.finditer(texto))
+    secoes = []
+    for k, m in enumerate(marcas):
         fim = marcas[k + 1].start() if k + 1 < len(marcas) else len(texto)
         respostas = _ler_respostas(texto[m.end():fim])
-        if not respostas:
-            continue
-        rotulo = re.sub(r"^\s*cn[sm]\d+\s*[-–—]\s*", "", m.group("cargo") or "", flags=re.I)
-        candidatos.append((pontuar_cargo(rotulo, alvo, capa_tokens), -k, respostas))
+        if respostas:
+            cab = m.group("cargo") or ""
+            rotulo = re.sub(r"^\s*cn[sm]\d+\s*[-–—]\s*", "", cab, flags=re.I)
+            secoes.append((rotulo, (m.group("tipo") or "").upper(), None, respostas, _codigo_do_cabecalho([cab])))
+    return secoes
+
+
+NOTA_MINIMA = 0.30      # abaixo disso, com outras seções no gabarito, nenhuma é deste cargo
+NOTA_SEGURA = 0.50      # abaixo disso, se a capa fala de outro cargo, a seção é de outro cargo
+NOTA_ALTA = 0.75
+MARGEM_EMPATE = 0.03
+MARGEM_SOMA = 0.2       # diferença na soma das fontes (página + capa) que desfaz um empate de nota
+PRECISAO_MINIMA = 0.66  # o título tem palavra demais que nenhuma evidência traz ("Procurador Municipal" para
+                        # "PROFESSOR DE ARTES" só casava "MUNICIPAL", da linha da prefeitura)
+
+
+def tipo_da_capa(capa):
+    """'1' de "PROVA TIPO 1" / "TIPO 1 – BRANCA" no topo da capa: a página nem sempre diz o tipo."""
+    m = REGEX_TIPO_CAPA.search((capa or "")[:1500])
+    return m.group(1) if m else None
+
+
+def turno_da_capa(capa):
+    m = REGEX_TURNO_CAPA.search(REGEX_FIM_CAPA.split(capa or "", 1)[0][:1200])
+    return _sem_acento(m.group(1)) if m else None
+
+
+def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
+    """Seção do gabarito deste caderno, com a nota e o porquê (VinculoGabarito), ou None se o PDF não
+    tem seção do tipo. Escolhe pelo tipo e turno e depois pelo cargo, conferido contra três fontes
+    (página, arquivo da prova, capa). Nunca chuta: sem seção que case, empate ou seção que contradiz
+    a capa, `respostas` fica None e `motivo` explica."""
+    ev = evidencias_do_caderno(cargo, capa, url_prova)
+    turno_capa = turno_da_capa(capa)
+    tipo = tipo if tipo is not None else tipo_da_capa(capa)
+    secoes = secoes_do_gabarito(texto) or _secoes_pelo_regex(texto)
+    do_tipo = [(k, s) for k, s in enumerate(secoes)       # sem tipo na página nem na capa: o desempate não adivinha
+               if tipo is None or str(s[1] or "").upper() == str(tipo).upper()]
+    # mesmo cargo e tipo, mas a prova do outro turno; se o turno elimina tudo, capa e gabarito divergem só no
+    # rótulo do turno (TRF5: capa "TARDE", gabarito "Turno Manhã") e o turno não serve de filtro
+    no_turno = [(k, s) for k, s in do_tipo if not (s[2] and turno_capa and s[2] != turno_capa)]
+    base = no_turno or do_tipo
+    comuns = pedacos_comuns(sc[0] for _, sc in base)
+
+    def pontuar(ubiquos):
+        cands = []
+        for k, (rotulo, tipo_sec, turno, respostas, codigo) in base:
+            nota, desempate, precisao = pontuar_secao(rotulo, ev, codigo, comuns, ubiquos)
+            cands.append((nota, desempate, -k, respostas, rotulo, precisao))
+        cands.sort(key=lambda c: c[:3], reverse=True)
+        return cands
+
+    def empate_entre_respostas(cands):
+        rv = [c for c in cands[1:] if c[3] != cands[0][3]]
+        return bool(rv) and cands[0][0] - rv[0][0] < MARGEM_EMPATE and cands[0][1] - rv[0][1] < MARGEM_SOMA
+
+    candidatos = pontuar(frozenset())
     if not candidatos:
         return None
-    melhor = max(candidatos, key=lambda c: c[:2])
-    if melhor[0] == 0 and len(candidatos) > 1:
-        return None     # várias seções, nenhuma casa com o cargo: melhor não adivinhar
-    empatados = [c for c in candidatos if c[0] == melhor[0]]
-    if len(empatados) > 1 and melhor[0] >= 1 and any(c[2] != melhor[2] for c in empatados):
-        return None     # duas seções igualmente boas e com respostas diferentes: não adivinha
-    return melhor[2]
+    if empate_entre_respostas(candidatos):
+        # todo título começa igual ("Professor de Educação Básica - Artes", "... - Língua estrangeira - Inglês"): a
+        # palavra que está em todos não distingue nenhum. Descontada, a seção certa se destaca; senão fica o empate.
+        melhor = pontuar(palavras_em_todas([sc[0] for _, sc in base]))
+        if not empate_entre_respostas(melhor):
+            candidatos = melhor
+    nota, soma, _, respostas, rotulo, precisao = candidatos[0]
+    rivais = [c for c in candidatos[1:] if c[3] != respostas]      # mesmas respostas não é conflito
+    margem = nota - rivais[0][0] if rivais else None
+
+    def empata(c):
+        # mesma nota numa fonte só não é empate se as outras fontes juntas desempatam: a capa quebra o cargo
+        # em duas linhas e a 1ª ("GRUPO TÉCNICO EM ENFERMAGEM") casa inteira com a seção mais curta, mas a
+        # página e o arquivo dizem "... - Especialização Técnica em Saúde do Trabalhador"
+        return nota - c[0] < MARGEM_EMPATE and soma - c[1] < MARGEM_SOMA
+    v = VinculoGabarito(None, rotulo.strip(), round(nota, 3), None if margem is None else round(margem, 3),
+                        "baixa", len({normalizar(c[4]) for c in candidatos}))
+    if rivais and (nota < NOTA_MINIMA or precisao < PRECISAO_MINIMA):
+        v.motivo = "nenhuma seção do gabarito casa com o cargo"
+        v.conflito = precisao < PRECISAO_MINIMA and nota >= NOTA_MINIMA
+    elif rivais and empata(rivais[0]):
+        # se a certa está entre as empatadas, onde todas concordam a resposta é certa (ex.: Tipo 1 Inglês
+        # e Tipo 1 Espanhol só diferem nas questões de língua estrangeira)
+        empatadas = [c[3] for c in rivais if empata(c)]
+        consenso = {n: it for n, it in respostas.items() if all(e.get(n) == it for e in empatadas)}
+        v.motivo = f"empate entre as seções '{rotulo.strip()}' e '{rivais[0][4].strip()}'"
+        if len(consenso) >= 5:
+            v.respostas = consenso
+            v.motivo += f": usadas só as {len(consenso)} respostas iguais nas duas"
+    elif nota < NOTA_SEGURA and _tokens_cargo(rotulo) and ev.capa_identifica:
+        v.conflito = True
+        v.motivo = f"a seção '{rotulo.strip()}' não confere com o cargo da capa (nota {nota:.2f})"
+    else:
+        v.respostas = respostas
+        v.confianca = ("alta" if nota >= NOTA_ALTA and (margem is None or margem >= 0.1)
+                       else "media" if nota >= NOTA_SEGURA else "baixa")
+    return v
+
+
+def gabarito_do_texto(texto, tipo, cargo, capa=None, url_prova=None):
+    """Só as respostas da seção deste caderno (ver vincular_gabarito); None se não há uma segura."""
+    v = vincular_gabarito(texto, tipo, cargo, capa, url_prova)
+    return v.respostas if v else None
 
 
 # ---------------------------------------------------------------- adapter ---
@@ -254,24 +612,29 @@ class Fgv(BancaAdapter):
     nome = "FGV"
 
     def listar_concursos(self, cliente: Cliente):
+        """Abas "Em andamento" e "Realizados". Concurso com prova já aplicada e gabarito publicado
+        continua em "Em andamento" até a homologação (é onde estão quase todos os do ano corrente)."""
         soup = BeautifulSoup(cliente.get(URL_CONCURSOS).text, "html.parser")
-        ultima = self._ultima_pagina(soup)
-        refs = []
+        if soup.select_one(ABAS["realizados"]) is None:
+            raise RuntimeError("Aba Realizados da FGV não encontrada; o HTML do site mudou.")
+        ultima = max(self._ultima_pagina(soup, aba) for aba in ABAS.values())
+        refs, vistos = [], set()
         for pagina in range(ultima + 1):
             if pagina:
                 soup = BeautifulSoup(cliente.get(f"{URL_CONCURSOS}?page={pagina}").text, "html.parser")
-            aba = soup.select_one("#tab-text-129-content .view-concursos-realizados")
-            if aba is None:
-                raise RuntimeError("Aba Realizados da FGV não encontrada; o HTML do site mudou.")
-            for a in aba.select(".view-content .views-row a[href]"):
-                url = urljoin(URL_CONCURSOS, a["href"])
-                refs.append(ConcursoRef(urlparse(url).path.rstrip("/").rsplit("/", 1)[-1],
-                                        " ".join(a.get_text(" ", strip=True).split()), url))
+            for seletor in ABAS.values():
+                aba = soup.select_one(seletor)
+                for a in (aba.select(".view-content .views-row a[href]") if aba else []):
+                    url = urljoin(URL_CONCURSOS, a["href"]).split("#", 1)[0].split("?", 1)[0].rstrip("/")
+                    if url in vistos or urlparse(url).netloc != urlparse(URL_CONCURSOS).netloc:
+                        continue
+                    vistos.add(url)
+                    refs.append(ConcursoRef(slug_da_url(url), " ".join(a.get_text(" ", strip=True).split()), url))
         return refs
 
     @staticmethod
-    def _ultima_pagina(soup):
-        aba = soup.select_one("#tab-text-129-content .view-concursos-realizados")
+    def _ultima_pagina(soup, seletor):
+        aba = soup.select_one(seletor)
         paginas = [0]
         for a in (aba.select(".pager a[href]") if aba else []):
             v = parse_qs(urlparse(a["href"]).query).get("page", [])
@@ -280,9 +643,15 @@ class Fgv(BancaAdapter):
         return max(paginas)
 
     def obter_concurso(self, cliente, slug):
-        url = f"{URL_CONCURSOS}/{slug}"
-        soup = BeautifulSoup(cliente.get(url).text, "html.parser")
-        h1 = soup.find("h1")
+        url = url_do_slug(slug)
+        try:
+            html = cliente.get(url).text
+        except requests.HTTPError as exc:     # 'cpnu2': página na raiz do site, não em /concursos/
+            if "__" in slug or exc.response is None or exc.response.status_code != 404:
+                raise
+            url = f"{RAIZ}/{slug}"
+            html = cliente.get(url).text
+        h1 = BeautifulSoup(html, "html.parser").find("h1")
         return ConcursoRef(slug, " ".join(h1.get_text(" ", strip=True).split()) if h1 else slug, url)
 
     def listar_documentos(self, cliente, ref):
@@ -328,11 +697,20 @@ class Fgv(BancaAdapter):
         return CadernoLido(questoes, esperado, doc.data, doc.nivel or _nivel(capa))
 
     def ler_gabarito(self, doc, cargo, textos):
+        v = self.vincular_gabarito(doc, cargo, textos)
+        return v.respostas if v and v.respostas else {}
+
+    def vincular_gabarito(self, doc, cargo, textos):
+        """A seção usada e a nota dela; se nenhum PDF tem seção segura, devolve a recusa mais
+        informativa (conflito com a capa vem antes de "nenhuma casa")."""
         import pymupdf
+        recusa = None
         for _, pdf in textos:
             with pymupdf.open(str(pdf)) as d:
                 texto = "\n".join(p.get_text() for p in d)
-            resp = gabarito_do_texto(texto, doc.caderno_tipo, [cargo, doc.cargo or cargo], doc.capa)
-            if resp:
-                return resp
-        return {}
+            v = vincular_gabarito(texto, doc.caderno_tipo, [cargo, doc.cargo or cargo], doc.capa, doc.url)
+            if v and v.respostas:
+                return v
+            if v and (recusa is None or v.conflito):
+                recusa = v
+        return recusa
