@@ -9,7 +9,7 @@ const total = 10;
 const css = `
 *{box-sizing:border-box;margin:0}
 body{width:1080px;height:1350px;background:${BG};font-family:Inter,sans-serif;color:${INK};position:relative;overflow:hidden}
-.wrap{position:absolute;inset:0;padding:150px 155px 0 155px}
+.wrap{position:absolute;left:0;right:0;top:70px;bottom:250px;padding:0 155px;display:flex;flex-direction:column;justify-content:center}
 .tag{color:${G};font-weight:700;letter-spacing:.2em;font-size:23px;text-transform:uppercase}
 h1,h2{font-family:'Liberation Serif','FreeSerif',serif;font-weight:400;letter-spacing:-.02em;line-height:1.04}
 h1{font-size:112px;margin-top:40px} h2{font-size:78px;margin-top:34px}
@@ -103,7 +103,7 @@ const slides = [
  `<div class="sec">§</div><div class="wrap"><div class="tag">§ Fechando</div>
   <h2>Qual pegadinha você ainda errava?</h2>
   <div class="body">Comenta o <b>número</b> do slide.<br>Eu monto o próximo post sobre ela.</div>
-  <div class="card fill">Salve este post · Compartilhe com quem estuda pra OAB<small>Siga para acompanhar a série completa do art. 5º</small></div></div>${foot(10)}`,
+  <div class="card fill">Salve este post · Compartilhe com quem estuda pra OAB<small>Siga @estudaleges para acompanhar a série completa do art. 5º</small></div></div>${foot(10)}`,
 ];
 
 (async () => {
