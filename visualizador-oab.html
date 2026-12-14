@@ -154,6 +154,13 @@
     ler(f, data => { gabarito = data; aplicarFiltros(); });
   });
 
+  // Carrega automaticamente as questões publicadas junto com a página (GitHub Pages).
+  fetch("todas_questoes.json").then(r => r.ok ? r.json() : null).then(data => {
+    if (!Array.isArray(data)) return;
+    questoes = data; respostas = {};
+    preencherFiltros(); ativarControles(); aplicarFiltros();
+  }).catch(() => {});
+
   function preencherFiltros() {
     const exames = [...new Map(questoes.map(q => [q.exame_id ?? "", q.exame ?? q.exame_id ?? ""])).entries()];
     fill($("fExame"), exames.filter(([k]) => k !== ""), "Todos os exames");
