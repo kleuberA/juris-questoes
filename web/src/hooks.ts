@@ -63,3 +63,18 @@ export function useFaixa() {
   }, [])
   return f as 'estreito' | 'medio' | 'largo'
 }
+
+
+/** Zoom lembrado entre visitas (localStorage): [valor, mudar(novo)], sempre dentro de [min, max]. */
+export function useZoomSalvo(chave: string, padrao: number, min: number, max: number) {
+  const [valor, setValor] = useState(() => {
+    const n = Number(localStorage.getItem(chave))
+    return n >= min && n <= max ? n : padrao
+  })
+  const mudar = useCallback((novo: number) => {
+    const v = Math.round(Math.min(max, Math.max(min, novo)) * 100) / 100
+    setValor(v)
+    try { localStorage.setItem(chave, String(v)) } catch { /* modo privado: vale só nesta visita */ }
+  }, [chave, min, max])
+  return [valor, mudar] as const
+}

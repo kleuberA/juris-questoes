@@ -15,14 +15,29 @@ PALAVRAS_BUSCA = 8      # primeiras palavras do enunciado procuradas no PDF
 ESCALA = 1.6            # resolução da imagem da página
 
 
-def pdf_local(con, caderno_id, data_dir="data"):
-    """Caminho do PDF em cache do caderno (None se não estiver no disco)."""
-    r = con.execute("""SELECT k.url_prova, c.banca_id, c.slug FROM caderno k
+def pdf_local(con, caderno_id, data_dir="data", gabarito=False):
+    """Caminho do PDF em cache do caderno (None se não estiver no disco); `gabarito` pede o PDF do gabarito."""
+    r = con.execute("""SELECT k.url_prova, k.url_gabarito, c.banca_id, c.slug FROM caderno k
                        JOIN concurso c ON c.id = k.concurso_id WHERE k.id = ?""", (caderno_id,)).fetchone()
-    if r is None:
+    url = r and (r["url_gabarito"] if gabarito else r["url_prova"])
+    if not url:
         return None
-    caminho = destino_pdf(Path(data_dir) / "raw" / r["banca_id"] / r["slug"] / "pdfs", r["url_prova"])
+    caminho = destino_pdf(Path(data_dir) / "raw" / r["banca_id"] / r["slug"] / "pdfs", url)
     return caminho if caminho.exists() else None
+
+
+def pagina_do_gabarito(doc, secao):
+    """Página do PDF de gabarito onde começa a seção usada por este caderno (0 se não achar). O título da seção
+    pode vir quebrado em linhas ou com o nome da prefeitura na frente: procura as últimas palavras dele."""
+    palavras = normalizar(secao or "").split()
+    for n in (len(palavras), 6, 4, 3):
+        alvo = " ".join(palavras[-n:]) if n and len(palavras) >= 1 else ""
+        if not alvo:
+            continue
+        for i, pagina in enumerate(doc):
+            if alvo in normalizar(" ".join(pagina.get_text().split())):
+                return i
+    return 0
 
 
 def _palavras(pagina):

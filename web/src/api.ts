@@ -237,15 +237,16 @@ export const apiConf = {
   corrigir: (id: string, c: { enunciado: string; texto_apoio: string; alternativas: Record<string, string>; resposta: string }) =>
     enviar<{ ok: boolean }>('/api/corrigir', { id, ...c }),
   reverter: (id: string) => enviar<{ ok: boolean }>('/api/reverter', { id }),
-  localizar: (cad: number, n: number) =>
-    fetch(`/api/localizar?cad=${cad}&n=${n}`).then(async (r) => {
+  localizar: (cad: number, n: number, gabarito = false) =>
+    fetch(`/api/localizar?cad=${cad}&n=${n}${gabarito ? '&tipo=gabarito' : ''}`).then(async (r) => {
       const c = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(c.erro ?? `erro ${r.status}`)
       return c as { pagina: number; total: number; rect: number[] | null }
     }),
   urlPagina: (cad: number, pg: number, rect?: number[] | null) =>
     `/api/pagina?cad=${cad}&pg=${pg}${rect ? `&hl=${rect.join(',')}` : ''}`,
-  urlPdf: (cad: number, pg?: number) => `/api/pdf?cad=${cad}${pg !== undefined ? `#page=${pg + 1}` : ''}`,
+  urlPdf: (cad: number, pg?: number, gabarito = false) =>
+    `/api/pdf?cad=${cad}${gabarito ? '&tipo=gabarito' : ''}${pg !== undefined ? `#page=${pg + 1}` : ''}`,
 }
 
 export const NOMES_MOTIVO: Record<string, string> = {

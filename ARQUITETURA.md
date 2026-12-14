@@ -1040,3 +1040,11 @@ filtro mostra (nada é apagado). `esperadas` é a contagem que o usuário viu: s
 que restrinja responde 422 (não remove o banco inteiro). O aviso traz "Desfazer", e `Mais filtros › Removidas › Só as
 removidas` com o botão **Restaurar as N** devolve depois. Remover sai da lista, do mapa e da exportação, também as que
 estavam conferidas como certas.
+
+### Conferir: PDF fixo ao lado, gabarito e zoom
+
+Em telas largas o detalhe tem duas colunas independentes: o texto lido (rola; com zoom de 80% a 240%, teclas `+`, `-`, `0`,
+lembrado em localStorage) e o painel do PDF (fica parado; rola só por dentro). O painel alterna **Prova** (imagem da página
+com a questão destacada, também com zoom) e **Gabarito** (tecla `T`): o PDF do gabarito do caderno num `<iframe>` já na
+página da seção usada (`/api/pdf?cad=..&tipo=gabarito`, `/api/localizar?cad=..&n=..&tipo=gabarito`, ver
+`pagina.pagina_do_gabarito`). Abaixo de 1280 px a divisão vira abas (Como foi lido / PDF).

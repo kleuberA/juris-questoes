@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { apiConf, NOMES_ERRO, NOMES_MOTIVO, type FiltrosConf, type ItemLista, type QuestaoCompleta } from './api'
-import { digitando, useAtrasado, useCarregar, useFaixa, useTecla } from './hooks'
+import { digitando, useAtrasado, useCarregar, useFaixa, useTecla, useZoomSalvo } from './hooks'
 import { Icone } from './icones'
 import type { Params } from './rota'
 import { useRota } from './rota'
@@ -42,6 +42,9 @@ export function Conferir({ params }: { params: Params }) {
   const sel = params.sel || ''
   const cad = params.cad ? Number(params.cad) : undefined
   const aba = params.aba === 'pdf' ? 'pdf' : 'lido'
+  const fonte = params.fonte === 'gabarito' ? 'gabarito' : 'prova'
+  const [zoom, mudarZoom] = useZoomSalvo('mesa.zoomTexto', 1, 0.8, 2.4)
+  const [zoomPdf, mudarZoomPdf] = useZoomSalvo('mesa.zoomPdf', 1, 0.6, 3)
 
   const opcoes = useCarregar(() => apiConf.opcoes(), [])
   const [busca, setBusca] = useState(filtros.q ?? '')
@@ -246,15 +249,19 @@ export function Conferir({ params }: { params: Params }) {
     const alvo = e.target as HTMLElement
     if (alvo.closest('[role="dialog"], [role="alertdialog"]')) return
     switch (e.key) {
-      case 'j': case 'ArrowDown': { if (alvo.closest('.detalhe-rolagem') && e.key === 'ArrowDown') return
+      case 'j': case 'ArrowDown': { if (alvo.closest('.col-texto, .col-pdf') && e.key === 'ArrowDown') return
         e.preventDefault(); if (indice >= itens.length - 1) void avancar(); else selecionar(vizinho(1).id); break }
-      case 'k': case 'ArrowUp': { if (alvo.closest('.detalhe-rolagem') && e.key === 'ArrowUp') return
+      case 'k': case 'ArrowUp': { if (alvo.closest('.col-texto, .col-pdf') && e.key === 'ArrowUp') return
         e.preventDefault(); if (indice > 0) selecionar(vizinho(-1).id); break }
       case 'v': if (atual) { e.preventDefault(); void conferir('ok') } break
       case 'e': if (atual) { e.preventDefault(); setSobre('erro') } break
       case 'c': if (atual) { e.preventDefault(); setSobre('corrigir') } break
       case 'x': if (atual) { e.preventDefault(); setSobre('remover') } break
       case 'p': e.preventDefault(); mudar({ aba: aba === 'pdf' ? 'lido' : 'pdf' }); break
+      case 't': e.preventDefault(); mudar({ fonte: fonte === 'gabarito' ? '' : 'gabarito', aba: faixa === 'largo' ? '' : 'pdf' }); break
+      case '+': case '=': e.preventDefault(); mudarZoom(zoom + 0.1); break
+      case '-': e.preventDefault(); mudarZoom(zoom - 0.1); break
+      case '0': e.preventDefault(); mudarZoom(1); break
       case '?': e.preventDefault(); setSobre('ajuda'); break
     }
   })
@@ -384,7 +391,8 @@ export function Conferir({ params }: { params: Params }) {
         <section className="detalhe-col" aria-label="Questão selecionada">
           {!sel ? <SemSelecao tem={itens.length > 0} /> : (
             <Detalhe q={q} carregando={detalhe.carregando} erro={detalhe.erro} aoTentar={detalhe.recarregar} item={atual}
-              aba={aba} aoMudarAba={(a) => mudar({ aba: a })} cad={cad} aoMudarCad={(c) => mudar({ cad: c ? String(c) : '' })}
+              aba={aba} aoMudarAba={(a) => mudar({ aba: a })} fonte={fonte} aoMudarFonte={(f) => mudar({ fonte: f === 'gabarito' ? 'gabarito' : '' })}
+              zoom={zoom} aoZoom={mudarZoom} zoomPdf={zoomPdf} aoZoomPdf={mudarZoomPdf} cad={cad} aoMudarCad={(c) => mudar({ cad: c ? String(c) : '' })}
               voltar={() => mudar({ sel: '', cad: '' }, false)} faixa={faixa}
               ocupado={aplicando} posicao={indice >= 0 ? `${indice + 1} de ${fmt(total)}` : undefined}
               aoConferir={() => conferir('ok')} aoErro={() => setSobre('erro')} aoCorrigir={() => setSobre('corrigir')}
@@ -478,7 +486,8 @@ function SemSelecao({ tem }: { tem: boolean }) {
 
 function Detalhe(p: {
   q: QuestaoCompleta | null; carregando: boolean; erro: string | null; aoTentar: () => void; item?: ItemLista
-  aba: 'lido' | 'pdf'; aoMudarAba: (a: 'lido' | 'pdf') => void; cad?: number; aoMudarCad: (c?: number) => void
+  aba: 'lido' | 'pdf'; aoMudarAba: (a: 'lido' | 'pdf') => void; fonte: 'prova' | 'gabarito'; aoMudarFonte: (f: 'prova' | 'gabarito') => void
+  zoom: number; aoZoom: (z: number) => void; zoomPdf: number; aoZoomPdf: (z: number) => void; cad?: number; aoMudarCad: (c?: number) => void
   voltar: () => void; faixa: string; ocupado: boolean; posicao?: string
   aoConferir: () => void; aoErro: () => void; aoCorrigir: () => void; aoRemover: () => void; aoDesfazer: () => void
   anterior?: () => void; proxima?: () => void
@@ -524,20 +533,34 @@ function Detalhe(p: {
       </div>
 
 
-      <div className="detalhe-rolagem" tabIndex={-1}>
-        <Sinais q={q} />
-        <div className="abas-detalhe" role="tablist" aria-label="Visão">
-          <button role="tab" aria-selected={p.aba === 'lido'} onClick={() => p.aoMudarAba('lido')}>Como foi lido</button>
-          <button role="tab" aria-selected={p.aba === 'pdf'} onClick={() => p.aoMudarAba('pdf')}>Página do PDF <kbd>P</kbd></button>
+      <div className="abas-detalhe" role="tablist" aria-label="Visão">
+        <button role="tab" aria-selected={p.aba === 'lido'} onClick={() => p.aoMudarAba('lido')}>Como foi lido</button>
+        <button role="tab" aria-selected={p.aba === 'pdf'} onClick={() => p.aoMudarAba('pdf')}>PDF <kbd>P</kbd></button>
+      </div>
+      <div className="detalhe-corpo">
+        <div className="col-texto" data-painel="lido" data-oculto={p.aba !== 'lido'} style={{ '--zoom': p.zoom } as CSSProperties} tabIndex={-1}>
+          <Zoom rotulo="Texto" valor={p.zoom} aoMudar={p.aoZoom} min={0.8} max={2.4} dica="+  −  0" />
+          <Sinais q={q} />
+          <Leitura q={q} />
         </div>
-        <div className="cols">
-          <div data-painel="lido" data-oculto={p.aba !== 'lido'}><Leitura q={q} /></div>
-          <div data-painel="pdf" data-oculto={p.aba !== 'pdf'}>
-            <Pdf q={q} cad={p.cad} aoMudarCad={p.aoMudarCad} visivel={p.faixa === 'largo' || p.aba === 'pdf'} />
-          </div>
+        <div className="col-pdf" data-painel="pdf" data-oculto={p.aba !== 'pdf'}>
+          <Pdf q={q} cad={p.cad} aoMudarCad={p.aoMudarCad} visivel={p.faixa === 'largo' || p.aba === 'pdf'}
+            fonte={p.fonte} aoMudarFonte={p.aoMudarFonte} zoom={p.zoomPdf} aoZoom={p.aoZoomPdf} />
         </div>
       </div>
     </>
+  )
+}
+
+/** Botões − / % / + para ampliar o texto ou a página do PDF; o valor fica salvo entre visitas. */
+function Zoom({ rotulo, valor, aoMudar, min, max, dica }: { rotulo: string; valor: number; aoMudar: (z: number) => void; min: number; max: number; dica?: string }) {
+  return (
+    <div className="zoom" role="group" aria-label={`Tamanho: ${rotulo}`}>
+      <span className="meta">{rotulo}</span>
+      <button className="btn btn-fantasma btn-icone" onClick={() => aoMudar(valor - 0.1)} disabled={valor <= min} aria-label={`Diminuir ${rotulo.toLowerCase()}`} title={dica ? `Diminuir (${dica})` : 'Diminuir'}>−</button>
+      <button className="btn btn-fantasma zoom-valor" onClick={() => aoMudar(1)} aria-label={`${rotulo} em ${Math.round(valor * 100)}%. Voltar a 100%`} title="Voltar a 100%">{Math.round(valor * 100)}%</button>
+      <button className="btn btn-fantasma btn-icone" onClick={() => aoMudar(valor + 0.1)} disabled={valor >= max} aria-label={`Aumentar ${rotulo.toLowerCase()}`} title={dica ? `Aumentar (${dica})` : 'Aumentar'}>+</button>
+    </div>
   )
 }
 
@@ -593,9 +616,13 @@ function Leitura({ q }: { q: QuestaoCompleta }) {
   )
 }
 
-function Pdf({ q, cad, aoMudarCad, visivel }: { q: QuestaoCompleta; cad?: number; aoMudarCad: (c?: number) => void; visivel: boolean }) {
+function Pdf({ q, cad, aoMudarCad, visivel, fonte, aoMudarFonte, zoom, aoZoom }: {
+  q: QuestaoCompleta; cad?: number; aoMudarCad: (c?: number) => void; visivel: boolean
+  fonte: 'prova' | 'gabarito'; aoMudarFonte: (f: 'prova' | 'gabarito') => void; zoom: number; aoZoom: (z: number) => void
+}) {
   const ap = q.aplicacao
   const caderno = ap.caderno
+  const gab = fonte === 'gabarito' && !!ap.url_gabarito
   const [loc, setLoc] = useState<{ pagina: number; total: number; rect: number[] | null } | null>(null)
   const [pg, setPg] = useState<number | null>(null)
   const [erro, setErro] = useState<string | null>(null)
@@ -605,25 +632,32 @@ function Pdf({ q, cad, aoMudarCad, visivel }: { q: QuestaoCompleta; cad?: number
     if (!visivel) return
     let vivo = true
     setLoc(null); setPg(null); setErro(null); setPronta(false)
-    apiConf.localizar(caderno, ap.numero).then((r) => { if (vivo) { setLoc(r); setPg(r.pagina) } },
+    apiConf.localizar(caderno, ap.numero, gab).then((r) => { if (vivo) { setLoc(r); setPg(r.pagina) } },
       (e: unknown) => { if (vivo) setErro(e instanceof Error ? e.message : String(e)) })
     return () => { vivo = false }
-  }, [caderno, ap.numero, visivel])
+  }, [caderno, ap.numero, visivel, gab])
 
   const naPaginaDaQuestao = loc && pg === loc.pagina
   const src = loc && pg !== null ? apiConf.urlPagina(caderno, pg, naPaginaDaQuestao ? loc.rect : null) : null
   const irPara = (n: number) => { if (loc) { setPronta(false); setPg(Math.min(Math.max(n, 0), loc.total - 1)) } }
+  const original = gab ? ap.url_gabarito : ap.url_prova
 
   return (
-    <section className="pdf" aria-label="Página do PDF">
+    <section className="pdf" aria-label={gab ? 'PDF do gabarito' : 'Página do PDF da prova'}>
       <div className="pdf-barra">
-        {q.aplicacoes.length > 1 && (
+        {ap.url_gabarito && (
+          <div className="seg" role="tablist" aria-label="Qual PDF mostrar">
+            <button role="tab" aria-selected={!gab} onClick={() => aoMudarFonte('prova')}>Prova</button>
+            <button role="tab" aria-selected={gab} onClick={() => aoMudarFonte('gabarito')} title="PDF do gabarito, na página da seção deste cargo (T)">Gabarito <kbd>T</kbd></button>
+          </div>
+        )}
+        {q.aplicacoes.length > 1 && !gab && (
           <select className="selecao" value={cad ?? caderno} onChange={(e) => aoMudarCad(Number(e.target.value) === q.aplicacoes[0].caderno ? undefined : Number(e.target.value))} aria-label="Caderno mostrado">
             {q.aplicacoes.map((a) => <option key={`${a.caderno}-${a.numero}`} value={a.caderno}>
               {`Tipo ${a.tipo ?? '–'} · ${a.cargo.slice(0, 32)} · Q${a.numero}`}</option>)}
           </select>
         )}
-        {loc && pg !== null && (
+        {!gab && loc && pg !== null && (
           <>
             <button className="btn btn-fantasma btn-icone" onClick={() => irPara(pg - 1)} disabled={pg <= 0} aria-label="Página anterior"><Icone nome="esq" /></button>
             <span className="num">pág. {pg + 1} de {loc.total}</span>
@@ -632,16 +666,23 @@ function Pdf({ q, cad, aoMudarCad, visivel }: { q: QuestaoCompleta; cad?: number
           </>
         )}
         <span className="sep" />
-        <a className="btn btn-fantasma" href={apiConf.urlPdf(caderno, pg ?? undefined)} target="_blank" rel="noreferrer"><Icone nome="externo" tamanho={16} /> Abrir PDF</a>
+        {!gab && <Zoom rotulo="Página" valor={zoom} aoMudar={aoZoom} min={0.6} max={3} />}
+        <a className="btn btn-fantasma" href={apiConf.urlPdf(caderno, (gab ? loc?.pagina : pg) ?? undefined, gab)} target="_blank" rel="noreferrer"><Icone nome="externo" tamanho={16} /> Abrir PDF</a>
       </div>
+      {gab && ap.gabarito_secao && <div className="pdf-nota">Seção usada: <b>{ap.gabarito_secao}</b>{ap.gabarito_vinculo && ap.gabarito_vinculo !== 'alta' ? ` · confiança ${ap.gabarito_vinculo}` : ''}</div>}
       {erro ? (
         <div className="pdf-aviso">
-          <b>Não deu para mostrar a página.</b>
+          <b>Não deu para mostrar {gab ? 'o PDF do gabarito' : 'a página'}.</b>
           <span>{erro}. Dá para conferir pelo PDF original:</span>
-          <span><a href={ap.url_prova} target="_blank" rel="noreferrer">{ap.url_prova}</a></span>
+          <span>{original ? <a href={original} target="_blank" rel="noreferrer">{original}</a> : 'sem endereço guardado'}</span>
+        </div>
+      ) : gab ? (
+        <div className="pdf-quadro pdf-iframe">
+          {loc ? <iframe key={`${caderno}-${loc.pagina}`} title="PDF do gabarito" src={`${apiConf.urlPdf(caderno, undefined, true).replace('#', '')}#page=${loc.pagina + 1}&view=FitH`} />
+            : <div className="esqueleto" aria-hidden="true" />}
         </div>
       ) : (
-        <div className="pdf-quadro">
+        <div className="pdf-quadro" style={{ '--zoom-pdf': zoom } as CSSProperties}>
           {(!src || !pronta) && <div className="esqueleto" aria-hidden="true" />}
           {src && <img key={src} src={src} alt={`Página ${(pg ?? 0) + 1} do PDF com a questão ${ap.numero} destacada`}
             style={pronta ? undefined : { position: 'absolute', opacity: 0, pointerEvents: 'none', width: 1 }} onLoad={() => setPronta(true)} onError={() => setErro('A imagem da página não carregou')} />}
@@ -761,7 +802,8 @@ function RemoverFiltroDialogo({ total, descricao, aoFechar, aoConfirmar, ocupado
 function Atalhos({ aoFechar }: { aoFechar: () => void }) {
   const linhas: [string, string][] = [
     ['J  ou  ↓', 'Próxima questão'], ['K  ou  ↑', 'Questão anterior'], ['V', 'Marcar como certa e ir para a próxima'], ['E', 'Marcar erro'],
-    ['C', 'Corrigir texto e gabarito'], ['X', 'Remover a questão'], ['P', 'Alternar entre texto lido e página do PDF'],
+    ['C', 'Corrigir texto e gabarito'], ['X', 'Remover a questão'], ['P', 'Alternar entre texto lido e PDF (em telas estreitas)'], ['T', 'Trocar o PDF entre prova e gabarito'],
+    ['+  −  0', 'Aumentar, diminuir ou voltar ao tamanho do texto'],
     ['/', 'Buscar'], ['G depois P, C, D ou M', 'Ir para Painel, Conferir, Cadernos ou Mapa'], ['?', 'Mostrar esta ajuda'], ['Esc', 'Fechar painéis'],
   ]
   return (

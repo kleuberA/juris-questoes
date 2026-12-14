@@ -132,12 +132,17 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
                 return self._json({"erro": "cad inválido"}, 400)
             con = abrir()
             try:
-                caminho = pagina.pdf_local(con, cad, caminho_db.parent)
+                gab = q.get("tipo") == "gabarito"
+                caminho = pagina.pdf_local(con, cad, caminho_db.parent, gabarito=gab)
                 if caminho is None:
-                    return self._json({"erro": "PDF deste caderno não está no cache local"}, 404)
+                    return self._json({"erro": ("PDF do gabarito" if gab else "PDF deste caderno")
+                                       + " não está no cache local"}, 404)
                 if url.path == "/api/pdf":
                     return self._bytes(caminho.read_bytes(), "application/pdf")
                 with pymupdf.open(str(caminho)) as doc:
+                    if url.path == "/api/localizar" and gab:
+                        secao = con.execute("SELECT gabarito_secao FROM caderno WHERE id = ?", (cad,)).fetchone()[0]
+                        return self._json({"pagina": pagina.pagina_do_gabarito(doc, secao), "total": len(doc), "rect": None})
                     if url.path == "/api/localizar":
                         n = int(q.get("n", "0") or 0)
                         return self._json(pagina.localizar(doc, n, *pagina.dados_da_questao(con, cad, n)))
