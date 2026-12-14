@@ -476,7 +476,7 @@ class Banco:
         """Traduz, nas questões já gravadas, os símbolos Symbol/Wingdings (U+F0xx) para Unicode e marca `simbolos`
         onde sobrou algum sem tradução. O id da questão não muda; o hash novo do texto vira alias do id, para a
         próxima coleta achar a questão (e não criar outra). Devolve (questões traduzidas, marcadas)."""
-        from .simbolos import REGEX_RESIDUO, decodificar
+        from .simbolos import REGEX_RESIDUO
         traduzidas = marcadas = 0
         textos = defaultdict(list)
         for r in self.con.execute("SELECT questao_id, ordem, texto FROM alternativa ORDER BY questao_id, ordem"):

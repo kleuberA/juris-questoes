@@ -4,7 +4,6 @@ Cargo e nível vêm da estrutura da página do concurso: cada bloco de data traz
 ("Prova Objetiva"), cabeçalhos recuados (`Indent1..3`: nível/cargo) e os links "Tipo N".
 O parser de PDF ainda é o de `scrape_fgv_questoes.py` (importado sob demanda).
 """
-import difflib
 import hashlib
 import re
 import unicodedata

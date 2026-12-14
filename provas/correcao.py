@@ -9,7 +9,6 @@ As alternativas ficam em `alternativa(ordem)`: a ordem é canônica e cada cader
 para ela (`aplicacao.letras_json`). Editar o texto mexe na linha; a letra de cada caderno continua certa.
 """
 import json
-import re
 import sqlite3
 
 from .core import dedupe

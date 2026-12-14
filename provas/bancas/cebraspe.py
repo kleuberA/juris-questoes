@@ -19,8 +19,7 @@ texto do item não se mistura com o comando seguinte.
 """
 import re
 import unicodedata
-from collections import Counter
-from datetime import date, datetime
+from datetime import datetime
 
 from ..core.http import Cliente
 from ..core.models import GabaritoItem, QuestaoLida, VinculoGabarito
