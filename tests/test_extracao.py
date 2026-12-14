@@ -602,3 +602,48 @@ class RodapeOab(unittest.TestCase):
         q = oab.parse_prova(texto)
         self.assertEqual(len(q), 2)                      # a menção na capa não corta a prova inteira
         self.assertEqual(q[-1]["alternativas"]["D"], "oito")
+
+
+class TitulosComPrefixoComum(unittest.TestCase):
+    """seducmt25: todas as seções são "Professor de Educação Básica - X"; o prefixo não pode decidir."""
+
+    @staticmethod
+    def _gabarito():
+        cargos = ["Artes", "Biologia", "Física", "Língua estrangeira - Inglês", "Matemática", "Química"]
+        blocos = []
+        for k, c in enumerate(cargos):
+            letras = "ABCDE"
+            linhas = [f"{n}\n{letras[(n + k) % 5]}" for n in range(1, 21)]
+            blocos.append(f"Professor de Educação Básica - {c} - 1 - Turno Tarde\n" + "\n".join(linhas))
+        return "\n".join(blocos)
+
+    def test_ingles_nao_vira_artes(self):
+        from provas.bancas.fgv import vincular_gabarito
+        capa = "CONCURSO PÚBLICO\nPROFESSOR DE EDUCAÇÃO BÁSICA\nTARDE\nHABILITAÇÃO LÍNGUA INGLESA\nTIPO 1 - BRANCA"
+        v = vincular_gabarito(self._gabarito(), "1", ["Professor de Educação Básica - Habilitação: Inglês"], capa)
+        self.assertIsNotNone(v.respostas)
+        self.assertIn("Inglês", v.rotulo)
+        self.assertEqual(v.respostas[1].letra, "ABCDE"[(1 + 3) % 5])
+
+
+class QuestaoComTabelaENumeroSolto(unittest.TestCase):
+    """seducmt25 Inglês: a tabela da Q25 tem a célula "26 / estudantes", que não abre a questão 26."""
+
+    @staticmethod
+    def _linhas(com_tabela=True):
+        base = ["1 (M2CD_01)", "", "Enunciado um", "(A) a", "(B) b", "(C) c", "(D) d", "(E) e",
+                "2 (M2CD_02)", "", "Enunciado dois, com quadro:"]
+        if com_tabela:
+            base += [f"linha {i}" for i in range(90)] + ["26 ", "estudantes ", "On "]
+        base += ["Qual a correta?", "(A) a", "(B) b", "(C) c", " D) d sem parêntese", "(E) e",
+                 "3 (M2CD_03)", "", "Enunciado três", "(A) a", "(B) b", "(C) c", "(D) d", "(E) e"]
+        return base
+
+    def test_numero_de_celula_nao_corta_a_questao(self):
+        qs = legado.parse_questoes(self._linhas())
+        self.assertEqual([q["numero"] for q in qs], [1, 2, 3])
+        self.assertEqual(sorted(qs[1]["alternativas"]), list("ABCDE"))
+
+    def test_alternativa_sem_parentese_de_abertura(self):
+        qs = legado.parse_questoes(self._linhas(False))
+        self.assertEqual(qs[1]["alternativas"]["D"].strip().startswith("d sem"), True)

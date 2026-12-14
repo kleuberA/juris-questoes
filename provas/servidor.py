@@ -159,6 +159,16 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
             self.wfile.write(corpo)
 
         def do_POST(self):
+            try:
+                self._post()
+            except sqlite3.OperationalError as exc:
+                # outro programa (recoleta, enriquecimento) está gravando no banco: avisa em vez de derrubar a conexão
+                ocupado = "locked" in str(exc) or "busy" in str(exc)
+                self._json({"erro": "O banco está ocupado com outra gravação (uma coleta em andamento?). "
+                                    "Tente de novo em instantes." if ocupado else f"erro no banco: {exc}"},
+                           503 if ocupado else 500)
+
+        def _post(self):
             if not self._host_ok():
                 return self._json({"erro": "host inválido"}, 403)
             if "application/json" not in (self.headers.get("Content-Type") or ""):

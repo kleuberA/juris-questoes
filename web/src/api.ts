@@ -142,7 +142,7 @@ export const rotuloArtigo = (a: { sigla?: string | null; norma_nome?: string; no
 // ───────────────────────── conferência (provas/conferencia.py)
 
 export type FiltrosConf = {
-  banca?: string; concurso?: string; caderno?: string; status?: string; motivo?: string; conf?: string
+  banca?: string; concurso?: string; caderno?: string; status?: string; motivo?: string; disciplina?: string; conf?: string
   gab?: string; fig?: string; corrigida?: string; removidas?: string; q?: string
 }
 
@@ -191,6 +191,7 @@ export type ResumoConf = {
 export type OpcoesConf = {
   bancas: { id: string; nome: string }[]
   concursos: { id: string; banca: string; nome: string; ano: number | null; cadernos: number }[]
+  disciplinas: { id: string; nome: string; grupo: string | null; questoes: number }[]
   tipos_de_erro: string[]
   motivos: { id: string; questoes: number }[]
 }
@@ -230,6 +231,9 @@ export const apiConf = {
     enviar<{ ok: boolean }>('/api/conf/conferir', { ids, estado, tipo, nota }),
   remover: (ids: string[], motivo: string) => enviar<{ ok: boolean }>('/api/remover', { ids, motivo }),
   restaurar: (ids: string[]) => enviar<{ ok: boolean }>('/api/restaurar', { ids }),
+  /** Remove todas as questões que o filtro mostra; `esperadas` é a contagem que o usuário viu (o servidor recusa se mudou). */
+  removerFiltro: (filtros: FiltrosConf, esperadas: number, motivo: string, restaurar = false) =>
+    enviar<{ ok: boolean; afetadas: number; ids: string[] }>('/api/conf/remover_filtro', { filtros, esperadas, motivo, restaurar }),
   corrigir: (id: string, c: { enunciado: string; texto_apoio: string; alternativas: Record<string, string>; resposta: string }) =>
     enviar<{ ok: boolean }>('/api/corrigir', { id, ...c }),
   reverter: (id: string) => enviar<{ ok: boolean }>('/api/reverter', { id }),

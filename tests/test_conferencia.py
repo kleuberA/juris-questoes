@@ -71,6 +71,39 @@ class TestConferencia(unittest.TestCase):
         d, st = conferencia.api_post(self.con, "/api/conf/conferir", {"ids": ["nao-existe"], "estado": "ok"})
         self.assertEqual((st, d["afetadas"]), (200, 0))
 
+    def _disciplinas(self):
+        self.con.execute("INSERT INTO disciplina (id, nome, grupo, juridica) VALUES (1, 'Língua Portuguesa', 'x', 0)")
+        self.con.execute("UPDATE questao SET disciplina_id = 1 WHERE id = ?", (self.ids["primeira questao"],))
+        self.con.commit()
+
+    def test_filtro_por_disciplina_e_opcoes(self):
+        self._disciplinas()
+        self.assertEqual(self.lista(disciplina="1")["total"], 1)
+        self.assertEqual(self.lista(disciplina="-")["total"], 1)        # a que não tem disciplina
+        ops, _ = conferencia.api_get(self.con, "/api/conf/opcoes", {})
+        self.assertEqual([(d["nome"], d["questoes"]) for d in ops["disciplinas"]], [("Língua Portuguesa", 1)])
+
+    def test_remover_filtro_remove_so_a_disciplina_e_da_para_restaurar(self):
+        self._disciplinas()
+        d, st = conferencia.api_post(self.con, "/api/conf/remover_filtro",
+                                     {"filtros": {"disciplina": "1"}, "esperadas": 1, "motivo": "fora do escopo"})
+        self.assertEqual((st, d["afetadas"]), (200, 1))
+        self.assertEqual(d["ids"], [self.ids["primeira questao"]])
+        self.assertEqual(self.lista()["total"], 1)                    # a outra continua
+        self.assertEqual(self.lista(removidas="1")["total"], 1)
+        d2, st = conferencia.api_post(self.con, "/api/conf/remover_filtro",
+                                      {"filtros": {"disciplina": "1", "removidas": "1"}, "restaurar": True, "esperadas": 1})
+        self.assertEqual((st, d2["afetadas"]), (200, 1))
+        self.assertEqual(self.lista()["total"], 2)
+
+    def test_remover_filtro_exige_filtro_e_contagem_certa(self):
+        self._disciplinas()
+        d, st = conferencia.api_post(self.con, "/api/conf/remover_filtro", {"filtros": {"conf": "pendente"}})
+        self.assertEqual(st, 422)                                     # sem filtro que restrinja: não remove o banco todo
+        d, st = conferencia.api_post(self.con, "/api/conf/remover_filtro", {"filtros": {"disciplina": "1"}, "esperadas": 5})
+        self.assertEqual(st, 409)
+        self.assertEqual(self.lista()["total"], 2)                    # nada foi removido
+
     def test_detalhe_traz_alternativas_e_sinais(self):
         d, st = conferencia.api_get(self.con, "/api/conf/questao", {"id": self.ids["segunda questao"]})
         self.assertEqual(st, 200)

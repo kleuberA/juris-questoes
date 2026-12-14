@@ -332,7 +332,27 @@ def pedacos_comuns(rotulos):
     return {k for k, donos in vistos.items() if len(donos) > 1}
 
 
-def pontuar_secao(rotulo, ev, codigo=None, comuns=frozenset()):
+def _menos_uma_vez(palavras, comuns):
+    """As palavras sem a 1ª ocorrência de cada palavra comum: "Educação" de "Educação Básica" sai, mas o de
+    "Educação Física" fica (é o que separa esse cargo de "Física")."""
+    faltam, saida = set(comuns), []
+    for t in palavras:
+        if t in faltam:
+            faltam.discard(t)
+        else:
+            saida.append(t)
+    return saida
+
+
+def palavras_em_todas(rotulos, minimo=3):
+    """Palavras presentes no título de todas as seções do gabarito (com pelo menos `minimo` títulos distintos)."""
+    distintos = {normalizar(r): set(_tokens_cargo(r)) for r in rotulos}
+    if len(distintos) < minimo:
+        return frozenset()
+    return frozenset(set.intersection(*distintos.values()))
+
+
+def pontuar_secao(rotulo, ev, codigo=None, comuns=frozenset(), ubiquos=frozenset()):
     """(nota 0..1+, desempate, precisão) do título de uma seção do gabarito para este caderno. Vale a
     melhor concordância com qualquer evidência, para o título inteiro ou um pedaço que distingue a seção
     (ver variantes_do_titulo e pedacos_comuns). `precisão`: fração das palavras do título que a melhor
@@ -344,8 +364,14 @@ def pontuar_secao(rotulo, ev, codigo=None, comuns=frozenset()):
     if not variantes[0][0]:
         return 0.5, 0.5, 1.0
     variantes = variantes[:1] + [(tk, peso) for tk, peso in variantes[1:] if tuple(sorted(tk)) not in comuns]
+    fontes = (ev.nomes, ev.capa)
+    if ubiquos:
+        # palavra que está no título de TODAS as seções ("Professor de Educação Básica") não distingue nenhuma:
+        # contava como acerto igual para "Artes" e "Língua estrangeira - Inglês" e o título mais curto ganhava
+        variantes = [(_menos_uma_vez(tk, ubiquos) or tk, peso) for tk, peso in variantes]
+        fontes = tuple([_menos_uma_vez(e, ubiquos) or e for e in fonte] for fonte in fontes)
     por_fonte, melhor = [], (0.0, 0.0)
-    for fonte in (ev.nomes, ev.capa):
+    for fonte in fontes:
         topo = (0.0, 0.0)
         for tk, peso in variantes:
             for e in fonte:
@@ -517,14 +543,30 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
     # mesmo cargo e tipo, mas a prova do outro turno; se o turno elimina tudo, capa e gabarito divergem só no
     # rótulo do turno (TRF5: capa "TARDE", gabarito "Turno Manhã") e o turno não serve de filtro
     no_turno = [(k, s) for k, s in do_tipo if not (s[2] and turno_capa and s[2] != turno_capa)]
-    candidatos = []
-    comuns = pedacos_comuns(sc[0] for _, sc in (no_turno or do_tipo))
-    for k, (rotulo, tipo_sec, turno, respostas, codigo) in (no_turno or do_tipo):
-        nota, desempate, precisao = pontuar_secao(rotulo, ev, codigo, comuns)
-        candidatos.append((nota, desempate, -k, respostas, rotulo, precisao))
+    base = no_turno or do_tipo
+    comuns = pedacos_comuns(sc[0] for _, sc in base)
+
+    def pontuar(ubiquos):
+        cands = []
+        for k, (rotulo, tipo_sec, turno, respostas, codigo) in base:
+            nota, desempate, precisao = pontuar_secao(rotulo, ev, codigo, comuns, ubiquos)
+            cands.append((nota, desempate, -k, respostas, rotulo, precisao))
+        cands.sort(key=lambda c: c[:3], reverse=True)
+        return cands
+
+    def empate_entre_respostas(cands):
+        rv = [c for c in cands[1:] if c[3] != cands[0][3]]
+        return bool(rv) and cands[0][0] - rv[0][0] < MARGEM_EMPATE and cands[0][1] - rv[0][1] < MARGEM_SOMA
+
+    candidatos = pontuar(frozenset())
     if not candidatos:
         return None
-    candidatos.sort(key=lambda c: c[:3], reverse=True)
+    if empate_entre_respostas(candidatos):
+        # todo título começa igual ("Professor de Educação Básica - Artes", "... - Língua estrangeira - Inglês"): a
+        # palavra que está em todos não distingue nenhum. Descontada, a seção certa se destaca; senão fica o empate.
+        melhor = pontuar(palavras_em_todas([sc[0] for _, sc in base]))
+        if not empate_entre_respostas(melhor):
+            candidatos = melhor
     nota, soma, _, respostas, rotulo, precisao = candidatos[0]
     rivais = [c for c in candidatos[1:] if c[3] != respostas]      # mesmas respostas não é conflito
     margem = nota - rivais[0][0] if rivais else None

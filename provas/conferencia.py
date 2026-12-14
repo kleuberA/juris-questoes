@@ -67,6 +67,10 @@ def _filtros(q):
         pede("qs"); w.append("qs.qa_status = ?"); args.append(q["status"])
     if q.get("motivo"):
         pede("qs"); w.append("(',' || qs.qa_motivo || ',') LIKE ?"); args.append(f"%,{q['motivo']},%")
+    if q.get("disciplina") == "-":
+        pede("qs"); w.append("qs.disciplina_id IS NULL")
+    elif q.get("disciplina"):
+        pede("qs"); w.append("qs.disciplina_id = ?"); args.append(q["disciplina"])
     conf = q.get("conf")
     if conf == "pendente":
         pede("cf"); w.append("cf.questao_id IS NULL")
@@ -124,7 +128,10 @@ def opcoes(con, q=None):
     for (m,) in con.execute("SELECT qa_motivo FROM questao WHERE qa_status != 'ok'"):
         for x in _motivos(m):
             motivos[x] = motivos.get(x, 0) + 1
-    return {"bancas": bancas, "concursos": concursos, "tipos_de_erro": list(TIPOS_DE_ERRO),
+    disciplinas = [{"id": r[0], "nome": r[1], "grupo": r[2], "questoes": r[3]} for r in con.execute(
+        """SELECT d.id, d.nome, d.grupo, COUNT(*) FROM questao qs JOIN disciplina d ON d.id = qs.disciplina_id
+           WHERE qs.id NOT IN (SELECT questao_id FROM questao_removida) GROUP BY d.id ORDER BY COUNT(*) DESC""")]
+    return {"bancas": bancas, "concursos": concursos, "disciplinas": disciplinas, "tipos_de_erro": list(TIPOS_DE_ERRO),
             "motivos": [{"id": k, "questoes": v} for k, v in sorted(motivos.items(), key=lambda kv: -kv[1])]}
 
 
@@ -417,6 +424,37 @@ def conferir(con, corpo):
 
 # ---------------------------------------------------------------- rotas
 
+FILTROS_QUE_RESTRINGEM = ("banca", "concurso", "caderno", "status", "motivo", "disciplina", "gab", "fig", "corrigida", "q")
+
+
+def remover_filtro(con, corpo):
+    """Remove (sem apagar) todas as questões que o filtro mostra; com `restaurar`, devolve as removidas que ele mostra. `esperadas` é a contagem que o
+    usuário viu: se o banco mudou desde então, nada é removido. Exige algum filtro que restrinja (não vale remover o
+    banco inteiro de uma vez) e ignora as que já estão removidas."""
+    filtros = {k: str(v) for k, v in (corpo.get("filtros") or {}).items() if v not in (None, "")}
+    if not any(filtros.get(k) for k in FILTROS_QUE_RESTRINGEM):
+        raise ValueError("escolha ao menos um filtro (disciplina, banca, concurso...) antes de remover em massa")
+    restaurar = bool(corpo.get("restaurar"))
+    filtros["removidas"] = "1" if restaurar else ""      # remover: só as ainda não removidas; restaurar: só as removidas
+    w, args, usa = _filtros(filtros)
+    ids = [r[0] for r in con.execute(f"SELECT DISTINCT a.questao_id {_base(usa)} WHERE {w}", args)]
+    esperadas = corpo.get("esperadas")
+    if esperadas is not None and int(esperadas) != len(ids):
+        raise ConflitoDeContagem(f"o filtro agora tem {len(ids)} questões, não {int(esperadas)}; recarregue a lista e confira")
+    motivo = str(corpo.get("motivo") or "")[:200]
+    if restaurar:
+        con.executemany("DELETE FROM questao_removida WHERE questao_id = ?", [(i,) for i in ids])
+    else:
+        con.executemany("INSERT OR REPLACE INTO questao_removida (questao_id, motivo) VALUES (?,?)", [(i, motivo) for i in ids])
+    con.commit()
+    invalidar()
+    return {"ok": True, "afetadas": len(ids), "ids": ids}
+
+
+class ConflitoDeContagem(ValueError):
+    pass
+
+
 def caminho_da_imagem(data_dir, arquivo):
     """Caminho seguro de uma imagem extraída (sempre dentro de data/raw)."""
     base = (Path(data_dir) / "raw").resolve()
@@ -449,6 +487,13 @@ def api_post(con, rota, corpo):
     if rota == "/api/conf/conferir":
         try:
             return conferir(con, corpo), 200
+        except ValueError as exc:
+            return {"erro": str(exc)}, 422
+    if rota == "/api/conf/remover_filtro":
+        try:
+            return remover_filtro(con, corpo), 200
+        except ConflitoDeContagem as exc:
+            return {"erro": str(exc)}, 409
         except ValueError as exc:
             return {"erro": str(exc)}, 422
     return {"erro": "rota desconhecida"}, 404

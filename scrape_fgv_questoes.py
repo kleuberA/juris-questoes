@@ -605,9 +605,18 @@ def _tem_alternativa_adiante(linhas, i, numero):
     for j in range(i + 1, min(i + 500, len(linhas))):
         if REGEX_ALTERNATIVA.match(linhas[j]):
             return True
-        if j > i + 80 and linhas[j].strip() == str(numero + 1):
+        if j > i + 80 and linhas[j].strip() == str(numero + 1) and _parece_inicio(linhas, j):
             return False
     return False
+
+
+def _parece_inicio(linhas, j):
+    """O número isolado na linha j abre mesmo uma questão? Não, se a linha seguinte (sem linha em branco no meio)
+    é uma palavra solta em minúscula: célula de tabela ("26" / "estudantes"). Enunciado que começa em minúscula
+    ou em símbolo ("𝜋") continua valendo."""
+    if j + 1 < len(linhas):
+        return not re.fullmatch(r"[a-zçáàâãéêíóôõú]{3,}", linhas[j + 1].strip())
+    return True
 
 
 REGEX_MARCADOR_SOLO = re.compile(r"^\s*\(([A-E])\)\s*$")
@@ -744,7 +753,7 @@ def _sequencia_a_partir(linhas, primeiro, primeira_linha=0):
     inicios, esperado = [], primeiro
     for i in range(primeira_linha, len(linhas)):
         m = REGEX_NUMERO.match(linhas[i])
-        if m and int(m.group(1)) == esperado and i + 1 < len(linhas):
+        if m and int(m.group(1)) == esperado and i + 1 < len(linhas) and _parece_inicio(linhas, i):
             if _tem_alternativa_adiante(linhas, i, esperado):
                 inicios.append(i)
                 esperado += 1
@@ -824,6 +833,9 @@ def parse_questoes(linhas):
                 extra = [linha] if (re.match(r"\s*Aten[çc][ãa]o\s*:", linha) or REGEX_LEIA_TEXTO.match(linha)) else []
                 continue
             m = REGEX_ALTERNATIVA.match(linha)
+            if not m and atual and len(atual) == 1:
+                # " D) texto": o "(" saiu na gráfica; só vale como a letra que vem logo depois da última lida
+                m = re.match(rf"^\s*({chr(ord(atual) + 1)})\)\s+(\S.*)$", linha) if atual < "E" else None
             if m:
                 atual = m.group(1)
                 alternativas[atual] = [m.group(2)]

@@ -6,7 +6,7 @@ import type { Params } from './rota'
 import { useRota } from './rota'
 import { Chip, comAno, Confirmar, Esqueletos, FaixaErro, fmt, Lateral, NOMES_BANCA, useAviso, Vazio } from './ui'
 
-const CHAVES: (keyof FiltrosConf)[] = ['banca', 'concurso', 'caderno', 'status', 'motivo', 'conf', 'gab', 'fig', 'corrigida', 'removidas', 'q']
+const CHAVES: (keyof FiltrosConf)[] = ['banca', 'concurso', 'caderno', 'status', 'motivo', 'disciplina', 'conf', 'gab', 'fig', 'corrigida', 'removidas', 'q']
 const PADRAO: FiltrosConf = { status: 'revisar', conf: 'pendente' }
 
 /** Filtros efetivos: sem nenhum na URL vale a fila de trabalho (para revisar, ainda não conferidas). */
@@ -23,6 +23,7 @@ const ROTULOS: Record<string, (v: string, ctx: Contexto) => string> = {
   caderno: (v) => `caderno ${v}`,
   status: (v) => (v === 'revisar' ? 'Leitor: para revisar' : 'Leitor: sem alertas'),
   motivo: (v) => `Motivo: ${NOMES_MOTIVO[v] ?? v}`,
+  disciplina: (v, c) => (v === '-' ? 'Sem disciplina' : c.disciplinas.find((d) => String(d.id) === v)?.nome ?? `Disciplina ${v}`),
   conf: (v) => ({ pendente: 'Ainda não conferidas', ok: 'Conferidas', erro: 'Com erro marcado' })[v] ?? v,
   gab: (v) => ({ sem: 'Sem gabarito', anulada: 'Anuladas', preliminar: 'Gabarito preliminar', duvida: 'Cargo do gabarito duvidoso' })[v] ?? v,
   fig: () => 'Com figura',
@@ -30,7 +31,7 @@ const ROTULOS: Record<string, (v: string, ctx: Contexto) => string> = {
   removidas: (v) => (v === '1' ? 'Só removidas' : 'Com removidas'),
   q: (v) => `“${v}”`,
 }
-type Contexto = { concursos: { id: string; nome: string }[] }
+type Contexto = { concursos: { id: string; nome: string }[]; disciplinas: { id: string; nome: string }[] }
 
 export function Conferir({ params }: { params: Params }) {
   const { mudar } = useRota()
@@ -117,6 +118,7 @@ export function Conferir({ params }: { params: Params }) {
   // seleção em lote: marcar várias questões de uma vez (ex.: uma prova inteira que o leitor leu sem alertas)
   const [lote, setLote] = useState(false)
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set())
+  const [removendoFiltro, setRemovendoFiltro] = useState(false)
   const [confirmaLote, setConfirmaLote] = useState<null | 'ok' | 'pendente'>(null)
   const ultimaMarcada = useRef<number>(-1)
   useEffect(() => { setMarcadas(new Set()); ultimaMarcada.current = -1 }, [chaveFiltros])
@@ -133,6 +135,34 @@ export function Conferir({ params }: { params: Params }) {
   }
   const alvosLote = itens.filter((i) => marcadas.has(i.id))
   const comErroNoLote = alvosLote.filter((i) => i.conferencia === 'erro').length
+
+  const restringe = ['banca', 'concurso', 'caderno', 'status', 'motivo', 'disciplina', 'gab', 'fig', 'corrigida', 'q'].some((k) => filtros[k as keyof FiltrosConf])
+
+  async function removerDoFiltro(motivo: string) {
+    setAplicando(true)
+    try {
+      const r = await apiConf.removerFiltro(filtros, total, motivo)
+      setRemovendoFiltro(false); setMarcadas(new Set()); setItens([]); setTotal(0); opcoes.recarregar()
+      aviso(`${fmt(r.afetadas)} questões removidas`, { acao: { rotulo: 'Desfazer', fazer: async () => {
+        await apiConf.restaurar(r.ids); buscar(1, true); opcoes.recarregar()
+      } } })
+      buscar(1, true)
+    } catch (e) {
+      aviso(`Não consegui remover: ${e instanceof Error ? e.message : e}`, { erro: true })
+      setRemovendoFiltro(false)
+    } finally { setAplicando(false) }
+  }
+
+  async function restaurarDoFiltro() {
+    setAplicando(true)
+    try {
+      const r = await apiConf.removerFiltro(filtros, total, '', true)
+      aviso(`${fmt(r.afetadas)} questões restauradas`)
+      buscar(1, true); opcoes.recarregar()
+    } catch (e) {
+      aviso(`Não consegui restaurar: ${e instanceof Error ? e.message : e}`, { erro: true })
+    } finally { setAplicando(false) }
+  }
 
   async function aplicarLote(estado: 'ok' | 'pendente') {
     // "certas" não passa por cima de quem você marcou com erro: o tipo e a nota se perderiam
@@ -229,8 +259,9 @@ export function Conferir({ params }: { params: Params }) {
     }
   })
 
-  const ctx: Contexto = { concursos: opcoes.dados?.concursos ?? [] }
+  const ctx: Contexto = { concursos: opcoes.dados?.concursos ?? [], disciplinas: opcoes.dados?.disciplinas ?? [] }
   const ativos = CHAVES.filter((k) => filtros[k] && k !== 'q')
+  const descricaoFiltro = CHAVES.filter((k) => filtros[k]).filter((k) => k !== 'removidas').map((k) => ROTULOS[k](filtros[k] as string, ctx)).join(' · ')
   const concursosVisiveis = (opcoes.dados?.concursos ?? []).filter((c) => !filtros.banca || c.banca === filtros.banca)
   const aberto = faixa === 'estreito' ? !!sel : true
 
@@ -257,6 +288,8 @@ export function Conferir({ params }: { params: Params }) {
             opcoes={[['', 'Todas'], ...(opcoes.dados?.bancas ?? []).map((b) => [b.id, b.nome] as [string, string])]} />
           <Seletor rotulo="Concurso" valor={filtros.concurso ?? ''} aoMudar={(v) => aplicar({ concurso: v })}
             opcoes={[['', 'Todos'], ...concursosVisiveis.map((c) => [c.id, `${comAno(nomeCurto(c.nome), c.ano)}`] as [string, string])]} larga />
+          <Seletor rotulo="Disciplina" valor={filtros.disciplina ?? ''} aoMudar={(v) => aplicar({ disciplina: v })}
+            opcoes={[['', 'Todas'], ['-', 'Sem disciplina'], ...(opcoes.dados?.disciplinas ?? []).map((d) => [String(d.id), `${d.nome} (${fmt(d.questoes)})`] as [string, string])]} larga />
           <Seletor rotulo="Sua conferência" valor={filtros.conf ?? ''} aoMudar={(v) => aplicar({ conf: v })}
             opcoes={[['', 'Todas'], ['pendente', 'Ainda não conferidas'], ['ok', 'Conferidas'], ['erro', 'Com erro marcado']]} />
           <button className="btn btn-fantasma filtros-mais-botao" aria-expanded={maisAbertos} onClick={() => setMaisAbertos((v) => !v)}>
@@ -269,6 +302,8 @@ export function Conferir({ params }: { params: Params }) {
               opcoes={[['', 'Todos'], ['sem', 'Sem gabarito'], ['anulada', 'Anuladas'], ['preliminar', 'Só preliminar'], ['duvida', 'Cargo duvidoso']]} />
             <Seletor rotulo="Motivo do alerta" valor={filtros.motivo ?? ''} aoMudar={(v) => aplicar({ motivo: v })}
               opcoes={[['', 'Qualquer'], ...(opcoes.dados?.motivos ?? []).map((m) => [m.id, `${NOMES_MOTIVO[m.id] ?? m.id} (${fmt(m.questoes)})`] as [string, string])]} />
+            <Seletor rotulo="Removidas" valor={filtros.removidas ?? ''} aoMudar={(v) => aplicar({ removidas: v })}
+              opcoes={[['', 'Escondidas'], ['1', 'Só as removidas'], ['todas', 'Mostrar junto']]} />
             <Seletor rotulo="Figura" valor={filtros.fig ?? ''} aoMudar={(v) => aplicar({ fig: v })} opcoes={[['', 'Tanto faz'], ['1', 'Com figura']]} curta />
           </>}
         </div>
@@ -288,8 +323,20 @@ export function Conferir({ params }: { params: Params }) {
         <section className="lista-col" aria-label="Lista de questões">
           <div className="lista-cab">
             <span>{carregando && !itens.length ? 'Carregando…' : <><b className="num">{fmt(total)}</b> {total === 1 ? 'questão' : 'questões'}</>}</span>
-            <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {itens.length > 0 && !lote && <span className="meta">{fmt(itens.length)} na tela</span>}
+            <span style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {itens.length > 0 && !lote && !restringe && <span className="meta">{fmt(itens.length)} na tela</span>}
+              {total > 0 && restringe && !lote && filtros.removidas === '1' && (
+                <button className="btn btn-fantasma" style={{ minHeight: 28, padding: '0 8px' }} disabled={aplicando} onClick={restaurarDoFiltro}
+                  title="Devolve ao sistema todas as questões removidas que este filtro mostra">
+                  <Icone nome="desfazer" tamanho={14} /> Restaurar as {fmt(total)}
+                </button>
+              )}
+              {total > 0 && restringe && !lote && filtros.removidas !== '1' && (
+                <button className="btn btn-fantasma btn-perigo" style={{ minHeight: 28, padding: '0 8px' }} onClick={() => setRemovendoFiltro(true)}
+                  title="Remove todas as questões que este filtro mostra (dá para restaurar)">
+                  <Icone nome="lixeira" tamanho={14} /> Remover as {fmt(total)}
+                </button>
+              )}
               {itens.length > 0 && (
                 <button className="btn btn-fantasma" style={{ minHeight: 28, padding: '0 8px' }} aria-pressed={lote}
                   onClick={() => { setLote((v) => !v); setMarcadas(new Set()) }}>{lote ? 'Concluir' : 'Selecionar várias'}</button>
@@ -353,6 +400,8 @@ export function Conferir({ params }: { params: Params }) {
       {sobre === 'corrigir' && q && <Corrigir q={q} aoFechar={() => setSobre(null)} aoSalvar={() => {
         setSobre(null); atualizarItem(q.id, { corrigida: true }); detalhe.recarregar() }} />}
       {sobre === 'remover' && q && <RemoverDialogo q={q} ocupado={aplicando} aoFechar={() => setSobre(null)} aoConfirmar={remover} />}
+      {removendoFiltro && <RemoverFiltroDialogo total={total} descricao={descricaoFiltro} ocupado={aplicando}
+        aoFechar={() => setRemovendoFiltro(false)} aoConfirmar={removerDoFiltro} />}
       {confirmaLote && (
         <Confirmar titulo={confirmaLote === 'ok' ? `Marcar ${fmt(alvosLote.length - comErroNoLote)} questões como certas?` : `Voltar ${fmt(alvosLote.length)} questões a pendentes?`}
           verbo={confirmaLote === 'ok' ? 'Marcar como certas' : 'Voltar a pendentes'} primario ocupado={aplicando}
@@ -691,6 +740,20 @@ function RemoverDialogo({ q, aoFechar, aoConfirmar, ocupado }: { q: QuestaoCompl
         <p>Ela sai da lista, do mapa de artigos e da exportação. Nada é apagado: dá para restaurar depois.</p>
         <div className="campo"><label htmlFor="mot">Motivo (opcional)</label>
           <input id="mot" className="entrada" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: questão repetida, prova discursiva" /></div>
+      </>} />
+  )
+}
+
+function RemoverFiltroDialogo({ total, descricao, aoFechar, aoConfirmar, ocupado }: { total: number; descricao: string; aoFechar: () => void; aoConfirmar: (motivo: string) => void; ocupado: boolean }) {
+  const [motivo, setMotivo] = useState('')
+  return (
+    <Confirmar titulo={`Remover as ${fmt(total)} questões deste filtro?`} verbo={`Remover ${fmt(total)} questões`} ocupado={ocupado}
+      aoFechar={aoFechar} aoConfirmar={() => aoConfirmar(motivo)}
+      corpo={<>
+        <p>Filtro: <b>{descricao}</b>.</p>
+        <p>Elas saem da lista, do mapa de artigos e da exportação, inclusive as que você já marcou como certas. Nada é apagado: o aviso depois da remoção tem “Desfazer”, e depois dá para restaurar em “Mais filtros › Removidas › Só as removidas”.</p>
+        <div className="campo"><label htmlFor="motfiltro">Motivo (opcional)</label>
+          <input id="motfiltro" className="entrada" value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: Língua Portuguesa fora do escopo" /></div>
       </>} />
   )
 }

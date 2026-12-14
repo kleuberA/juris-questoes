@@ -1030,3 +1030,13 @@ Conferência humana na exportação (2026-12-13): `exportar` inclui as questões
 Cada registro ganhou o campo `conferida` (ok | erro | null). O `qa_status` automático não é alterado. O mapa de artigos (views `v_mapa_*`,
 `dados_api`, `lei_mapa`, `revisao`) trata questão com erro marcado como removida: ela sai das contagens até ser conferida como certa.
 As views foram recriadas no banco real; a tabela `conferencia` agora é criada junto com `questao_removida`.
+
+### Remoção em massa por filtro (Conferir)
+
+O Conferir tem o filtro **Disciplina** (a classificada em `questao.disciplina_id`; "Sem disciplina" pega as 10 mil ainda
+sem) e, com algum filtro que restrinja (disciplina, banca, concurso, caderno, motivo, busca...), o botão **Remover as N**.
+`POST /api/conf/remover_filtro {filtros, esperadas, motivo, restaurar}` grava em `questao_removida` todas as questões que o
+filtro mostra (nada é apagado). `esperadas` é a contagem que o usuário viu: se mudou, responde 409 e não remove. Sem filtro
+que restrinja responde 422 (não remove o banco inteiro). O aviso traz "Desfazer", e `Mais filtros › Removidas › Só as
+removidas` com o botão **Restaurar as N** devolve depois. Remover sai da lista, do mapa e da exportação, também as que
+estavam conferidas como certas.
