@@ -47,10 +47,10 @@ const fases = [
 ];
 
 const slides = [
- { theme: 'mac', html: `<div class="wrap"><div class="tag">§ Macete · Lei 14.133/2021 · art. 17</div>
+ { theme: 'mac', html: `<div class="wrap"><div class="tag">§ Macete Estuda Leges · art. 17</div>
   <div class="keys">${'PDAJHRH'.split('').map((l, i) => key(l, i % 2)).join('')}</div>
   <h1 class="big2" style="font-family:Inter,sans-serif;font-size:96px;margin-top:50px">Fases da licitação</h1>
-  <div class="sub">Decore a ordem com 7 verbos.</div>
+  <div class="sub">Macete criado por nós: a ordem da lei em 7 verbos.</div>
   <div class="cta" style="color:${G};font-weight:700;font-size:38px;margin-top:34px">Deslize e grave →</div></div>` },
  { theme: 'mac', html: `<div class="wrap"><div class="tag">§ O macete · em sequência</div>
   <h2 class="big2" style="font-family:Inter,sans-serif;font-size:62px;margin-top:18px">Prepare, divulgue, apresente, julgue...</h2>
@@ -89,7 +89,7 @@ const slides = [
   <div class="fonte">§ <b>Lei 14.133/2021, art. 17, caput e § 1º</b></div></div>` },
  { theme: 'macd', last: true, html: `<div class="wrap"><div class="tag" style="color:${GL}">§ Fechando</div>
   <h2 class="big2" style="font-family:Inter,sans-serif;font-size:80px;margin-top:20px">Salve o macete.</h2>
-  <div class="body">Marque quem vai fazer concurso e ainda erra a ordem das fases.</div>
+  <div class="body">Você usa outro macete para as fases? Conta nos comentários.</div>
   <div style="background:${G};padding:28px 34px;margin-top:30px;font-size:36px;font-weight:700;line-height:1.3">Siga @estudaleges<div style="font-size:28px;font-weight:500;color:#e3f7ea;margin-top:8px">Lei 14.133/2021 conferida no Planalto em 15/12/2026</div></div></div>` },
 ];
 render(slides, __dirname, extra);
