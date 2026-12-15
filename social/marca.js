@@ -65,13 +65,13 @@ h1{font-size:124px;margin-top:40px} h2{font-size:84px;margin-top:30px}
 const logo = `<img src="file://${__dirname}/logo.png" style="width:44px;height:44px;border-radius:9px;display:block">`;
 const foot = (i, n, last) => `<div class="foot"><div class="lg">${logo}Estuda Leges</div><div class="nx">${last ? '@estudaleges' : i + '/' + n + ' · Deslize →'}</div></div>`;
 
-async function render(slides, outDir) {
+async function render(slides, outDir, extraCss = '') {
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: 1080, height: 1350 } });
   await p.goto('file://' + outDir + '/');
   for (let i = 0; i < slides.length; i++) {
     const s = slides[i];
-    await p.setContent(`<html><head><meta charset="utf-8"><style>${css}</style></head><body class="${s.theme || 'light'}">${s.html}${foot(i + 1, slides.length, s.last)}</body></html>`);
+    await p.setContent(`<html><head><meta charset="utf-8"><style>${css}${extraCss}</style></head><body class="${s.theme || 'light'}">${s.html}${foot(i + 1, slides.length, s.last)}</body></html>`);
     await p.screenshot({ path: path.join(outDir, `slide-${String(i + 1).padStart(2, '0')}.png`) });
   }
   await b.close();
