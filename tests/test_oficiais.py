@@ -1,8 +1,16 @@
 """Leitor genérico, catálogo de provas oficiais e importação de PDFs próprios."""
+import http.server
+import os
 import re
+import shutil
+import ssl
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pymupdf
 import requests
@@ -193,6 +201,51 @@ class TestCertificadoIncompleto(unittest.TestCase):
         pacote = Path(chamadas[1]).read_bytes()
         for pem in PASTA_CERTS.glob("*.pem"):
             self.assertIn(pem.read_bytes().strip(), pacote)
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "usa o openssl e SSL_CERT_FILE do Linux")
+class TestCertificadoDoSistema(unittest.TestCase):
+    """Servidor com autoridade que só o sistema conhece (antivírus, raiz nova): era o erro "self signed certificate
+    in certificate chain" ao baixar do MPRS no Windows."""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.cert, chave = f"{t.name}/c.pem", f"{t.name}/k.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost", "-keyout", chave, "-out", self.cert],
+                       check=True, capture_output=True)
+
+        class Resposta(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *_):
+                pass
+        srv = http.server.ThreadingHTTPServer(("localhost", 0), Resposta)
+        srv.handle_error = lambda *_: None
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(self.cert, chave)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.url = f"https://localhost:{srv.server_port}/"
+        self.ambiente = {"NO_PROXY": "localhost", "no_proxy": "localhost"}
+
+    def test_aceita_o_que_o_sistema_reconhece(self):
+        with mock.patch.dict(os.environ, {**self.ambiente, "SSL_CERT_FILE": self.cert}):
+            c = Cliente(delay=0)
+            self.assertEqual(c._pedir(self.url, 5).text, "ok")
+            self.assertEqual(list(c._modo.values()), ["sistema"])
+            self.assertEqual(c._pedir(self.url, 5).text, "ok")
+
+    def test_recusa_o_que_ninguem_reconhece(self):
+        with mock.patch.dict(os.environ, self.ambiente):
+            with self.assertRaisesRegex(requests.exceptions.SSLError, "certifi truststore"):
+                Cliente(delay=0)._pedir(self.url, 5)
 
 
 class TestImportarPdf(unittest.TestCase):
