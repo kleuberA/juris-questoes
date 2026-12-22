@@ -84,6 +84,8 @@ async function post<T>(rota: string, corpo: object): Promise<T> {
 
 export type Disciplina = { nome: string; questoes: number; juridicas: number; com_lei: number; sem_disciplina: boolean }
 export type Excluida = { nome: string; proteger: boolean; excluida_em: string; removidas: number }
+export type AreaInteresse = { id: string; nome: string; grupo: string; escolhida: boolean }
+export type Areas = { filtro_ligado: boolean; todo_o_direito: boolean; disciplinas: AreaInteresse[]; fora: number; dentro: number }
 export type Previa = { disciplina: string; questoes: number; de_legislacao: number; ja_removidas: number
   sairiam_protegendo: number; sairiam_todas: number }
 
@@ -95,6 +97,8 @@ export const api = {
   artigos: (f: Filtros, top = 60) => get<{ total_questoes: number; artigos: Artigo[] }>('artigos', { ...f, top }),
   leis: (f: Filtros, top = 40) => get<{ total_questoes: number; leis: Lei[] }>('leis', { ...f, top }),
   disciplinas: (f: Filtros) => get<{ disciplinas: Disciplina[]; excluidas: Excluida[] }>('disciplinas', f),
+  areas: () => get<Areas>('areas'),
+  definirAreas: (areas: string[] | null) => post<{ fora: number; dentro: number }>('areas', { areas }),
   previaExclusao: (disciplina: string) => get<Previa>('previa_exclusao', { disciplina }),
   excluirDisciplina: (nome: string, proteger: boolean) => post<{ removidas: number }>('disciplina', { nome, acao: 'excluir', proteger }),
   restaurarDisciplina: (nome: string) => post<{ restauradas: number }>('disciplina', { nome, acao: 'restaurar' }),

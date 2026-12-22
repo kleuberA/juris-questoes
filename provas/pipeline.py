@@ -23,6 +23,7 @@ class Politica:
     cargos: tuple = ()               # filtro por trecho do nome; vazio = todos
     gabarito: str = "definitivo"     # 'definitivo' (cai para preliminar, marcado) | 'preliminar'
     ano: int | None = None           # só cadernos aplicados neste ano (os sem data passam)
+    anos: frozenset | None = None    # o mesmo para vários anos (busca por período)
 
 
 @dataclass
@@ -203,6 +204,8 @@ def selecionar(docs, politica):
         if d.tipo_doc != "prova_objetiva" or d.fase not in politica.fases:
             continue
         if politica.ano and d.data and d.data.year != politica.ano:
+            continue
+        if politica.anos and d.data and d.data.year not in politica.anos:
             continue
         cargo = d.cargo or CARGO_UNICO
         if politica.cargos and not any(normalizar(c) in normalizar(cargo) for c in politica.cargos):

@@ -1,8 +1,9 @@
 """Autopilot: um comando que deixa o banco pronto para o mapa de artigos (comando `autopilot`).
 
+    python -m provas autopilot                          # todas as bancas, de 2019 até o ano corrente
     python -m provas autopilot fgv --anos 2025-2026
 
-Na ordem: coleta (busca por ano; OAB pelo lote) -> disciplina, jurídica, normas, artigos, mapa -> texto das
+Na ordem: coleta (por período) -> disciplina, jurídica, normas, artigos, mapa -> texto das
 leis citadas (Planalto) e nova inferência com ele -> conferência do gabarito x cargo -> auditoria -> resumo
 -> painel.html.
 Cada etapa é a mesma do comando avulso; rodar de novo só coleta o que falta (use --refazer para recoletar).
@@ -11,10 +12,8 @@ Sai com código 1 se sobrou caderno com gabarito de outro cargo ou defeito fora 
 import sqlite3
 
 from .bancas import adapter as obter_adapter
-from .lote import coletar_lote, imprimir_relatorio
+from .lote import imprimir_relatorio
 from .pipeline import Politica
-
-MAX_EXAMES_SEM_BUSCA = 100      # bancas fora da busca por ano (OAB): quantos exames do período, no máximo
 
 
 def _etapa(nome):
@@ -22,7 +21,7 @@ def _etapa(nome):
 
 
 def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None):
-    from .busca import buscar_ano
+    from .busca import buscar_periodo
     from .cli import _enriquecer, _imprimir_mapa, _inferir_e_aprender
     from .enrich.leis import coletar as coletar_leis
     from .enrich.mapa import ranking
@@ -35,12 +34,7 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None)
     for b in bancas:
         banca = obter_adapter(b)
         try:
-            if banca.busca_por_ano:
-                for ano in sorted(anos):
-                    resumos += buscar_ano(banca, db, data, ano, Politica(), cliente, refazer, False)
-            else:
-                resumos += coletar_lote(banca, db, data, MAX_EXAMES_SEM_BUSCA, Politica(), anos,
-                                        False, None, refazer, cliente)
+            resumos += buscar_periodo(banca, db, data, anos, Politica(), cliente, refazer, False)
         except Exception as exc:    # uma banca fora do ar não impede as outras nem o enriquecimento
             print(f"[{b}] coleta interrompida: {type(exc).__name__}: {exc}")
         db.con.commit()

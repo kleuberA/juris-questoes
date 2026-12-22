@@ -2,6 +2,7 @@
 import random
 import re
 from dataclasses import dataclass, field
+from datetime import date
 
 from .core.http import Cliente
 from .pipeline import Politica, coletar
@@ -33,13 +34,22 @@ def ano_do_concurso(ref):
     return None
 
 
+ANO_INICIAL = 2019       # a coleta padrão vai daqui até o ano corrente
+
+
+def anos_padrao():
+    return f"{ANO_INICIAL}-"
+
+
 def parse_anos(texto):
-    """'2022' ou '2021-2024' ou '2021,2023' → conjunto de anos."""
+    """'2022' ou '2021-2024' ou '2021,2023' ou '2019-' (até o ano corrente) → conjunto de anos."""
     anos = set()
     for parte in texto.split(","):
-        a, _, b = parte.strip().partition("-")
+        a, traco, b = parte.strip().partition("-")
+        if traco and not b:
+            b = str(date.today().year)
         if not a.isdigit() or (b and not b.isdigit()):
-            raise SystemExit(f"--anos inválido: '{texto}' (use 2022, 2021-2024 ou 2021,2023)")
+            raise SystemExit(f"--anos inválido: '{texto}' (use 2022, 2021-2024, 2021,2023 ou 2019-)")
         anos.update(range(int(a), int(b or a) + 1))
     return anos
 

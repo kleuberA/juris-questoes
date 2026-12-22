@@ -3,7 +3,7 @@
     python -m provas listar fgv --concurso cgmrj23    # documentos classificados
     python -m provas coletar fgv --concurso cgmrj23 [--cargo contador] [--tipo 1] [--todos-tipos]
     python -m provas coletar oab --concurso 13415
-    python -m provas buscar fgv --ano 2026 [--listar] [--refazer]   # todas as provas aplicadas no ano (não vale p/ OAB)
+    python -m provas buscar fgv [--ano 2026 | 2019-] [--listar] [--refazer]   # todas as provas aplicadas no período
     python -m provas coletar-lote fgv oab -n 10 [--anos 2021-2024] [--aleatorio --seed 1] [--refazer]
     python -m provas exportar --out data/questoes.jsonl [--incluir-revisar] [--so-juridicas | --juridicas-e-duvidosas]
     python -m provas visualizar [--porta 8765]        # navegar, remover questões/disciplinas (salvo no banco)
@@ -27,6 +27,8 @@
     python -m provas conferir-gabaritos [--corrigir]  # o gabarito de cada caderno é do cargo certo? (PDFs do cache)
     python -m provas recoletar [--banca oab] [--concurso cprm]   # relê do cache tudo que já está no banco
     python -m provas mapa [--ano 2026] [--cargo juiz] [--disciplina penal] [--por norma] [--csv x.csv]
+    python -m provas areas [--manter penal "direito civil" | --manter direito | --tudo]   # só as áreas que você quer
+    python -m provas autopilot                        # todas as bancas, de 2019 até hoje, e tudo que vem depois
     python -m provas autopilot fgv --anos 2025-2026   # busca + classificação + leis + artigos + mapa + auditoria
     python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
 """
@@ -34,14 +36,14 @@ import argparse
 import sys
 from pathlib import Path
 
-from .bancas import adapter as obter_adapter
+from .bancas import ADAPTERS, adapter as obter_adapter
 from .core.db import Banco
 from .enrich.disciplinas import classificar_banco as classificar_disciplinas
 from .enrich.juridica import classificar_banco
 from .enrich.normas import classificar_banco as detectar_normas
 from .core.http import Cliente
 from .legado import semear_cache
-from .lote import ResumoConcurso, coletar_lote, imprimir_relatorio, parse_anos
+from .lote import ResumoConcurso, anos_padrao, coletar_lote, imprimir_relatorio, parse_anos
 from .pipeline import Politica, coletar
 
 
@@ -77,6 +79,7 @@ def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
         print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
         from .exclusoes import aplicar_banco
         print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
+        _filtrar_areas(caminho_db)
         return
     construir_mapa(caminho_db)
     print("questões parecidas já rotuladas (calibração deixando um de fora):")
@@ -86,6 +89,13 @@ def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
     print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
     from .exclusoes import aplicar_banco
     print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
+    _filtrar_areas(caminho_db)
+
+
+def _filtrar_areas(caminho_db):
+    from .areas import aplicar_banco
+    r = aplicar_banco(caminho_db)
+    print(f"áreas de interesse: {r['dentro']} questões ficam, {r['fora']} fora das áreas (veja: python -m provas areas)")
 
 
 def _enriquecer(caminho_db, aprender=True):
@@ -143,8 +153,9 @@ def main(argv=None):
     s.add_argument("--delay", type=float, default=1.5)
 
     s = sub.add_parser("buscar", help="coleta as provas objetivas aplicadas num ano (todos os concursos e cargos)")
-    s.add_argument("bancas", nargs="+", help="ex.: fgv (a OAB não participa: use coletar oab --concurso)")
-    s.add_argument("--ano", type=int, required=True)
+    s.add_argument("bancas", nargs="+", help="ex.: fgv cebraspe oab")
+    s.add_argument("--ano", "--anos", dest="ano", default=anos_padrao(),
+                   help="2026, 2021-2024 ou 2019- (padrão: 2019 até hoje)")
     s.add_argument("--listar", action="store_true", help="só mostra os concursos achados, sem baixar provas")
     s.add_argument("--refazer", action="store_true",
                    help="recoleta também os concursos já no banco com gabarito definitivo")
@@ -177,8 +188,8 @@ def main(argv=None):
     s.add_argument("--refazer", action="store_true", help="reconstrói a tabela questao_artigo antes")
 
     s = sub.add_parser("autopilot", help="coleta os anos pedidos e roda todo o enriquecimento e as conferências")
-    s.add_argument("bancas", nargs="+", help="ex.: fgv")
-    s.add_argument("--anos", required=True, help="2026, 2024-2026 ou 2024,2026")
+    s.add_argument("bancas", nargs="*", help="ex.: fgv cebraspe (padrão: todas)")
+    s.add_argument("--anos", default=anos_padrao(), help="2026, 2024-2026, 2024,2026 ou 2019- (padrão: 2019 até hoje)")
     s.add_argument("--refazer", action="store_true", help="recoleta também concursos já no banco")
     s.add_argument("--sem-leis", action="store_true", help="não baixa texto de lei do Planalto")
     s.add_argument("--delay", type=float, default=1.5)
@@ -214,6 +225,10 @@ def main(argv=None):
 
     s = sub.add_parser("classificar-disciplinas", help="disciplina de cada questão (ok/revisar, com confiança e motivo)")
     s.add_argument("--refazer", action="store_true", help="reclassifica também as já classificadas")
+
+    s = sub.add_parser("areas", help="escolhe as áreas de interesse; as questões de fora saem (dá para desfazer)")
+    s.add_argument("--manter", nargs="+", metavar="AREA", help="'direito' (todo o Direito, padrão) ou nomes: penal \"direito civil\"")
+    s.add_argument("--tudo", action="store_true", help="desliga o filtro: todas as questões voltam")
 
     sub.add_parser("detectar-normas", help="leis, artigos (parágrafo, inciso, alínea) e súmulas citados")
 
@@ -297,15 +312,12 @@ def main(argv=None):
             db.con.commit()
             _enriquecer(data / "provas.db")
         elif args.cmd == "buscar":
-            from .busca import buscar_ano
-            bancas = [obter_adapter(b) for b in args.bancas]
-            fora = [b.id for b in bancas if not b.busca_por_ano]
-            if fora:
-                raise SystemExit(f"{', '.join(fora)}: fora da busca por ano (use coletar <banca> --concurso).")
+            from .busca import buscar_periodo
+            bancas, anos = [obter_adapter(b) for b in args.bancas], parse_anos(args.ano)
             pol = Politica(todos_tipos=args.todos_tipos, cargos=tuple(args.cargo), gabarito=args.gabarito)
             cliente, resumos = Cliente(delay=args.delay), []
             for b in bancas:
-                resumos += buscar_ano(b, db, data, args.ano, pol, cliente, args.refazer, args.listar)
+                resumos += buscar_periodo(b, db, data, anos, pol, cliente, args.refazer, args.listar)
             imprimir_relatorio(resumos)
             if not args.listar:
                 db.con.commit()
@@ -366,7 +378,7 @@ def main(argv=None):
                 print(f"{len(linhas)} linha(s) em {gravar_csv(linhas, args.csv).resolve()}")
         elif args.cmd == "autopilot":
             from .autopilot import executar as autopilot
-            return autopilot(db, data, args.bancas, parse_anos(args.anos), args.refazer, not args.sem_leis,
+            return autopilot(db, data, args.bancas or sorted(ADAPTERS), parse_anos(args.anos), args.refazer, not args.sem_leis,
                              Cliente(delay=args.delay))
         elif args.cmd == "importar-legado":
             cliente = Cliente(delay=args.delay)
@@ -533,6 +545,18 @@ def main(argv=None):
             if args.abrir:
                 import webbrowser
                 webbrowser.open(destino.resolve().as_uri())
+        elif args.cmd == "areas":
+            from . import areas
+            db.con.commit()
+            try:
+                if args.tudo or args.manter:
+                    areas.definir(db.con, None if args.tudo else args.manter)
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from exc
+            r = areas.situacao(db.con)
+            nomes = [d["nome"] for d in r["disciplinas"] if d["escolhida"]]
+            print("áreas escolhidas: " + ("todas (filtro desligado)" if not r["filtro_ligado"] else ", ".join(nomes)))
+            print(f"{r['dentro']} questões ficam; {r['fora']} fora das áreas (guardadas, não apagadas)")
         elif args.cmd == "detectar-normas":
             db.con.commit()
             for chave, n in detectar_normas(data / "provas.db").items():

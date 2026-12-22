@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, NOMES_FONTE, type Disciplina, type Filtros, type Previa } from './api'
+import { api, NOMES_FONTE, type AreaInteresse, type Disciplina, type Filtros, type Previa } from './api'
 import { useAtrasado, useCarregar } from './hooks'
 import { Icone } from './icones'
 import { useRota, type Params } from './rota'
@@ -271,6 +271,7 @@ function Disciplinas({ filtros, chave, escolher, aoMudar }: { filtros: Filtros; 
   }
   return (
     <>
+      <AreasDeInteresse aoMudar={aoMudar} />
       <p className="sec suave" style={{ marginBottom: 12, maxWidth: '70ch' }}>A parte colorida da barra é legislação (questão jurídica ou com a lei identificada). Disciplinas quase sem cor (Medicina, TI, Português) são ruído e podem sair do mapa; as questões de legislação delas ficam.</p>
       <div className="moldura">
         {dados.disciplinas.map((d) => {
@@ -304,6 +305,60 @@ function Disciplinas({ filtros, chave, escolher, aoMudar }: { filtros: Filtros; 
       )}
       {remover && <ConfirmarRemocao disciplina={remover.nome} fechar={() => setRemover(null)} feito={(m) => { setRemover(null); aviso(m); aoMudar() }} />}
     </>
+  )
+}
+
+function AreasDeInteresse({ aoMudar }: { aoMudar: () => void }) {
+  const [versao, setVersao] = useState(0)
+  const { dados, erro } = useCarregar(() => api.areas(), [versao])
+  const aviso = useAviso()
+  const [marcadas, setMarcadas] = useState<Set<string> | null>(null)      // null: painel fechado
+  const [ocupado, setOcupado] = useState(false)
+  if (erro) return <FaixaErro>{erro}</FaixaErro>
+  if (!dados) return <div className="moldura" style={{ marginBottom: 20 }}><Esqueletos n={1} altura={52} /></div>
+  const escolhidas = dados.disciplinas.filter((d) => d.escolhida)
+  const direito = dados.disciplinas.filter((d) => d.grupo === 'direito' || d.id === 'legislacao_educacional')
+  const resumo = !dados.filtro_ligado ? 'Todas as disciplinas' : dados.todo_o_direito ? 'Todo o Direito e a legislação' : escolhidas.map((d) => d.nome).join(', ')
+  async function salvar(areas: string[] | null) {
+    setOcupado(true)
+    try {
+      const r = await api.definirAreas(areas)
+      aviso(`${fmt(r.dentro)} questões ficam; ${fmt(r.fora)} fora das suas áreas.`)
+      setMarcadas(null); setVersao((v) => v + 1); aoMudar()
+    } catch (e) { aviso(`Não consegui salvar as áreas: ${(e as Error).message}`, { erro: true }) } finally { setOcupado(false) }
+  }
+  function alternar(id: string) {
+    setMarcadas((m) => { const n = new Set(m); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  }
+  return (
+    <section className="moldura" style={{ marginBottom: 20 }} aria-label="Áreas de interesse">
+      <div className="cartao-disc">
+        <div style={{ minWidth: 0 }}><b style={{ fontWeight: 500 }}>Áreas de interesse: {resumo}</b>
+          <div className="meta">{fmt(dados.dentro)} questões ficam · {fmt(dados.fora)} fora das áreas (guardadas, não apagadas) · vale também para as próximas coletas</div></div>
+        <button className="btn" aria-expanded={marcadas !== null} onClick={() => setMarcadas(marcadas ? null : new Set(escolhidas.map((d) => d.id)))}>{marcadas ? 'Cancelar' : 'Escolher áreas'}</button>
+      </div>
+      {marcadas && (
+        <div style={{ padding: 16 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+            <button className="btn" onClick={() => setMarcadas(new Set(direito.map((d) => d.id)))}>Marcar todo o Direito</button>
+            <button className="btn" onClick={() => setMarcadas(new Set())}>Desmarcar tudo</button>
+            <button className="btn" disabled={ocupado} onClick={() => salvar(null)}>Desligar o filtro</button>
+          </div>
+          {([['Direito e legislação', direito], ['Outras disciplinas', dados.disciplinas.filter((d) => !direito.includes(d))]] as [string, AreaInteresse[]][]).map(([titulo, lista]) => (
+            <fieldset key={titulo} style={{ border: 0, padding: 0, margin: '0 0 16px' }}>
+              <legend className="sec" style={{ fontWeight: 500, marginBottom: 8 }}>{titulo}</legend>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 4 }}>
+                {lista.map((d) => (
+                  <label key={d.id} className="sec" style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 32 }}>
+                    <input type="checkbox" checked={marcadas.has(d.id)} onChange={() => alternar(d.id)} />{d.nome}</label>
+                ))}
+              </div>
+            </fieldset>
+          ))}
+          <button className="btn btn-primario" disabled={ocupado || marcadas.size === 0} onClick={() => salvar([...marcadas])}>{ocupado ? 'Salvando…' : `Manter só ${fmt(marcadas.size)} áreas`}</button>
+        </div>
+      )}
+    </section>
   )
 }
 
