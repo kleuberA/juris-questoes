@@ -41,6 +41,35 @@ def _pacote_completo():
     return f.name
 
 
+class _AdaptadorDoSistema(requests.adapters.HTTPAdapter):
+    """Confere o certificado com as autoridades do Windows/macOS/Linux, como o navegador: conhece as raízes novas e a
+    do antivírus ou da empresa que inspeciona as conexões, que a lista do Python (certifi) não tem."""
+
+    def __init__(self):
+        import ssl
+
+        import truststore
+        self._contexto = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        super().__init__()
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, ssl_context=self._contexto, **kwargs)
+
+    def proxy_manager_for(self, *args, **kwargs):
+        return super().proxy_manager_for(*args, ssl_context=self._contexto, **kwargs)
+
+
+def _sessao_do_sistema(modelo):
+    try:
+        adaptador = _AdaptadorDoSistema()
+    except ImportError as exc:
+        raise requests.exceptions.SSLError("falta instalar: python -m pip install -r requirements.txt") from exc
+    s = requests.Session()
+    s.headers.update(modelo.headers)
+    s.mount("https://", adaptador)
+    return s
+
+
 class Bloqueado(RuntimeError):
     """robots.txt proíbe o acesso."""
 
@@ -54,15 +83,38 @@ class Cliente:
         self.session.headers.update({"User-Agent": user_agent})
         self._robots = {}
         self._ca_completo = None
+        self._sessao_sistema = None
+        self._modo = {}         # servidor -> lista de autoridades que o reconheceu
 
     def _pedir(self, url, timeout):
-        try:
-            return self.session.get(url, timeout=timeout)
-        except requests.exceptions.SSLError:
-            if self._ca_completo is None:
-                self._ca_completo = _pacote_completo()
-                atexit.register(Path(self._ca_completo).unlink, missing_ok=True)
-            return self.session.get(url, timeout=timeout, verify=self._ca_completo)
+        """GET com a verificação do certificado sempre ligada. Se a lista de autoridades do Python não reconhece o
+        servidor, tenta a lista com os intermediários e depois a do sistema operacional; o que serviu fica
+        guardado para os próximos pedidos ao mesmo servidor."""
+        host = urlparse(url).netloc
+        modos = [self._modo[host]] if host in self._modo else ["normal", "intermediarios", "sistema"]
+        erro = None
+        for modo in modos:
+            try:
+                if modo == "normal":
+                    r = self.session.get(url, timeout=timeout)
+                elif modo == "intermediarios":
+                    if self._ca_completo is None:
+                        self._ca_completo = _pacote_completo()
+                        atexit.register(Path(self._ca_completo).unlink, missing_ok=True)
+                    r = self.session.get(url, timeout=timeout, verify=self._ca_completo)
+                else:
+                    if self._sessao_sistema is None:
+                        self._sessao_sistema = _sessao_do_sistema(self.session)
+                    r = self._sessao_sistema.get(url, timeout=timeout)
+            except requests.exceptions.SSLError as exc:
+                erro = exc
+                continue
+            self._modo[host] = modo
+            return r
+        self._modo.pop(host, None)
+        raise requests.exceptions.SSLError(
+            f"nem o Python nem o sistema operacional reconhecem o certificado de {host}. Atualize com "
+            f"`python -m pip install --upgrade certifi truststore`. Detalhe: {erro}") from erro
 
     def permitido(self, url):
         p = urlparse(url)
@@ -102,13 +154,13 @@ class Cliente:
         O sufixo `id_` no carimbo de tempo devolve os bytes originais, sem a barra do Wayback."""
         alvo = quote(url, safe="")
         try:
-            r = self.session.get(f"https://archive.org/wayback/available?url={alvo}", timeout=30)
+            r = self._pedir(f"https://archive.org/wayback/available?url={alvo}", 30)
             if r.status_code == 200:
                 snap = (r.json().get("archived_snapshots") or {}).get("closest") or {}
                 if snap.get("available") and snap.get("status") == "200":
                     return re.sub(r"/web/(\d+)/", r"/web/\1id_/", snap["url"], count=1)
-            r = self.session.get("https://web.archive.org/cdx/search/cdx?output=json&limit=1&fl=timestamp"
-                                 f"&filter=statuscode:200&filter=mimetype:application/pdf&url={alvo}", timeout=30)
+            r = self._pedir("https://web.archive.org/cdx/search/cdx?output=json&limit=1&fl=timestamp"
+                            f"&filter=statuscode:200&filter=mimetype:application/pdf&url={alvo}", 30)
             if r.status_code == 200:
                 linhas = r.json()
                 if len(linhas) > 1:
