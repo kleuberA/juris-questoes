@@ -1,0 +1,224 @@
+"""Leitor genérico, catálogo de provas oficiais e importação de PDFs próprios."""
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+import pymupdf
+import requests
+
+from provas.bancas import ADAPTERS
+from provas.bancas.local import ProvaLocal
+from provas.bancas.oficiais import catalogo
+from provas.core.db import Banco
+from provas.core.http import PASTA_CERTS, Cliente
+from provas.core.leitor import juntar, ler_questoes, ler_respostas, linhas_do_pdf, recortar
+from provas.enrich import normas
+from provas.pipeline import coletar, destino_pdf
+
+GAB = "ABCDEABCDE"
+
+
+def questoes(n, numero="{}.", alt="({})", letras="ABCDE"):
+    linhas = []
+    for i in range(1, n + 1):
+        linhas += [f"{numero.format(i)} Sobre o tema {i}, assinale a alternativa correta."]
+        linhas += [f"{alt.format(a)} opção {a} da questão {i}." for a in letras]
+    return linhas
+
+
+def pdf(caminho, paginas):
+    """Cada página é uma lista de (x, y, texto)."""
+    d = pymupdf.open()
+    for itens in paginas:
+        pg = d.new_page()
+        for x, y, t in itens:
+            pg.insert_text((x, y), t, fontsize=9)
+    d.save(str(caminho))
+    d.close()
+    return caminho
+
+
+class TestLeitor(unittest.TestCase):
+    def test_estilos_de_numeracao(self):
+        for numero, alt in (("{}.", "({})"), ("QUESTÃO {} –", "{})"), ("{})", "{})"), ("0{}.", "({})")):
+            with self.subTest(numero=numero):
+                qs = ler_questoes(questoes(6, numero, alt))
+                self.assertEqual([q.numero for q in qs], list(range(1, 7)))
+                self.assertTrue(all(len(q.alternativas) == 5 for q in qs))
+        qs = ler_questoes([l.replace("(A)", "(a)").replace("(B)", "(b)").replace("(C)", "(c)").replace("(D)", "(d)")
+                           for l in questoes(4, letras="ABCD")])
+        self.assertEqual([len(q.alternativas) for q in qs], [4] * 4)
+
+    def test_lista_numerada_no_enunciado_nao_vira_questao(self):
+        L = questoes(5)
+        L[13:13] = ["Considere:", "1. primeiro item", "2. segundo item", "3. terceiro item", "4. quarto item"]
+        qs = ler_questoes(L)
+        self.assertEqual(len(qs), 5)
+        self.assertIn("4. quarto item", qs[2].enunciado)
+
+    def test_titulo_da_materia_vai_para_a_proxima_questao(self):
+        L = questoes(4)
+        L[12:12] = ["DIREITO CIVIL"]
+        qs = ler_questoes(["DIREITO PENAL", *L])
+        self.assertEqual([q.disciplina for q in qs], ["DIREITO PENAL"] * 2 + ["DIREITO CIVIL"] * 2)
+        self.assertEqual(juntar(qs[1].alternativas["E"]), "opção E da questão 2.")
+
+    def test_titulos_fora_da_lista_de_materias(self):
+        # regressão (TJRJ 2025): "Formação Humanística" e "Sociologia do Direito" grudavam na alternativa E
+        L = questoes(4)
+        L[12:12] = ["Noções Gerais e Formação Humanística", "Sociologia do Direito"]
+        qs = ler_questoes(L)
+        self.assertEqual(juntar(qs[1].alternativas["E"]), "opção E da questão 2.")
+        self.assertIn("Sociologia do Direito", qs[2].disciplina)
+
+    def test_texto_base_vale_para_a_faixa_anunciada(self):
+        L = questoes(5)
+        L[6:6] = ["Leia o texto para responder às questões de 2 a 3.", "Era uma vez um contrato."]
+        qs = ler_questoes(L)
+        self.assertEqual([bool(q.apoio) for q in qs], [False, True, True, False, False])
+
+    def test_gabarito_no_fim_nao_entra_na_ultima_alternativa(self):
+        qs = ler_questoes([*questoes(4), "GABARITO", "1 - A 2 - B 3 - C 4 - D"])
+        self.assertEqual(juntar(qs[-1].alternativas["E"]), "opção E da questão 4.")
+
+    def test_hifen_repetido_na_quebra_de_linha(self):
+        self.assertEqual(juntar(["As condutas tornam-", "-se irrelevantes"]), "As condutas tornam-se irrelevantes")
+        self.assertEqual(juntar(["a imple-", "mentação da lei"]), "a implementação da lei")
+
+    def test_recorte_sem_o_titulo_falha_em_vez_de_ler_outra_prova(self):
+        self.assertEqual(recortar(["x", "Versão 1", "a", "FIM", "b"], ["VERSAO 1"], "fim"), ["a"])
+        with self.assertRaises(ValueError):
+            recortar(["x"], ["Versão 9"])
+
+    def test_tabela_estreita_na_mesma_pagina_nao_vira_coluna(self):
+        # regressão (TJSP 2022): a tabela do gabarito à direita fazia "(A)" receber o texto de "(B)"
+        larga = "texto bem comprido que atravessa o meio da página inteira para valer como linha larga de verdade mesmo"
+        itens, y = [], 60
+        for i in range(1, 6):
+            itens.append((50, y, f"{i}. Enunciado {i} {larga}"))
+            for k, a in enumerate("ABCD", 1):
+                itens += [(60, y + 12 * k, f"({a})"), (90, y + 12 * k, f"opção {a}{i} {larga if a in 'AC' else ''}")]
+            y += 62
+        for linha in range(6):
+            itens += [(50 + 45 * c, y + 60 + 12 * linha, f"{linha * 10 + c} - A") for c in range(11)]
+        with tempfile.TemporaryDirectory() as t:
+            with pymupdf.open(str(pdf(Path(t) / "a.pdf", [itens]))) as d:
+                qs = ler_questoes(linhas_do_pdf(d)[0])
+        for q in qs:
+            for a, v in q.alternativas.items():
+                self.assertTrue(juntar(v).startswith(f"opção {a}{q.numero}"), (q.numero, a, v))
+
+    def test_duas_colunas(self):
+        def coluna(x, qs):
+            return [(x, 60 + 11 * k, l + " mais palavras aqui") for k, l in enumerate(qs)]
+        L = questoes(8)
+        with tempfile.TemporaryDirectory() as t:
+            with pymupdf.open(str(pdf(Path(t) / "a.pdf", [coluna(40, L[:24]) + coluna(320, L[24:])]))) as d:
+                qs = ler_questoes(linhas_do_pdf(d)[0])
+        self.assertEqual([q.numero for q in qs], list(range(1, 9)))
+        self.assertTrue(all(len(q.alternativas) == 5 for q in qs))
+
+
+class TestGabarito(unittest.TestCase):
+    def test_arranjos(self):
+        esperado = {i: a for i, a in enumerate(GAB, 1)}
+        colunas = " ".join(f"{i} {GAB[i - 1]} {i + 5} {GAB[i + 4]}" for i in range(1, 6))
+        blocos = "1 2 3 4 5 A B C D E 6 7 8 9 10 A B C D E"
+        pares = "\n".join(f"{i:02} - {a}" for i, a in esperado.items())
+        for texto in (colunas, blocos, pares):
+            r, _ = ler_respostas(texto)
+            self.assertEqual({n: g.letra for n, g in r.items()}, esperado)
+
+    def test_marcas_de_anulacao(self):
+        for marca in ("X", "*", "#", "N", "ANULADA"):
+            r, _ = ler_respostas(f"1 A 2 {marca} 3 C 4 D 5 E 6 A")
+            self.assertEqual((r[2].status, r[2].letra, r[3].letra), ("anulada", None, "C"), marca)
+
+    def test_mais_de_uma_tabela_nao_escolhe_sozinho(self):
+        texto = "CARGO X\n1 A 2 B 3 C 4 D 5 E 6 A\nCARGO Y\n1 E 2 D 3 C 4 B 5 A 6 E"
+        r, motivo = ler_respostas(texto)
+        self.assertEqual(r, {})
+        self.assertIn("2 tabelas", motivo)
+        self.assertEqual(ler_respostas(texto, ["cargo y"])[0][1].letra, "E")
+        self.assertEqual(ler_respostas(texto.replace("CARGO X", "Tipo 1").replace("CARGO Y", "Tipo 2"), tipo="2")[0][1].letra, "E")
+        self.assertEqual(ler_respostas(texto, ["cargo z"])[0], {})
+
+
+class TestCatalogo(unittest.TestCase):
+    def test_entradas_completas(self):
+        slugs, urls = set(), set()
+        for c in catalogo():
+            self.assertIn(c["banca"], ADAPTERS)
+            self.assertTrue(c["slug"].endswith(str(c["ano"])), c["slug"])
+            self.assertGreaterEqual(c["ano"], 2019)
+            chave = (c["banca"], c["slug"])
+            self.assertNotIn(chave, slugs)
+            slugs.add(chave)
+            for p in c["provas"]:
+                self.assertNotIn(p["url"], urls)
+                urls.add(p["url"])
+                self.assertRegex(p["url"], r"^https://")
+                self.assertTrue(re.fullmatch(r"\d{4}-\d\d-\d\d", p["data"]))
+                self.assertEqual(int(p["data"][:4]), c["ano"])
+                self.assertIn(p["gabarito"]["situacao"], ("definitivo", "preliminar"))
+
+    def test_adapter_lista_sem_rede(self):
+        for banca in ("vunesp", "aocp", "fundatec", "ibgp", "propria"):
+            a = ADAPTERS[banca]()
+            for ref in a.listar_concursos(None):
+                docs = a.listar_documentos(None, ref)
+                provas = [d for d in docs if d.tipo_doc == "prova_objetiva"]
+                self.assertTrue(provas)
+                self.assertTrue(all(a.gabaritos_do_caderno(d, [g for g in docs if "gabarito" in g.tipo_doc])
+                                    for d in provas))
+                self.assertIsNotNone(a.montar_concurso(ref).orgao)
+
+    def test_fragmento_usa_o_mesmo_arquivo(self):
+        self.assertEqual(destino_pdf("x", "https://a/b.pdf#um"), destino_pdf("x", "https://a/b.pdf#dois"))
+
+
+class TestCertificadoIncompleto(unittest.TestCase):
+    def test_repete_com_os_intermediarios_sem_desligar_a_verificacao(self):
+        c, chamadas = Cliente(delay=0), []
+
+        def get(url, timeout, verify=True):
+            chamadas.append(verify)
+            if verify is True:
+                raise requests.exceptions.SSLError("unable to get local issuer certificate")
+            return "ok"
+        c.session.get = get
+        self.assertEqual(c._pedir("https://exemplo", 1), "ok")
+        self.assertTrue(chamadas[0] is True and chamadas[1])
+        pacote = Path(chamadas[1]).read_bytes()
+        for pem in PASTA_CERTS.glob("*.pem"):
+            self.assertIn(pem.read_bytes().strip(), pacote)
+
+
+class TestImportarPdf(unittest.TestCase):
+    def test_prova_e_gabarito_da_pessoa(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            L = questoes(10)
+            prova = pdf(t / "prova.pdf", [[(50, 60 + 12 * k, l) for k, l in enumerate(L[i:i + 30])]
+                                          for i in range(0, len(L), 30)])
+            gab = pdf(t / "gab.pdf", [[(50, 60 + 12 * i, f"{i} - {'X' if i == 3 else a}") for i, a in enumerate(GAB, 1)]])
+            db = Banco(t / "provas.db")
+            for _ in range(2):      # importar de novo não duplica
+                local = ProvaLocal("FCC", prova, "TRT 2 - Analista", 2024, "Analista", gab, n=10)
+                res = coletar(local, local.slug, db, t, cliente=local.cliente(), log=lambda *_: None)
+                self.assertTrue(res[0].ok, res)
+            linhas = db.con.execute("SELECT letra, gabarito_status FROM aplicacao ORDER BY numero").fetchall()
+            self.assertEqual(len(linhas), 10)
+            self.assertEqual((linhas[0]["letra"], linhas[2]["gabarito_status"]), ("A", "anulada"))
+            self.assertEqual(db.con.execute("SELECT nome FROM banca").fetchone()[0], "FCC")
+            db.con.commit()
+            db.fechar()
+            normas.classificar_banco(t / "provas.db", log=lambda *_: None)
+            db = Banco(t / "provas.db")     # banco novo: as etapas seguintes leem esta tabela mesmo sem lei baixada
+            self.assertEqual(db.con.execute("SELECT COUNT(*) FROM norma_dispositivo").fetchone()[0], 0)
+            db.fechar()
+
+
+if __name__ == "__main__":
+    unittest.main()

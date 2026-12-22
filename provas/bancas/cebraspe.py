@@ -52,11 +52,18 @@ REGEX_CARGO_NUM = re.compile(r"\bCARGOS? (\d+)\b")
 SUFIXOS_IGNORADOS = re.compile(r"\s*-?\s*\(?(?:ATUALIZADO|RETIFICADO|SUB JUDICE)\)?\s*$")
 
 
+def _descricao(t):
+    """Descrição normalizada em que "PROVA ESCRITA OBJETIVA" (defensor, procurador, juiz) e "PROVAS OBJETIVAS E
+    DISCURSIVA" (Codevasf 2020: um caderno só) dizem o mesmo que "PROVA OBJETIVA"."""
+    t = re.sub(r"\bPROVAS? (?:ESCRITAS? )?OBJETIVAS? E (?:PROVAS? )?DISCURSIVAS?\b", "PROVA OBJETIVA", _norm(t))
+    return re.sub(r"\bPROVAS? ESCRITAS? OBJETIVAS?\b|\bPROVAS OBJETIVAS\b", "PROVA OBJETIVA", t)
+
+
 def chave(descricao):
     """O que identifica o caderno na descrição, sem o prefixo de tipo nem o nome do cargo depois do número:
     'GABARITO DEFINITIVO – CONHECIMENTOS ESPECÍFICOS – CARGO 1' -> 'CONHECIMENTOS ESPECIFICOS - CARGO 1';
     'GABARITO DEFINITIVO - PROVA OBJETIVA - CARGO 2' e 'PROVA OBJETIVA - CARGO 2: ANALISTA BANCÁRIO 1' -> 'CARGO 2'."""
-    t = _norm(descricao)
+    t = _descricao(descricao)
     t = REGEX_PROVA.sub("", t, count=1) if REGEX_PROVA.match(t) else REGEX_GABARITO.sub("", t, count=1)
     t = t.strip(" -:")
     if REGEX_PROVA.match(t):                    # "GABARITO DEFINITIVO - PROVA OBJETIVA - ACESSO DIRETO"
@@ -69,13 +76,13 @@ def chave(descricao):
         t = novo
 
 
-REGEX_PROVA_E_GABARITO = re.compile(r"^(?:CADERNO DE )?PROVAS?(?: OBJETIVAS?)?( \(P\d+\))? E GABARITOS? "
+REGEX_PROVA_E_GABARITO = re.compile(r"^(?:CADERNO DE )?PROVAS?(?: OBJETIVAS?)?( \(P\d+(?: E P\d+)*\))? E GABARITOS? "
                                     r"(?:OFICIA(?:L|IS) )?(DEFINITIVOS?|PRELIMINAR(?:ES)?)\b")
 
 
 def classificar(descricao):
     """tipo_doc do arquivo pela descrição."""
-    t = _norm(descricao)
+    t = _descricao(descricao)
     if REGEX_GABARITO.match(t) and not NAO_OBJETIVA.search(t):
         return "gabarito_prelim" if "PRELIMINAR" in t else "gabarito_def"
     if REGEX_PROVA.match(t) and not NAO_OBJETIVA.search(t):
@@ -126,8 +133,8 @@ def _data(arquivo):
             return None
 
 
-PREFIXO_ORIGINAL = re.compile(r"(?i)^\s*(?:prova objetiva(?: seletiva)?|caderno de provas?|prova preambular"
-                              r"(?: \(objetiva\))?|gabaritos?(?: oficia(?:l|is))?(?: (?:definitivos?|preliminar(?:es)?))?)"
+PREFIXO_ORIGINAL = re.compile(r"(?i)^\s*(?:provas? (?:escritas? )?objetivas?(?: seletiva)?(?: e discursivas?)?|caderno de provas?"
+                              r"|prova preambular(?: \(objetiva\))?|gabaritos?(?: oficia(?:l|is))?(?: (?:definitivos?|preliminar(?:es)?))?)"
                               r"\s*[–—-]?\s*")
 MINUSCULAS = {"De", "Da", "Do", "Das", "Dos", "E", "Em", "Para", "Os", "As", "O", "A", "Ao", "Com"}
 
@@ -207,8 +214,8 @@ def documentos_do_evento(evento):
         vistos.add(url)
         if ACESSIBILIDADE.search(_norm(desc)):
             continue                                # versão ampliada/adaptada repete a prova comum
-        junto = REGEX_PROVA_E_GABARITO.match(_norm(desc))
-        if junto and not NAO_OBJETIVA.search(_norm(desc)):
+        junto = REGEX_PROVA_E_GABARITO.match(_descricao(desc))
+        if junto and not NAO_OBJETIVA.search(_descricao(desc)):
             # "PROVA E GABARITO DEFINITIVO – ..." (AGSUS 2025): o mesmo PDF é a prova e o gabarito
             resto = desc[re.search(r"(?i)gabarito\s+(?:oficia(?:l|is)\s+)?\S+", desc).end():]
             resto = re.sub(r"(?i)^\s*com justificativas?", "", resto)
@@ -280,6 +287,19 @@ REGEX_INSTRUCAO = re.compile(r"(?i)folha de respostas|julgue o item CERTO|campo 
                              r"espa[çc]os livres|rascunho|n[ãa]o receber[ãa]o pontua[çc][ãa]o")
 TOLERANCIA_MARGEM = 4.0
 REGEX_ETIQUETA = re.compile(r"<[A-Z0-9_]{6,}>")     # código de controle impresso ao lado de "Questão N"
+
+
+REGEX_CAPA = re.compile(r"(?i)^\s*1\s+Ao receber este caderno")
+REGEX_INICIO_DISCURSIVA = re.compile(r"(?i)^\s*-{0,3}\s*PROVA (?:ESCRITA )?DISCURSIVA\b(?: \(P\d+\))?\s*-{0,3}\s*$")
+
+
+def _so_a_objetiva(linhas):
+    """Tira a página da capa, cujas instruções numeradas ("1 Ao receber este caderno...") passariam pelos primeiros
+    itens, e a prova discursiva que vem depois dos itens no mesmo caderno (Codevasf 2020)."""
+    capa = {l[0] for l in linhas if REGEX_CAPA.match(l[4])}
+    linhas = [l for l in linhas if l[0] not in capa]
+    fim = next((i for i, l in enumerate(linhas) if REGEX_INICIO_DISCURSIVA.match(l[4]) and i >= len(linhas) / 2), None)
+    return linhas[:fim]
 
 
 def _linhas_do_pdf(pdf, fluxo=False):
@@ -424,9 +444,9 @@ def _formato(linhas):
 def ler_caderno_pdf(pdf):
     """(formato, [questões]) do caderno. Cada questão: {'numero', 'enunciado', 'alternativas', 'apoio',
     'disciplina'}. Certo/Errado: alternativas C/E e o comando no apoio. Múltipla escolha: A–E."""
-    linhas = [l for l in _linhas_do_pdf(pdf) if not REGEX_CABECALHO.match(l[4])]
+    linhas = _so_a_objetiva([l for l in _linhas_do_pdf(pdf) if not REGEX_CABECALHO.match(l[4])])
     if any(REGEX_JUSTIFICATIVA.match(l[4]) or REGEX_JUSTIFICATIVAS_ME.match(l[4]) for l in linhas):
-        linhas = [l for l in _linhas_do_pdf(pdf, fluxo=True) if not REGEX_CABECALHO.match(l[4])]
+        linhas = _so_a_objetiva([l for l in _linhas_do_pdf(pdf, fluxo=True) if not REGEX_CABECALHO.match(l[4])])
     margens = _margens(linhas)
     formato = _formato(linhas)
     if formato == "multipla":

@@ -221,6 +221,11 @@ def previa_exclusao(con, q):
     return exclusoes.previa(con, q.get("disciplina", ""))
 
 
+def areas_de_interesse(con, q):
+    from . import areas
+    return areas.situacao(con)
+
+
 def evolucao(con, q):
     if q.get("artigo"):
         w, args = _filtros_visao(q)
@@ -266,13 +271,22 @@ def questoes(con, q):
     return {"total": total, "pagina": pagina, "por_pagina": POR_PAGINA, "questoes": itens}
 
 
-ROTAS = {"previa_exclusao": previa_exclusao, "opcoes": lambda con, q: opcoes(con), "provas": provas, "cargos": cargos, "resumo": resumo,
+ROTAS = {"previa_exclusao": previa_exclusao, "areas": areas_de_interesse, "opcoes": lambda con, q: opcoes(con), "provas": provas, "cargos": cargos, "resumo": resumo,
          "artigos": artigos, "leis": leis, "disciplinas": disciplinas, "evolucao": evolucao, "questoes": questoes}
 
 
 def api_post(con, rota, corpo):
-    """POST /api/dados/disciplina {nome, acao: excluir|restaurar, proteger}: tira (ou devolve) uma disciplina do mapa."""
-    from . import exclusoes
+    """POST /api/dados/disciplina {nome, acao: excluir|restaurar, proteger}: tira (ou devolve) uma disciplina do mapa.
+    POST /api/dados/areas {areas: [ids ou nomes] | null}: define as áreas de interesse (null desliga o filtro)."""
+    from . import areas, exclusoes
+    if rota == "/api/dados/areas":
+        pedidas = corpo.get("areas")
+        if pedidas is not None and not (isinstance(pedidas, list) and pedidas and all(isinstance(a, str) for a in pedidas)):
+            return {"erro": "areas deve ser uma lista com ao menos uma área, ou null"}, 400
+        try:
+            return areas.definir(con, pedidas), 200
+        except ValueError as exc:
+            return {"erro": str(exc)}, 400
     if rota != "/api/dados/disciplina":
         return {"erro": "rota desconhecida"}, 404
     nome = str(corpo.get("nome") or "")

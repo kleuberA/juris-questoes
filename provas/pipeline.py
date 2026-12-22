@@ -23,6 +23,7 @@ class Politica:
     cargos: tuple = ()               # filtro por trecho do nome; vazio = todos
     gabarito: str = "definitivo"     # 'definitivo' (cai para preliminar, marcado) | 'preliminar'
     ano: int | None = None           # só cadernos aplicados neste ano (os sem data passam)
+    anos: frozenset | None = None    # o mesmo para vários anos (busca por período)
 
 
 @dataclass
@@ -44,6 +45,7 @@ def _ordem_tipo(t):
 def destino_pdf(pasta, url):
     """Caminho do PDF no cache local (o mesmo para qualquer execução)."""
     nome = re.sub(r"[^\w.\-]+", "_", unquote(urlparse(url).path.rsplit("/", 1)[-1]))[-70:]
+    url = url.split("#")[0]     # "#provimento" distingue cadernos do MESMO PDF: baixa uma vez só
     return Path(pasta) / f"{hashlib.md5(url.encode()).hexdigest()[:8]}_{nome}"
 
 
@@ -203,6 +205,8 @@ def selecionar(docs, politica):
         if d.tipo_doc != "prova_objetiva" or d.fase not in politica.fases:
             continue
         if politica.ano and d.data and d.data.year != politica.ano:
+            continue
+        if politica.anos and d.data and d.data.year not in politica.anos:
             continue
         cargo = d.cargo or CARGO_UNICO
         if politica.cargos and not any(normalizar(c) in normalizar(cargo) for c in politica.cargos):
