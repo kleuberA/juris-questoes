@@ -25,12 +25,24 @@ class Descricoes(unittest.TestCase):
         self.assertEqual(C.classificar("GABARITO DEFINITIVO – CONHECIMENTOS ESPECÍFICOS – CARGO 1"), "gabarito_def")
         self.assertEqual(C.classificar("Gabaritos oficiais preliminares"), "gabarito_prelim")
         self.assertEqual(C.classificar("PROVA DISCURSIVA – CARGO 1"), "prova_outra")
+        # regressão: provas de defensor, procurador e juiz eram descartadas por causa de "ESCRITA"
+        self.assertEqual(C.classificar("PROVA ESCRITA OBJETIVA (P1)"), "prova_objetiva")
+        self.assertEqual(C.classificar("PROVAS OBJETIVAS E DISCURSIVA – CARGO 15: ASSESSOR JURÍDICO"), "prova_objetiva")
+        self.assertEqual(C.chave("GABARITO DEFINITIVO - PROVA ESCRITA OBJETIVA (P1)"), C.chave("PROVA ESCRITA OBJETIVA (P1)"))
+        self.assertEqual(C.classificar("PROVA ESCRITA ESPECÍFICA (P2)"), "prova_outra")
+        self.assertEqual(C.classificar("PROVA OBJETIVA - CURSO DE FORMAÇÃO"), "prova_outra")
         self.assertEqual(C.classificar("PADRÃO DEFINITIVO DE RESPOSTA – PROVA DISCURSIVA – CARGO 1"), "outro")
         self.assertEqual(C.classificar("GABARITO DEFINITIVO - PROVA DE VERIFICAÇÃO DE APRENDIZAGEM"), "outro")
         self.assertEqual(C.chave("PROVA OBJETIVA – CONHECIMENTOS ESPECÍFICOS – CARGO 1"),
                          C.chave("GABARITO DEFINITIVO – CONHECIMENTOS ESPECÍFICOS – CARGO 1 - ATUALIZADO"))
         self.assertEqual(C.chave("GABARITO DEFINITIVO - PROVA OBJETIVA - CARGO 2"), "CARGO 2")
         self.assertEqual(C.chave("PROVA OBJETIVA - CARGO 2: ANALISTA BANCÁRIO 1"), "CARGO 2")
+
+    def test_capa_e_discursiva_ficam_fora_dos_itens(self):
+        linhas = [(0, 0, 50, 10, "1 Ao receber este caderno de provas, confira"), (0, 0, 50, 20, "2 Durante a realização"),
+                  (2, 0, 50, 10, "1 O item de verdade."), (2, 0, 50, 20, "2 Outro item."),
+                  (3, 0, 50, 10, "-- PROVA DISCURSIVA --"), (3, 0, 50, 20, "Nesta prova, faça o que se pede")]
+        self.assertEqual([l[4] for l in C._so_a_objetiva(linhas)], ["1 O item de verdade.", "2 Outro item."])
 
     def test_pareamento_tolerante_mas_unico(self):
         gabs = {"PRE-REQUISITO EM CIRURGIA GERAL", "PEDIATRIA", "ACESSO DIRETO"}

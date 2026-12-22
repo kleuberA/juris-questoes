@@ -28,6 +28,7 @@
     python -m provas recoletar [--banca oab] [--concurso cprm]   # relê do cache tudo que já está no banco
     python -m provas mapa [--ano 2026] [--cargo juiz] [--disciplina penal] [--por norma] [--csv x.csv]
     python -m provas areas [--manter penal "direito civil" | --manter direito | --tudo]   # só as áreas que você quer
+    python -m provas importar-pdf fcc --prova p.pdf --gabarito g.pdf --nome "TRT 2 - Analista" --ano 2024
     python -m provas autopilot                        # todas as bancas, de 2019 até hoje, e tudo que vem depois
     python -m provas autopilot fgv --anos 2025-2026   # busca + classificação + leis + artigos + mapa + auditoria
     python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
@@ -39,6 +40,7 @@ from pathlib import Path
 from .bancas import ADAPTERS, adapter as obter_adapter
 from .core.db import Banco
 from .enrich.disciplinas import classificar_banco as classificar_disciplinas
+from .core.models import CARGO_UNICO
 from .enrich.juridica import classificar_banco
 from .enrich.normas import classificar_banco as detectar_normas
 from .core.http import Cliente
@@ -139,6 +141,20 @@ def main(argv=None):
     s.add_argument("--todos-tipos", action="store_true")
     s.add_argument("--gabarito", choices=["definitivo", "preliminar"], default="definitivo")
     s.add_argument("--delay", type=float, default=1.5)
+
+    s = sub.add_parser("importar-pdf", help="importa uma prova de qualquer banca a partir dos PDFs que você baixou")
+    s.add_argument("banca", help="ex.: fcc, ibfc, quadrix")
+    s.add_argument("--prova", required=True, help="PDF do caderno de questões")
+    s.add_argument("--gabarito", help="PDF do gabarito (pode ser o mesmo da prova)")
+    s.add_argument("--nome", required=True, help='nome do concurso, ex.: "TRT 2ª Região - Analista"')
+    s.add_argument("--ano", type=int, required=True)
+    s.add_argument("--cargo", default=CARGO_UNICO)
+    s.add_argument("--tipo", help="tipo/versão do caderno, se o gabarito tiver vários")
+    s.add_argument("--secao", action="append", default=[], help="título acima da tabela certa no gabarito (repetível)")
+    s.add_argument("--inicio", action="append", default=[], help="título onde o caderno começa no PDF (repetível)")
+    s.add_argument("--fim", help="título onde o caderno termina no PDF")
+    s.add_argument("--questoes", type=int, help="quantas questões a prova tem (para conferir a leitura)")
+    s.add_argument("--preliminar", action="store_true", help="o gabarito é o preliminar")
 
     s = sub.add_parser("coletar-lote", help="coleta N concursos de uma ou mais bancas")
     s.add_argument("bancas", nargs="+", help="ex.: fgv oab")
@@ -293,6 +309,18 @@ def main(argv=None):
             ruins = [r for r in res if not r.ok]
             print(f"\n{len(res)} caderno(s); {len(ruins)} com alerta/erro. "
                   "Use exportar --incluir-revisar para incluí-los.")
+            db.con.commit()
+            _enriquecer(data / "provas.db")
+        elif args.cmd == "importar-pdf":
+            from .bancas.local import ProvaLocal
+            for arquivo in filter(None, (args.prova, args.gabarito)):
+                if not Path(arquivo).is_file():
+                    raise SystemExit(f"Arquivo não encontrado: {arquivo}")
+            if not args.gabarito:
+                print("Sem --gabarito, as questões entram sem resposta e ficam para revisão.")
+            local = ProvaLocal(args.banca, args.prova, args.nome, args.ano, args.cargo, args.gabarito, args.preliminar,
+                               args.secao, args.tipo, {"apos": args.inicio, "ate": args.fim}, n=args.questoes)
+            coletar(local, local.slug, db, data, Politica(), local.cliente())
             db.con.commit()
             _enriquecer(data / "provas.db")
         elif args.cmd == "coletar-lote":

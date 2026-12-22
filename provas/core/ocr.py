@@ -126,6 +126,21 @@ def ocr_blocos(pagina):
     return saida
 
 
+def ocr_linhas(pagina):
+    """[(x0, y0, x1, y1, texto)] de cada linha lida por OCR, em pontos do PDF."""
+    ocr = _configurar()
+    from pytesseract import Output
+    dados = ocr.image_to_data(_imagem(pagina), lang=IDIOMA, config="--psm 3", output_type=Output.DICT)
+    escala, linhas = 72.0 / DPI, {}
+    for i, palavra in enumerate(dados["text"]):
+        if palavra.strip() and float(dados["conf"][i]) >= 0:
+            x0, y0 = dados["left"][i], dados["top"][i]
+            linhas.setdefault((dados["block_num"][i], dados["par_num"][i], dados["line_num"][i]), []).append(
+                (x0, y0, x0 + dados["width"][i], y0 + dados["height"][i], palavra))
+    return [(min(p[0] for p in l) * escala, min(p[1] for p in l) * escala, max(p[2] for p in l) * escala,
+             max(p[3] for p in l) * escala, limpar_ocr(" ".join(p[4] for p in l))) for _, l in sorted(linhas.items())]
+
+
 def limpar_ocr(texto):
     """Ruído do OCR que atrapalha o parser: parênteses de largura total ("A）") viram ASCII."""
     return texto.replace("\uff09", ")").replace("\uff08", "(")

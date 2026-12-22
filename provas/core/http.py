@@ -1,7 +1,10 @@
 """Cliente HTTP único: robots.txt, pausa entre requisições, retry e cache de PDFs."""
+import atexit
 import hashlib
+import os
 import random
 import re
+import tempfile
 import time
 from pathlib import Path
 from urllib import robotparser
@@ -21,6 +24,23 @@ def _normalizar_url(url):
     return url
 
 
+PASTA_CERTS = Path(__file__).with_name("certs")
+
+
+def _pacote_completo():
+    """Autoridades confiáveis de sempre + os certificados INTERMEDIÁRIOS que alguns servidores oficiais esquecem de
+    mandar (o TJRJ envia só o dele; o navegador completa sozinho, o Python não). A verificação continua ligada.
+    Cada .pem da pasta tem que ser de uma autoridade já confiável: `openssl verify -CAfile <raízes> arquivo.pem`."""
+    import certifi
+    base = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or certifi.where()
+    if not Path(base).is_file():
+        base = certifi.where()
+    partes = [Path(base).read_bytes(), *(p.read_bytes() for p in sorted(PASTA_CERTS.glob("*.pem")))]
+    with tempfile.NamedTemporaryFile("wb", suffix=".pem", prefix="provas-ca-", delete=False) as f:
+        f.write(b"\n".join(partes))
+    return f.name
+
+
 class Bloqueado(RuntimeError):
     """robots.txt proíbe o acesso."""
 
@@ -33,6 +53,16 @@ class Cliente:
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": user_agent})
         self._robots = {}
+        self._ca_completo = None
+
+    def _pedir(self, url, timeout):
+        try:
+            return self.session.get(url, timeout=timeout)
+        except requests.exceptions.SSLError:
+            if self._ca_completo is None:
+                self._ca_completo = _pacote_completo()
+                atexit.register(Path(self._ca_completo).unlink, missing_ok=True)
+            return self.session.get(url, timeout=timeout, verify=self._ca_completo)
 
     def permitido(self, url):
         p = urlparse(url)
@@ -42,7 +72,7 @@ class Cliente:
             try:
                 # RobotFileParser.read() deixa tudo "bloqueado" se o servidor responde 5xx;
                 # aqui só um 200 vira regra (401/403 = tudo proibido, como no padrão).
-                r = self.session.get(_normalizar_url(raiz + "/robots.txt"), timeout=30)
+                r = self._pedir(_normalizar_url(raiz + "/robots.txt"), 30)
                 rp = robotparser.RobotFileParser()
                 if r.status_code == 200:
                     rp.parse(r.text.splitlines())
@@ -95,7 +125,7 @@ class Cliente:
         for i in range(self.tentativas):
             time.sleep(self.delay if i == 0 else self._espera(i - 1, getattr(ultimo, "response", None)))
             try:
-                r = self.session.get(url, timeout=60)
+                r = self._pedir(url, 60)
                 r.raise_for_status()
                 return r
             except requests.HTTPError as exc:

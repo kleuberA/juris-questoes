@@ -1048,3 +1048,27 @@ lembrado em localStorage) e o painel do PDF (fica parado; rola só por dentro). 
 com a questão destacada, também com zoom) e **Gabarito** (tecla `T`): o PDF do gabarito do caderno num `<iframe>` já na
 página da seção usada (`/api/pdf?cad=..&tipo=gabarito`, `/api/localizar?cad=..&n=..&tipo=gabarito`, ver
 `pagina.pagina_do_gabarito`). Abaixo de 1280 px a divisão vira abas (Como foi lido / PDF).
+
+## 32. Coleta desde 2019, áreas de interesse e mais bancas (2026-12-22)
+
+**Período.** `buscar <banca> --ano 2019-` e o `autopilot` coletam de 2019 até o ano atual; o período é aberto no fim.
+
+**Áreas de interesse** (`provas/areas.py`, comando `areas`, aba Disciplinas do Mapa). O padrão mantém todo o Direito e a
+legislação. Questão fora das áreas é guardada, não apagada: sai do mapa, da exportação e das telas, e volta se a área voltar.
+A escolha vale para as próximas coletas.
+
+**Provas em sites oficiais** (`bancas/oficiais.py` + `bancas/catalogo.json`). Vunesp, AOCP, Fundatec e FCC não permitem coleta
+automática no site delas. O tribunal, MP ou Defensoria que contratou a banca publica os mesmos PDFs: o catálogo aponta para
+eles (14 concursos, 17 cadernos, 1.540 questões). Prova que o órgão também não libera entra por `importar-pdf`.
+Ficaram de fora: TRF4 (robots.txt proíbe) e provas digitalizadas (MPRS 2025, MPMG 2019), em que o OCR troca palavras.
+
+**Leitor genérico** (`core/leitor.py`). Descobre o estilo de numeração, monta colunas pela posição das palavras e só as aceita
+com linhas largas dos dois lados: a tabela do gabarito ao lado do texto já fez a alternativa A receber o texto da B. Cada caderno
+do catálogo foi comparado com o texto bruto do PDF.
+
+**Cebraspe: provas que eram descartadas.** "PROVA ESCRITA OBJETIVA" (defensor, procurador, juiz) era tratada como discursiva por
+causa da palavra "escrita". Agora entra, assim como "PROVAS OBJETIVAS E DISCURSIVA" (Codevasf 2020), sem a capa e sem a parte
+discursiva. A mesma correção vale para cadernos antigos: em alguns (HUB 2020, Ministério da Economia 2020) as instruções da capa
+tinham virado as questões 1 a 6, e a última trazia o texto da discursiva. Comparação em 48 cadernos (3.448 questões): só
+mudaram os defeituosos. **Quem já coletou o Cebraspe precisa rodar `buscar cebraspe --ano 2019- --refazer`**: sem o
+`--refazer`, concurso já no banco é pulado. As questões erradas são substituídas, não duplicadas.

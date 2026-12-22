@@ -1,0 +1,420 @@
+[
+ {
+  "banca": "vunesp",
+  "slug": "tjrj-magistratura-2019",
+  "nome": "TJRJ - XLVIII Concurso para a Magistratura",
+  "ano": 2019,
+  "orgao": "TJRJ",
+  "esfera": "estadual",
+  "pagina": "https://www.tjrj.jus.br",
+  "provas": [
+   {
+    "url": "https://www.tjrj.jus.br/documents/10136/6660150/tjrj1901-versao-1.pdf",
+    "cargo": "Juiz Substituto",
+    "n": 80,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://www.tjrj.jus.br/documents/10136/6660150/edital-n-09-2020.pdf",
+     "situacao": "definitivo",
+     "tipo": "1"
+    },
+    "data": "2019-12-15"
+   }
+  ]
+ },
+ {
+  "banca": "vunesp",
+  "slug": "tjrj-magistratura-2023",
+  "nome": "TJRJ - XLIX Concurso para a Magistratura",
+  "ano": 2023,
+  "orgao": "TJRJ",
+  "esfera": "estadual",
+  "pagina": "https://www.tjrj.jus.br",
+  "provas": [
+   {
+    "url": "https://www.tjrj.jus.br/documents/10136/218965905/PROVA-v1.pdf",
+    "cargo": "Juiz Substituto",
+    "data": "2023-09-03",
+    "n": 80,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://www.tjrj.jus.br/documents/10136/316210184/Edital-n-08-2023-Julgamento-dos-recursos-Gabarito-Final-Prova-Objetiva.pdf",
+     "situacao": "definitivo",
+     "tipo": "1"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "vunesp",
+  "slug": "tjrj-magistratura-2025",
+  "nome": "TJRJ - L Concurso para a Magistratura",
+  "ano": 2025,
+  "orgao": "TJRJ",
+  "esfera": "estadual",
+  "pagina": "https://www.tjrj.jus.br",
+  "provas": [
+   {
+    "url": "https://www.tjrj.jus.br/documents/d/guest/prova-objetiva-versao-1",
+    "cargo": "Juiz Substituto",
+    "data": "2025-01-12",
+    "n": 80,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://www.tjrj.jus.br/documents/d/guest/edital_11-2025-julgamento_dos_recursos_gabarito_final_prova_objetiva",
+     "situacao": "definitivo",
+     "tipo": "1"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "vunesp",
+  "slug": "tjrj-magistratura-2026",
+  "nome": "TJRJ - LI Concurso para a Magistratura",
+  "ano": 2026,
+  "orgao": "TJRJ",
+  "esfera": "estadual",
+  "pagina": "https://www.tjrj.jus.br",
+  "provas": [
+   {
+    "url": "https://www.tjrj.jus.br/documents/d/guest/prova_objetiva_versao-1",
+    "cargo": "Juiz Substituto",
+    "data": "2026-03-15",
+    "n": 80,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://www.tjrj.jus.br/documents/d/guest/edital_n_08-2026_do_gabarito_definitivo_da_prova_objetiva_do_li_concurso_para_ingresso_na_magistratura_de_carreira",
+     "situacao": "definitivo",
+     "tipo": "1"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "vunesp",
+  "slug": "tjal-cartorios-2023",
+  "nome": "TJAL - Concurso de Cartórios",
+  "ano": 2023,
+  "orgao": "TJAL",
+  "esfera": "estadual",
+  "pagina": "https://concursos-serventias.cloud.cnj.jus.br",
+  "provas": [
+   {
+    "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/MTM=/MTA4MQ==",
+    "cargo": "Outorga de Delegações de Notas e de Registro - Provimento",
+    "data": "2023-08-27",
+    "n": 100,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/MTM=/MTA5MA==",
+     "situacao": "definitivo",
+     "apos": [
+      "PROVIMENTO",
+      "VERSÃO 1"
+     ],
+     "anuladas": [
+      16,
+      18,
+      47,
+      62,
+      98
+     ]
+    }
+   },
+   {
+    "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/MTM=/MTA4Ng==",
+    "cargo": "Outorga de Delegações de Notas e de Registro - Remoção",
+    "data": "2023-08-26",
+    "n": 100,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/MTM=/MTA5MA==",
+     "situacao": "definitivo",
+     "apos": [
+      "009.",
+      "VERSÃO 1"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "banca": "vunesp",
+  "slug": "tjsp-cartorios-2022",
+  "nome": "TJSP - 12º Concurso de Cartórios",
+  "ano": 2022,
+  "orgao": "TJSP",
+  "esfera": "estadual",
+  "pagina": "https://concursos-serventias.cloud.cnj.jus.br",
+  "provas": [
+   {
+    "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/OA==/NTg4#provimento",
+    "cargo": "Outorga de Delegações de Notas e de Registro - Provimento",
+    "data": "2022-03-20",
+    "n": 100,
+    "tipo": "1",
+    "trecho": {
+     "apos": [
+      "CRITÉRIO PROVIMENTO",
+      "VERSÃO 1"
+     ],
+     "ate": "(GABARITO)"
+    },
+    "gabarito": {
+     "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/OA==/NTg4",
+     "situacao": "preliminar",
+     "apos": [
+      "CRITÉRIO PROVIMENTO",
+      "Versão 1 (GABARITO)"
+     ]
+    }
+   },
+   {
+    "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/OA==/NTg4#remocao",
+    "cargo": "Outorga de Delegações de Notas e de Registro - Remoção",
+    "data": "2022-03-13",
+    "n": 100,
+    "tipo": "1",
+    "trecho": {
+     "apos": [
+      "CRITÉRIO REMOÇÃO",
+      "VERSÃO 1"
+     ],
+     "ate": "(GABARITO)"
+    },
+    "gabarito": {
+     "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/OA==/NTg4",
+     "situacao": "preliminar",
+     "apos": [
+      "CRITÉRIO REMOÇÃO",
+      "Versão 1 (GABARITO)"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "banca": "vunesp",
+  "slug": "tjsp-cartorios-2024",
+  "nome": "TJSP - 13º Concurso de Cartórios",
+  "ano": 2024,
+  "orgao": "TJSP",
+  "esfera": "estadual",
+  "pagina": "https://concursos-serventias.cloud.cnj.jus.br",
+  "provas": [
+   {
+    "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/NDI=/MTM4Mg==#provimento",
+    "cargo": "Outorga de Delegações de Notas e de Registro - Provimento",
+    "data": "2024-07-07",
+    "n": 100,
+    "tipo": "1",
+    "trecho": {
+     "apos": [
+      "CRITÉRIO PROVIMENTO",
+      "VERSÃO 1 - PROVIMENTO"
+     ],
+     "ate": "GABARITO - VERSÃO 1"
+    },
+    "gabarito": {
+     "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/NDI=/MTM4Mg==",
+     "situacao": "preliminar",
+     "apos": [
+      "GABARITO - VERSÃO 1 - PROVIMENTO"
+     ]
+    }
+   },
+   {
+    "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/NDI=/MTM4Mg==#remocao",
+    "cargo": "Outorga de Delegações de Notas e de Registro - Remoção",
+    "data": "2024-07-14",
+    "n": 100,
+    "tipo": "1",
+    "trecho": {
+     "apos": [
+      "CRITÉRIO REMOÇÃO",
+      "VERSÃO 1 - REMOÇÃO"
+     ],
+     "ate": "GABARITO - VERSÃO 1"
+    },
+    "gabarito": {
+     "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/x/NDI=/MTM4Mg==",
+     "situacao": "preliminar",
+     "apos": [
+      "GABARITO - VERSÃO 1 - REMOÇÃO"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "banca": "fundatec",
+  "slug": "dpepr-defensor-2024",
+  "nome": "DPE-PR - V Concurso para Defensor Público",
+  "ano": 2024,
+  "orgao": "DPE-PR",
+  "esfera": "estadual",
+  "pagina": "https://www.defensoriapublica.pr.def.br",
+  "provas": [
+   {
+    "url": "https://www.defensoriapublica.pr.def.br/sites/dpe/files/documento/2024-07/878.000_defensor_publico_1.pdf",
+    "cargo": "Defensor Público Substituto",
+    "n": 100,
+    "gabarito": {
+     "url": "https://www.defensoriapublica.pr.def.br/sites/dpe/files/documento/2024-07/gabaritos_definitivos_878.pdf",
+     "situacao": "definitivo",
+     "anuladas": [
+      84
+     ]
+    },
+    "data": "2024-06-30"
+   }
+  ]
+ },
+ {
+  "banca": "aocp",
+  "slug": "mprs-tecnico-2021",
+  "nome": "MPRS - Técnico do Ministério Público",
+  "ano": 2021,
+  "orgao": "MPRS",
+  "esfera": "estadual",
+  "pagina": "https://www.mprs.mp.br/concursos",
+  "provas": [
+   {
+    "url": "https://www.mprs.mp.br/media/areas/concursos/arquivos/tecnico_mp_rs/prova_objetiva_tecnico_gabarito_definitivo.pdf",
+    "cargo": "Técnico do Ministério Público",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.mprs.mp.br/media/areas/concursos/arquivos/tecnico_mp_rs/prova_objetiva_tecnico_gabarito_definitivo.pdf",
+     "situacao": "preliminar",
+     "apos": [
+      "TÉCNICO DO MINISTÉRIO PÚBLICO - PROVA 1"
+     ]
+    },
+    "data": "2021-07-18"
+   }
+  ]
+ },
+ {
+  "banca": "aocp",
+  "slug": "mprs-analista-direito-2025",
+  "nome": "MPRS - Analista do Ministério Público (Direito)",
+  "ano": 2025,
+  "orgao": "MPRS",
+  "esfera": "estadual",
+  "pagina": "https://www.mprs.mp.br/concursos",
+  "provas": [
+   {
+    "url": "https://www.mprs.mp.br/media/areas/concursos/arquivos/analista_direito_2025/prova_analista_direito.pdf",
+    "cargo": "Analista do Ministério Público - Direito",
+    "n": 100,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://www.mprs.mp.br/media/areas/concursos/arquivos/analista_direito_2025/prova_analista_direito.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "ANALISTA DO MP - DIREITO"
+     ]
+    },
+    "data": "2025-08-17"
+   }
+  ]
+ },
+ {
+  "banca": "ibgp",
+  "slug": "mpmg-promotor-2024",
+  "nome": "MPMG - LXI Concurso para Promotor de Justiça",
+  "ano": 2024,
+  "orgao": "MPMG",
+  "esfera": "estadual",
+  "pagina": "https://www.mpmg.mp.br",
+  "provas": [
+   {
+    "url": "https://www.mpmg.mp.br/data/files/26/B4/5C/EC/CAC8291041383A19760849A8/501%20-%20PROMOTOR%20DE%20JUSTICA%20SUBSTITUTO%20-%20MPMG%20FINAL.pdf",
+    "cargo": "Promotor de Justiça Substituto",
+    "data": "2024-10-13",
+    "n": 80,
+    "gabarito": {
+     "url": "https://www.mpmg.mp.br/data/files/03/94/5A/FC/1A6F491061202D49760849A8/GABARITO%20DEFINITIVO.%20PUBLICACAO%2012.02.2025%20-%20anulacao%20Q%2013.pdf",
+     "situacao": "definitivo"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mpmg-promotor-2023",
+  "nome": "MPMG - LX Concurso para Promotor de Justiça",
+  "ano": 2023,
+  "orgao": "MPMG",
+  "esfera": "estadual",
+  "pagina": "https://www.mpmg.mp.br",
+  "provas": [
+   {
+    "url": "https://www.mpmg.mp.br/data/files/F6/63/73/AB/6091A81025FB8488760849A8/MPMG%202023%20-%20Prova%20Objetiva.pdf",
+    "cargo": "Promotor de Justiça Substituto",
+    "data": "2023-08-20",
+    "n": 80,
+    "gabarito": {
+     "url": "https://www.mpmg.mp.br/data/files/F2/F6/90/39/18D6A81025FB8488760849A8/GABARITO%20DEFINITIVO%20PARA%20PUBLICACAO%2002.09.2023%20-%20LX%20Concurso.pdf",
+     "situacao": "definitivo"
+    },
+    "erratas": {
+     "15": {
+      "enunciado": "As assertivas abaixo referem-se à responsabilidade civil do Estado, analise-as e assinale a alternativa CORRETA: I. Será aferida objetivamente nos casos em que profissionais da imprensa são feridos por agentes policiais durante cobertura jornalística, em manifestação na qual haja tumulto ou conflitos entre policiais e manifestantes, ressalvada a possibilidade de exclusão da responsabilidade estatal nos casos em que for comprovada a culpa exclusiva da vítima. II. Nas hipóteses em que decorre de omissão estatal, além de demonstração da culpa genérica da Administração, por não ter atuado para impedir a ocorrência do dano, é necessária a individualização da conduta culposa do agente, a exemplo do que ocorre nos casos em que se apura a responsabilidade estatal pela morte de detento. III. O Estado responde, subjetivamente, pelos atos dos tabeliães e registradores oficiais que, no exercício de suas funções, causem danos a terceiros. IV. A ação por danos causados por agente público deve ser ajuizada contra o Estado ou a pessoa jurídica de direito privado prestadora de serviço público, sendo parte ilegítima para a ação o autor da conduta, assegurado o direito de regresso contra o responsável nos casos de dolo ou culpa.",
+      "alternativas": {
+       "A": "Apenas os itens III e IV são verdadeiros.",
+       "B": "Apenas os itens II e III são verdadeiros.",
+       "C": "Apenas os itens I e II são verdadeiros.",
+       "D": "Apenas os itens I e IV são verdadeiros."
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mprs-promotor-2023",
+  "nome": "MPRS - 50º Concurso para Promotor de Justiça",
+  "ano": 2023,
+  "orgao": "MPRS",
+  "esfera": "estadual",
+  "pagina": "https://www.mprs.mp.br/concursos",
+  "provas": [
+   {
+    "url": "https://www.mprs.mp.br/media/areas/concursos/arquivos/50_concurso_ingresso_carreira/prova_preambular_com_gabarito_definitivo.pdf",
+    "cargo": "Promotor de Justiça",
+    "n": 100,
+    "gabarito": {
+     "url": "https://www.mprs.mp.br/media/areas/concursos/arquivos/50_concurso_ingresso_carreira/prova_preambular_com_gabarito_definitivo.pdf",
+     "situacao": "definitivo"
+    },
+    "data": "2023-12-03"
+   }
+  ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mprs-promotor-2021",
+  "nome": "MPRS - 49º Concurso para Promotor de Justiça",
+  "ano": 2021,
+  "orgao": "MPRS",
+  "esfera": "estadual",
+  "pagina": "https://www.mprs.mp.br/concursos",
+  "provas": [
+   {
+    "url": "https://www.mprs.mp.br/media/areas/concursos/arquivos/xlix/prova_preambular_gabarito_definitivo.pdf",
+    "cargo": "Promotor de Justiça",
+    "n": 100,
+    "gabarito": {
+     "url": "https://www.mprs.mp.br/media/areas/concursos/arquivos/xlix/prova_preambular_gabarito_definitivo.pdf",
+     "situacao": "definitivo"
+    },
+    "data": "2021-10-24"
+   }
+  ]
+ }
+]

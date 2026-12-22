@@ -133,7 +133,10 @@ export function FaixaErro({ children, aoTentar }: { children: ReactNode; aoTenta
 
 export const fmt = (n: number | null | undefined) => (n ?? 0).toLocaleString('pt-BR')
 export const pct = (a: number, b: number) => (b ? `${Math.round((100 * a) / b)}%` : '0%')
-export const NOMES_BANCA: Record<string, string> = { fgv: 'FGV', oab: 'OAB', cebraspe: 'Cebraspe' }
+export const NOMES_BANCA: Record<string, string> = {
+  fgv: 'FGV', oab: 'OAB', cebraspe: 'Cebraspe', vunesp: 'Vunesp', aocp: 'Instituto AOCP', fundatec: 'Fundatec', ibgp: 'IBGP',
+  propria: 'Banca própria', fcc: 'FCC', ibfc: 'IBFC', quadrix: 'Quadrix', consulplan: 'Consulplan', idecan: 'Idecan',
+}
 
 /** Nome do concurso com o ano, sem repetir o ano quando o próprio nome já o traz. */
 export const comAno = (nome: string, ano: number | null | undefined) => (ano && !nome.includes(String(ano)) ? `${nome} (${ano})` : nome)

@@ -829,6 +829,8 @@ def classificar_banco(caminho_db, log=print):
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(ESQUEMA)
+    from .leis import ESQUEMA as ESQUEMA_LEIS   # banco novo: as etapas seguintes leem o texto das leis (ainda vazio)
+    con.executescript(ESQUEMA_LEIS)
     alts = defaultdict(dict)
     for r in con.execute("SELECT questao_id, ordem, texto FROM alternativa"):
         alts[r["questao_id"]][r["ordem"]] = r["texto"]

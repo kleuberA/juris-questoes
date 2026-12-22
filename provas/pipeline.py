@@ -45,6 +45,7 @@ def _ordem_tipo(t):
 def destino_pdf(pasta, url):
     """Caminho do PDF no cache local (o mesmo para qualquer execução)."""
     nome = re.sub(r"[^\w.\-]+", "_", unquote(urlparse(url).path.rsplit("/", 1)[-1]))[-70:]
+    url = url.split("#")[0]     # "#provimento" distingue cadernos do MESMO PDF: baixa uma vez só
     return Path(pasta) / f"{hashlib.md5(url.encode()).hexdigest()[:8]}_{nome}"
 
 
