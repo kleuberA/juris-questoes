@@ -1123,3 +1123,67 @@ regressão logística junta essa nota com os votos das questões parecidas e a f
 O **artigo** exato continua com calibração própria. Procurar em mais leis deu mais sugestões (de 2.335 para 2.706 questões em
 `revisar`), mas não mais artigos confirmados (650 antes, 641 depois). O próximo ganho deve vir de mais leis baixadas e de mais
 questões com artigo conferido, que ensinam o reordenador.
+
+## 36. Versão 2.0: só sai resposta provada (2026-12-23)
+
+Auditoria de ponta a ponta no banco de teste (13.982 questões, 298 cadernos, 82 concursos), com releitura de todos os PDFs.
+
+### Defeitos de gabarito encontrados e corrigidos
+
+| Defeito | Efeito | Correção |
+|---|---|---|
+| A OAB anula questões em comunicado à parte, sem refazer o gabarito | 21 anuladas guardadas como válidas, em 10 exames | `Oab.atos_posteriores`: lê os comunicados e converte o número do tipo 1 para o caderno pela tabela oficial |
+| Legenda "(*) Questão anulada" | gabarito definitivo do 37º e do 40º exame não era lido | `REGEX_LEGENDA_ANULADA` |
+| FGV: definitivo com o cargo escrito de outro jeito | ficava o preliminar mesmo com o definitivo na página | `promover_definitivo`: usa a seção do definitivo que repete ao menos 85% das respostas, com folga sobre a segunda |
+| FGV: turno escrito só no alto da página (STN 2024) | 10 cadernos presos em revisão | `_turnos_da_pagina` |
+| Filtro "preliminar" do app procurava um valor inexistente | nunca mostrava nada | usa `caderno.gabarito_situacao` |
+
+Na releitura: 17 respostas trocadas pelos recursos, 71 anulações e 450 respostas que faltavam. Nenhum caderno piorou.
+
+`VERSAO_EXTRATOR` (pipeline.py) marca com que versão cada caderno foi lido. O `buscar`/`autopilot` relê sozinho o que veio de
+versão anterior, com os PDFs do cache. **Ao corrigir a leitura ou o vínculo do gabarito, aumente essa versão.**
+
+### Selo de confiança (`provas/confianca.py`, comando `confianca`)
+
+Depois de cada coleta, cada resposta é procurada de novo nos PDFs, por um caminho que não usa o leitor principal:
+
+1. **gabarito**: `core/gabarito_posicional.py` lê número e letra pela posição na página;
+2. **número**: o número ao lado do enunciado no PDF da prova;
+3. **letra**: a letra ao lado do texto da alternativa correta.
+
+| Selo | Significa | Exportada |
+|---|---|---|
+| `confirmada` | as provas acima batem, gabarito definitivo, nenhum caderno discorda (ou você conferiu) | sim |
+| `preliminar` | batem, mas só há gabarito preliminar | só com `--incluir-preliminares` |
+| `conferir` | falta uma prova ou algo diverge; o motivo fica gravado | só com `--incluir-revisar` |
+| `anulada`, `sem_gabarito` | sem resposta para ensinar | só com `--incluir-revisar` |
+
+Uma divergência no gabarito segura o caderno inteiro. O resultado fica em `caderno_conferencia` e só é refeito quando o caderno
+muda. No banco de teste: 11.709 confirmadas (84%), 992 preliminares, 566 a conferir, 372 anuladas, 343 sem gabarito.
+Das 566, 371 são do Cebraspe, em que o gabarito vem dentro da prova com justificativas, sem tabela para a segunda leitura.
+
+Limites: o selo prova que guardamos o que a banca publicou, não que a banca acertou. Leitura jurídica à mão de 24 confirmadas:
+24 corretas (amostra pequena). Concurso nunca visto pelo código (juiz federal, TRF2 2026): 100 de 100 confirmadas, iguais ao
+gabarito publicado pelo próprio tribunal.
+
+### Velocidade
+
+Resultado idêntico linha a linha ao anterior; tempos medidos com outros processos rodando na máquina.
+
+- Disciplina, jurídica e normas usam vários núcleos (`core/paralelo.py`); lei provável e questões parecidas não ordenam mais
+  listas inteiras para ficar com as 20 primeiras.
+- OCR com 1 fio por página: antes o Tesseract disputava o processador consigo mesmo e uma página passava de 6 minutos; agora, 2 s.
+- Questões parecidas: empate entre artigos agora se decide sempre igual (antes mudava de uma execução para outra).
+
+### Bancas avaliadas
+
+- **IBFC**: o caderno é público, mas o gabarito pós-recurso exige login. Sem gabarito público não há prova: ficou de fora.
+- **TRF2, TRF3, TRF5 (juiz federal)**: aplicadas pela FGV, já cobertas pelo coletor dela.
+- **MPMG LVII (2019) e MPRS 51º (2025)**: PDFs digitalizados; o OCR leu 11 de 80 e 11 de 100, e o selo recusou todas. Ficaram fora.
+- Vunesp, AOCP, Fundatec e FCC seguem bloqueando coleta no site próprio: entram pelo site do órgão (`catalogo.json`) ou `importar-pdf`.
+
+### Limpeza da arquitetura
+
+- `scrape_fgv_questoes.py` e `scrape_oab.py` viraram `core/extrator_fgv.py` e `core/extrator_oab.py`, só com o que é usado.
+- Saíram `gerar_visualizador.py` e `visualizar` (substituídos pelo app) e `legado.py` e `importar-legado` (migração já feita).
+- Ficam `visualizador-oab.html` e `oab_dados/todas_questoes.json`: são a página publicada no GitHub Pages.

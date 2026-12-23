@@ -11,6 +11,7 @@ para ela (`aplicacao.letras_json`). Editar o texto mexe na linha; a letra de cad
 import json
 import sqlite3
 
+from . import confianca
 from .core import dedupe
 
 ESQUEMA = """
@@ -139,6 +140,7 @@ def corrigir(con, qid, enunciado, texto_apoio, alternativas, resposta):
     con.execute("UPDATE questao_corrigida SET status_resposta=?, corrigida_em=CURRENT_TIMESTAMP WHERE questao_id=?",
                 (status, qid))
     con.commit()
+    confianca.reselar(con, [qid])
     return {"id": qid, "status_resposta": status}
 
 
@@ -165,6 +167,7 @@ def reverter(con, qid):
         con.execute("UPDATE caderno SET qa_status=?, qa_alertas=? WHERE id=?", (status, alertas, int(caderno_id)))
     con.execute("DELETE FROM questao_corrigida WHERE questao_id=?", (qid,))
     con.commit()
+    confianca.reselar(con, [qid])
     return {"id": qid}
 
 

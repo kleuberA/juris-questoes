@@ -1,6 +1,6 @@
 """Página do PDF onde está uma questão, para conferir a leitura sem baixar nada.
 
-O visualizador pede `/api/localizar?cad=<caderno>&n=<número>` e recebe a página e o retângulo da
+O app pede `/api/localizar?cad=<caderno>&n=<número>` e recebe a página e o retângulo da
 questão; depois `/api/pagina?cad=..&pg=..&hl=x0,y0,x1,y1` devolve a página em PNG com a questão
 destacada, e `/api/pdf?cad=..` abre o PDF inteiro no leitor do navegador (sem download).
 Os PDFs vêm do cache local da coleta (data/raw/<banca>/<concurso>/pdfs), não da internet.

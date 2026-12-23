@@ -32,7 +32,7 @@ from datetime import date
 
 from .alinhamento import esconder_citacoes, palavras
 from .texto_juridico import contexto
-from .vizinhos import MIN_CASOS, MIN_SUGERIR, Base, _escolher, termos
+from .vizinhos import MIN_CASOS, MIN_SUGERIR, Base, _escolher, maiores, termos
 
 VERSAO = 2
 EXCLUIR = ("sv:", "sumula")       # súmula não é lei: não vira rótulo de "lei da questão"
@@ -154,7 +154,7 @@ class TextoDasLeis:
             for i, x in self.invertido.get(w, ()):
                 s[i] += x
         saida = {}
-        for i, x in sorted(s.items(), key=lambda kv: (-kv[1], kv[0]))[:n]:
+        for i, x in maiores(s, n):
             m, soma = saida.get(self.artigos[i][0], (0.0, 0.0))
             saida[self.artigos[i][0]] = (max(m, x), soma + x)
         return saida

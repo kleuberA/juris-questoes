@@ -1,6 +1,6 @@
-"""Servidor local do visualizador: serve o HTML/imagens e grava no banco as questões que você remove.
+"""Servidor local do app: serve as páginas, as imagens e grava no banco o que você decide.
 
-    python -m provas visualizar            # gera o visualizador e abre em http://127.0.0.1:8765
+    python -m provas app            # abre em http://127.0.0.1:8765
 
 Remover não apaga a questão: ela vai para `questao_removida` (com o motivo) e o `exportar` a deixa de
 fora. Restaurar desfaz. Reimportar o mesmo caderno não traz a questão de volta (o id é estável).
@@ -259,7 +259,7 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
         import threading
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return srv
-    print(aviso or f"Visualizador em http://127.0.0.1:{porta}/visualizador.html  (Ctrl+C para parar)")
+    print(aviso or f"App em http://127.0.0.1:{porta}/  (Ctrl+C para parar)")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

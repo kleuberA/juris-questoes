@@ -136,6 +136,10 @@ class Banco:
         from .. import correcao                 # tabelas que não dependem da versão do esquema
         correcao.garantir_tabela(self.con)
         self.con.executescript(ESQUEMA_REMOVIDAS)
+        colunas = {r[1] for r in self.con.execute("PRAGMA table_info(caderno)")}
+        for coluna in ("gabarito_urls TEXT", "gabarito_origem TEXT"):     # opcionais: a versão do esquema não muda
+            if coluna.split()[0] not in colunas:
+                self.con.execute(f"ALTER TABLE caderno ADD COLUMN {coluna}")
 
     def _migrar_1_para_2(self):
         c = self.con
@@ -286,6 +290,9 @@ class Banco:
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (cad.concurso_id, cargo_id, cad.fase, cad.tipo, *valores)).lastrowid
 
+        self.con.execute("UPDATE caderno SET gabarito_urls=?, gabarito_origem=? WHERE id=?",
+                         (json.dumps(cad.gabarito_urls or [u for u in (cad.url_gabarito,) if u]),
+                          cad.gabarito_origem, caderno_id))
         rel = Relatorio(caderno_id=caderno_id, lidas=len(questoes))
         alerta = rel.alertas.append
         for a in alertas_extra:
@@ -710,10 +717,13 @@ class Banco:
         return resumo
 
     # ------------------------------------------------------------- export ---
-    def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False, ano=None):
+    def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False, ano=None,
+                       incluir_preliminares=False):
         """Um registro por questão, no mesmo formato para qualquer banca.
-        Por padrão só questões ok, de cadernos sem alertas, mais as que você conferiu como certas; as marcadas
-        com erro ficam de fora; devolve quantas gravou.
+        Por padrão só as de selo `confirmada` (ver provas/confianca.py): anulada, preliminar e a conferir ficam de fora.
+        `incluir_preliminares`: também as que só têm gabarito preliminar. `incluir_revisar`: tudo.
+        Banco sem selo (nunca rodou `confianca`): só questões ok, de cadernos sem alertas, mais as que você conferiu
+        como certas; as marcadas com erro ficam de fora; devolve quantas gravou.
         `juridica`: None = todas; "sim" = só as de legislação; "sim+revisar" = também as duvidosas
         (classificação em `questao_juridica`, ver provas/enrich/juridica.py).
         `ano`: só questões aplicadas nesse ano (data do caderno; sem data, o ano do concurso)."""
@@ -753,8 +763,13 @@ class Banco:
         conferidas = {}          # conferência humana (provas/conferencia.py): ok libera a questão, erro a segura
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='conferencia'").fetchone():
             conferidas = {r[0]: r[1] for r in self.con.execute("SELECT questao_id, estado FROM conferencia")}
+        selos = {}
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_confianca'").fetchone():
+            selos = {r[0]: (r[1], json.loads(r[2])) for r in
+                     self.con.execute("SELECT questao_id, selo, motivos FROM questao_confianca")}
+        selos_aceitos = {"confirmada", "preliminar"} if incluir_preliminares else {"confirmada"}
         aceitos = {"sim": {"sim"}, "sim+revisar": {"sim", "revisar"}}.get(juridica)
-        if incluir_revisar:
+        if incluir_revisar or selos:
             filtro_q = ""
         elif conferidas:
             filtro_q = "WHERE q.qa_status = 'ok' OR q.id IN (SELECT questao_id FROM conferencia WHERE estado = 'ok')"
@@ -794,17 +809,21 @@ class Banco:
                 nivel, regra = niveis.get(q["id"], (None, None))
                 if aceitos is not None and nivel not in aceitos:
                     continue
-                if not incluir_revisar and humano != "ok" and any(a["cad_status"] != "ok" for a in aps):
+                selo, motivos_selo = selos.get(q["id"], (None, []))
+                if selos and not incluir_revisar and selo not in selos_aceitos:
+                    continue
+                if not selos and not incluir_revisar and humano != "ok" and any(a["cad_status"] != "ok" for a in aps):
                     continue
                 if ano and not any(int((a["data_aplicacao"] or "")[:4] or a["ano"] or 0) == ano for a in aps):
                     continue
                 dsc = disciplinas.get(q["id"])
+                anulada = any(a["gabarito_status"] == "anulada" for a in aps)     # basta um caderno: a banca não a manteve
                 primeira = aps[0]
                 ordens = json.loads(primeira["letras_json"])
                 alternativas = {chr(65 + i): textos[q["id"]][o] for i, o in enumerate(ordens)}
                 ordem_certa = q["alt_correta_ordem"]
                 resposta = (chr(65 + ordens.index(ordem_certa))
-                            if ordem_certa in ordens and primeira["gabarito_status"] != "anulada" else None)
+                            if ordem_certa in ordens and not anulada else None)
                 registro = {
                     "id": q["id"],
                     "formato": "certo_errado" if len(alternativas) == 2 else "multipla_escolha",
@@ -844,8 +863,10 @@ class Banco:
                     "texto_apoio": q["texto_apoio"],
                     "alternativas": alternativas,
                     "resposta_correta": resposta,       # letra, na mesma ordem de "alternativas"
-                    "resposta_status": primeira["gabarito_status"],
-                    "alt_correta_texto": q["alt_correta_texto"],
+                    "resposta_status": "anulada" if anulada else primeira["gabarito_status"],
+                    "alt_correta_texto": None if anulada else q["alt_correta_texto"],
+                    "confianca": selo,          # confirmada | preliminar | conferir | anulada | sem_gabarito | None
+                    "confianca_motivos": motivos_selo,
                     "imagens": imagens.get(q["id"], []),
                     "normas": normas.get(q["id"], []),
                     "dispositivos": [

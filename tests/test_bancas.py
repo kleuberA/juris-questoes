@@ -180,7 +180,7 @@ class TestGabaritoCompativel(unittest.TestCase):
 
 
 class TestParserFgvLayout(unittest.TestCase):
-    """Regressões do parser de PDF (scrape_fgv_questoes) com PDFs sintéticos."""
+    """Regressões do parser de PDF (core/extrator_fgv.py) com PDFs sintéticos."""
 
     def _pdf(self, desenhar):
         import pymupdf
@@ -189,7 +189,7 @@ class TestParserFgvLayout(unittest.TestCase):
         return doc
 
     def test_trecho_largo_reinicia_colunas(self):
-        import scrape_fgv_questoes as L
+        from provas.core import extrator_fgv as L
 
         def desenhar(pg):
             pg.insert_text((43, 70), "58", fontsize=9)

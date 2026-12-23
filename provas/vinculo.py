@@ -29,11 +29,15 @@ def conferir(caminho_db, data_dir, gravar=True, log=print):
     """{situação: n} e a lista de (caderno, concurso, cargo, situação, detalhe) dos que não estão ok."""
     from .bancas import fgv
     con = sqlite3.connect(str(caminho_db))
+    if "gabarito_origem" not in {r[1] for r in con.execute("PRAGMA table_info(caderno)")}:
+        con.execute("ALTER TABLE caderno ADD COLUMN gabarito_origem TEXT")
     con.row_factory = sqlite3.Row
     cadernos = con.execute(
         """SELECT k.id, k.concurso_id, k.tipo, k.url_prova, k.url_gabarito, g.id AS cargo_id, g.nome AS cargo
            FROM caderno k JOIN cargo g ON g.id = k.cargo_id
-           WHERE k.concurso_id LIKE 'fgv:%' AND k.url_gabarito IS NOT NULL ORDER BY k.concurso_id, g.nome""").fetchall()
+           WHERE k.concurso_id LIKE 'fgv:%' AND k.url_gabarito IS NOT NULL
+             AND COALESCE(k.gabarito_origem, '') != 'preliminar'   -- a seção definitiva foi achada pelas respostas, não pelo título
+           ORDER BY k.concurso_id, g.nome""").fetchall()
     textos, contagem, problemas = {}, Counter(), []
     for c in cadernos:
         pasta = Path(data_dir) / "raw" / "fgv" / c["concurso_id"].split(":", 1)[1] / "pdfs"

@@ -1,37 +1,12 @@
-#!/usr/bin/env python3
-"""
-Coleta as questões objetivas e os gabaritos do Exame de Ordem (OAB).
-
-Fonte: https://examedeordem.oab.org.br/EditaisProvas?NumeroExame=<ID>
-
-Os quatro tipos de caderno (Tipo 1 a 4) têm as mesmas questões na ordem
-embaralhada, e o gabarito de cada tipo corresponde à própria ordem. Por isso
-o script baixa só um caderno por exame, e o gabarito desse tipo.
-
-Uso:
-    pip install -r requirements.txt
-    python scrape_oab.py                       # todos os exames, tipo escolhido automaticamente
-    python scrape_oab.py --exame 13415         # um exame (ID do menu)
-    python scrape_oab.py --exame 13415 --tipo 2
-"""
-import argparse
+"""Lê o caderno e o gabarito do Exame de Ordem (OAB). Usado por bancas/oab.py."""
 import functools
-import hashlib
-import json
 import re
-import time
-from pathlib import Path
-from urllib import robotparser
-from urllib.parse import unquote, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
 
-import requests
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from wordfreq import zipf_frequency
 
-PAGINA_EDITAIS = "https://examedeordem.oab.org.br/EditaisProvas?NumeroExame={}"
-USER_AGENT = "Mozilla/5.0 (pesquisa pessoal; coleta de provas e gabaritos)"
-QUESTOES_POR_CADERNO = 80
 
 # "TIPO 1", "Tipo 2 – VERDE", "Caderno de Prova – Tipo 3"
 REGEX_TIPO = re.compile(r"(?i:tipo)[\s_\-–]*(\d+|[A-Z])\b")
@@ -67,62 +42,8 @@ REGEX_RESPOSTA = re.compile(r"(?<!\d)(\d{1,3})\s*[-–:.)]?\s+([A-E]|(?i:anulad[
 REGEX_LETRA_RESPOSTA = re.compile(r"(?:[A-E]|\*|(?i:ANULAD[AO]))")  # "*" = "Questão anulada"
 # Seção de um tipo no gabarito: "PROVA 1", "PROVA TIPO 1" ou "TIPO 1"
 REGEX_SECAO_GABARITO = re.compile(r"(?i)\b(?:prova\s+(?:tipo\s*)?|tipo\s*)(\d+)\b")
-REGEX_LEGENDA_ANULADA = re.compile(r"(?i)\*\s*quest[ãa]o\s+anulada")
+REGEX_LEGENDA_ANULADA = re.compile(r"(?i)\(?\*\)?\s*quest[ãa]o\s+anulada")     # "* Questão anulada" e "(*) Questão anulada"
 REGEX_TABELA_CORRESPONDENCIA = re.compile(r"(?i)TABELA\s+DE\s+CORRESPOND[ÊE]NCIA")
-
-_robots = {}
-
-
-def permitido(url):
-    """Respeita robots.txt de cada host. Se o robots.txt não puder ser lido, segue."""
-    raiz = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
-    if raiz not in _robots:
-        rp = robotparser.RobotFileParser()
-        rp.set_url(raiz + "/robots.txt")
-        try:
-            rp.read()
-        except Exception:
-            rp = None
-        _robots[raiz] = rp
-    rp = _robots[raiz]
-    return rp is None or rp.can_fetch(USER_AGENT, url)
-
-
-def get(session, url, delay):
-    if not permitido(url):
-        raise RuntimeError(f"robots.txt bloqueia {url}")
-    time.sleep(delay)
-    r = session.get(url, timeout=60)
-    r.raise_for_status()
-    return r
-
-
-def hash_curto(texto):
-    return hashlib.md5(texto.encode("utf-8")).hexdigest()[:8]
-
-
-def slug(texto):
-    return re.sub(r"[^\w]+", "_", texto).strip("_")[:60]
-
-
-def nome_arquivo_pdf(url):
-    nome = unquote(urlparse(url).path.rsplit("/", 1)[-1]) or "arquivo.pdf"
-    nome = re.sub(r"[^\w.-]+", "_", nome)
-    return f"{hash_curto(url)}_{nome}"
-
-
-def listar_exames(session, delay):
-    """Lê o <select id="cmb-edital"> e devolve [(ID, nome do exame), ...]."""
-    html = get(session, PAGINA_EDITAIS.format(0), delay).text
-    select = BeautifulSoup(html, "html.parser").find("select", id="cmb-edital")
-    if select is None:
-        raise RuntimeError("Menu de exames (cmb-edital) não encontrado; o HTML do site mudou.")
-    exames = []
-    for op in select.find_all("option"):
-        valor = (op.get("value") or "").strip()
-        if valor.isdigit() and valor != "0":
-            exames.append((valor, " ".join(op.get_text().split())))
-    return exames
 
 
 def pdfs_da_pagina(html, url):
@@ -248,21 +169,6 @@ def texto_do_pdf(caminho):
     leitor, texto = min(candidatos.items(), key=lambda kv: custo(kv[1]))
     print(f"      leitor: {leitor} (custo {custo(texto)})")
     return _reparar_palavras(texto, vocab)
-
-
-def baixar(session, url, destino, delay):
-    if destino.exists() and destino.stat().st_size > 0:
-        return True
-    try:
-        r = get(session, url, delay)
-    except Exception as e:
-        print(f"      [erro download] {url}: {e}")
-        return False
-    if not r.content.startswith(b"%PDF"):
-        print(f"      [não é PDF] {url}")
-        return False
-    destino.write_bytes(r.content)
-    return True
 
 
 REGEX_RODAPE_NO_MEIO = re.compile(      # rodapé colado na linha do texto: "serviços.  TIPO 1 – BRANCA – Página 10"
@@ -408,120 +314,3 @@ def extrair_metadados(texto_caderno, texto_link):
     return {"data_aplicacao": f"{ano}-{mes}-{dia}", "ano": int(ano)}
 
 
-def fase_da_categoria(categoria):
-    return {"prova_objetiva": "1ª fase (objetiva)", "prova_pratica": "2ª fase (prático-profissional)"}.get(categoria)
-
-
-def processar_exame(session, exame_id, nome, pasta_raiz, delay, tipo_pedido):
-    pasta = pasta_raiz / f"{exame_id}_{slug(nome)}"
-    for sub in ("pdfs", "textos"):
-        (pasta / sub).mkdir(parents=True, exist_ok=True)
-
-    url = PAGINA_EDITAIS.format(exame_id)
-    html = get(session, url, delay).text
-    (pasta / "pagina.txt").write_text(
-        BeautifulSoup(html, "html.parser").get_text("\n", strip=True), encoding="utf-8"
-    )
-
-    cadernos, gabaritos_links = {}, []
-    for link, texto_link in pdfs_da_pagina(html, url).items():
-        categoria, tipo = classificar(texto_link)
-        if categoria == "prova_objetiva" and tipo:
-            cadernos.setdefault(tipo, (link, texto_link))
-        elif categoria == "gabarito":
-            gabaritos_links.append(link)
-    print(f"\n== {nome} (NumeroExame={exame_id}): cadernos {sorted(cadernos, key=int)}, gabaritos {len(gabaritos_links)}")
-
-    # Um caderno basta. Tenta o tipo pedido; senão, o primeiro que lê as 80 questões.
-    ordem = [tipo_pedido] if tipo_pedido else sorted(cadernos, key=int)
-    escolhido = None  # (tipo, texto, questões)
-    for tipo in ordem:
-        if tipo not in cadernos:
-            print(f"      [aviso] caderno tipo {tipo} não encontrado")
-            continue
-        link_caderno, texto_caderno_link = cadernos[tipo]
-        destino = pasta / "pdfs" / nome_arquivo_pdf(link_caderno)
-        if not baixar(session, link_caderno, destino, delay):
-            continue
-        texto = texto_do_pdf(destino)
-        (pasta / "textos" / f"{destino.stem}.txt").write_text(texto, encoding="utf-8")
-        questoes_lidas = parse_prova(texto)
-        print(f"      caderno tipo {tipo}: {len(questoes_lidas)} questões lidas")
-        if escolhido is None or len(questoes_lidas) > len(escolhido[2]):
-            escolhido = (tipo, texto, questoes_lidas, texto_caderno_link)
-        if len(questoes_lidas) >= QUESTOES_POR_CADERNO:
-            break
-    if escolhido is None:
-        print("      [falhou] nenhum caderno objetivo encontrado")
-        return []
-    tipo, texto_caderno, questoes_lidas, texto_link_escolhido = escolhido
-    meta = extrair_metadados(texto_caderno, texto_link_escolhido)
-    meta["fase"] = fase_da_categoria("prova_objetiva")
-
-    gabarito = {}  # numero -> letra, só do tipo escolhido
-    for link in gabaritos_links:
-        destino = pasta / "pdfs" / nome_arquivo_pdf(link)
-        if not baixar(session, link, destino, delay):
-            continue
-        texto = texto_do_pdf(destino)
-        (pasta / "textos" / f"{destino.stem}.txt").write_text(texto, encoding="utf-8")
-        por_tipo = parse_gabarito(texto)
-        gabarito.update(por_tipo.get(tipo) or por_tipo.get("UNICO", {}))
-
-    questoes = []
-    for q in questoes_lidas:
-        q.update({
-            "exame_id": exame_id,
-            "exame": nome,
-            "tipo": tipo,
-            "ano": meta["ano"],
-            "data_aplicacao": meta["data_aplicacao"],
-            "fase": meta["fase"],
-            "resposta_correta": gabarito.get(q["numero"]),
-        })
-        questoes.append(q)
-
-    (pasta / "gabarito.json").write_text(json.dumps(gabarito, ensure_ascii=False, indent=2), encoding="utf-8")
-    (pasta / "questoes.json").write_text(json.dumps(questoes, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    sem = sum(1 for q in questoes if q["resposta_correta"] is None)
-    print(f"      -> tipo {tipo}: {len(questoes)} questões, {sem} sem gabarito, {len(gabarito)} respostas no gabarito")
-    if len(questoes) != QUESTOES_POR_CADERNO:
-        print(f"      [atenção] esperado {QUESTOES_POR_CADERNO} questões")
-    return questoes
-
-
-def main():
-    ap = argparse.ArgumentParser(description="Coleta questões e gabaritos do Exame de Ordem (OAB).")
-    ap.add_argument("--exame", action="append", metavar="ID",
-                    help="ID do NumeroExame (pode repetir). Padrão: todos os exames do menu.")
-    ap.add_argument("--tipo", default=None, help="tipo do caderno (1 a 4). Padrão: o primeiro legível.")
-    ap.add_argument("--out", default="oab_dados", help="pasta de saída")
-    ap.add_argument("--delay", type=float, default=1.5, help="segundos entre requisições")
-    args = ap.parse_args()
-
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    session = requests.Session()
-    session.headers.update({"User-Agent": USER_AGENT})
-
-    exames = listar_exames(session, args.delay)
-    print(f"Exames no menu: {len(exames)}")
-    if args.exame:
-        mapa = dict(exames)
-        exames = [(i, mapa.get(i, f"exame {i}")) for i in args.exame]
-
-    todas = []
-    for exame_id, nome in exames:
-        try:
-            todas += processar_exame(session, exame_id, nome, out, args.delay, args.tipo)
-        except Exception as e:
-            print(f"      [falhou] {nome}: {e}")
-
-    (out / "todas_questoes.json").write_text(json.dumps(todas, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\nTotal: {len(todas)} questões. Saída em: {out.resolve()}")
-    print("Confira os textos/ antes de usar: a separação de alternativas é heurística.")
-
-
-if __name__ == "__main__":
-    main()

@@ -28,7 +28,7 @@ def catalogo():
 def ler_prova(pdf, pasta_saida, trecho=None, erratas=None):
     """(questões, alertas, capa) de um caderno de qualquer banca, com as figuras gravadas em pasta_saida/imagens."""
     import pymupdf
-    import scrape_fgv_questoes as legado
+    from ..core import extrator_fgv as extrator
     from ..core import ocr
     trecho, erratas = trecho or {}, erratas or {}
     questoes, alertas = [], []
@@ -45,7 +45,7 @@ def ler_prova(pdf, pasta_saida, trecho=None, erratas=None):
             for t in (apoio or "", enunciado, *alternativas.values()):
                 nomes += [n for n in REGEX_IMG.findall(t) if n not in nomes]
             if nomes:
-                legado.salvar_imagens(d, figuras, nomes, pasta_img)
+                extrator.salvar_imagens(d, figuras, nomes, pasta_img)
             shas = [hashlib.sha256((pasta_img / n).read_bytes()).hexdigest()[:16] for n in nomes]
 
             def limpo(t):

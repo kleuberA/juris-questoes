@@ -1,6 +1,6 @@
 import unittest
 
-import scrape_fgv_questoes as L
+from provas.core import extrator_fgv as L
 
 
 def prova(numeros, formato="isolado"):

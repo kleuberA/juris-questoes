@@ -215,10 +215,10 @@ def _so_maiusculas(linha):
 
 def _titulo(linha):
     """A linha é título de matéria/seção? ("DIREITO CIVIL", "Bloco II", "Noções de Direito Penal")"""
-    import scrape_fgv_questoes as legado
+    from . import extrator_fgv as extrator
     s = " ".join(linha.split())
     return bool(s) and len(s) <= 110 and "[[IMG" not in s and (
-        _so_maiusculas(s) or REGEX_AGRUPADOR.match(s) is not None or legado.cabecalho_de_disciplina(s) is not None)
+        _so_maiusculas(s) or REGEX_AGRUPADOR.match(s) is not None or extrator.cabecalho_de_disciplina(s) is not None)
 
 
 def _nome_da_materia(titulos):

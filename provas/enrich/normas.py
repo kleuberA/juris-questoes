@@ -30,6 +30,8 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+from ..core.paralelo import mapear
+
 VERSAO = 1
 
 ESQUEMA = """
@@ -822,6 +824,10 @@ def _anos_dominantes(resultados):
     return anos
 
 
+def _detectar_item(args):
+    return detectar(*args)
+
+
 def classificar_banco(caminho_db, log=print):
     """Detecta normas e dispositivos de todas as questões e regrava questao_dispositivo, questao_norma e
     norma. É só leitura de texto (segundos), por isso refaz tudo a cada execução. Devolve contagens."""
@@ -834,9 +840,9 @@ def classificar_banco(caminho_db, log=print):
     alts = defaultdict(dict)
     for r in con.execute("SELECT questao_id, ordem, texto FROM alternativa"):
         alts[r["questao_id"]][r["ordem"]] = r["texto"]
-    resultados = {}
-    for q in con.execute("SELECT id, enunciado, texto_apoio, alt_correta_ordem FROM questao").fetchall():
-        resultados[q["id"]] = detectar(q["enunciado"], alts.get(q["id"], {}), q["texto_apoio"], q["alt_correta_ordem"])
+    qs = con.execute("SELECT id, enunciado, texto_apoio, alt_correta_ordem FROM questao").fetchall()
+    resultados = dict(zip([q["id"] for q in qs], mapear(_detectar_item, [
+        (q["enunciado"], alts.get(q["id"], {}), q["texto_apoio"], q["alt_correta_ordem"]) for q in qs])))
     anos = _anos_dominantes(resultados)
 
     def com_ano(nid):

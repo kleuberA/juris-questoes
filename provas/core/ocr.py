@@ -16,6 +16,8 @@ import shutil
 
 DPI = 220
 IDIOMA = "por"
+# o Tesseract abre vários fios por página e eles disputam o processador: com 1 fio cada página sai várias vezes mais rápida
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 CAMINHOS = (r"C:\Program Files\Tesseract-OCR\tesseract.exe", r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe")
 MIN_CARACTERES = 150          # página com menos texto que isso não é julgada pela proporção de letras
 MAX_CARACTERES_POR_PALAVRA = 120      # abaixo de 1 palavra a cada 120 caracteres a camada de texto é lixo

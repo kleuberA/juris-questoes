@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { apiConf, NOMES_ERRO, NOMES_MOTIVO, type FiltrosConf, type ItemLista, type QuestaoCompleta } from './api'
+import { apiConf, NOMES_ERRO, NOMES_MOTIVO, NOMES_SELO, type FiltrosConf, type ItemLista, type QuestaoCompleta, type Selo } from './api'
 import { digitando, useAtrasado, useCarregar, useFaixa, useTecla, useZoomSalvo } from './hooks'
 import { Icone } from './icones'
 import type { Params } from './rota'
 import { useRota } from './rota'
 import { Chip, comAno, Confirmar, Esqueletos, FaixaErro, fmt, Lateral, NOMES_BANCA, useAviso, Vazio } from './ui'
 
-const CHAVES: (keyof FiltrosConf)[] = ['banca', 'concurso', 'caderno', 'status', 'motivo', 'disciplina', 'conf', 'gab', 'fig', 'corrigida', 'removidas', 'q']
+const CHAVES: (keyof FiltrosConf)[] = ['banca', 'concurso', 'caderno', 'status', 'motivo', 'disciplina', 'conf', 'selo', 'prova', 'gab', 'fig', 'corrigida', 'removidas', 'q']
 const PADRAO: FiltrosConf = { status: 'revisar', conf: 'pendente' }
 
 /** Filtros efetivos: sem nenhum na URL vale a fila de trabalho (para revisar, ainda não conferidas). */
@@ -25,13 +25,16 @@ const ROTULOS: Record<string, (v: string, ctx: Contexto) => string> = {
   motivo: (v) => `Motivo: ${NOMES_MOTIVO[v] ?? v}`,
   disciplina: (v, c) => (v === '-' ? 'Sem disciplina' : c.disciplinas.find((d) => String(d.id) === v)?.nome ?? `Disciplina ${v}`),
   conf: (v) => ({ pendente: 'Ainda não conferidas', ok: 'Conferidas', erro: 'Com erro marcado' })[v] ?? v,
+  selo: (v) => NOMES_SELO[v as Selo] ?? v,
+  prova: (v, c) => `Falta provar: ${c.provas.find((x) => x.id === v)?.texto ?? v}`,
   gab: (v) => ({ sem: 'Sem gabarito', anulada: 'Anuladas', preliminar: 'Gabarito preliminar', duvida: 'Cargo do gabarito duvidoso' })[v] ?? v,
   fig: () => 'Com figura',
   corrigida: () => 'Corrigidas por você',
   removidas: (v) => (v === '1' ? 'Só removidas' : 'Com removidas'),
   q: (v) => `“${v}”`,
 }
-type Contexto = { concursos: { id: string; nome: string }[]; disciplinas: { id: string; nome: string }[] }
+type Contexto = { concursos: { id: string; nome: string }[]; disciplinas: { id: string; nome: string }[]
+  provas: { id: string; texto: string }[] }
 
 export function Conferir({ params }: { params: Params }) {
   const { mudar } = useRota()
@@ -139,7 +142,7 @@ export function Conferir({ params }: { params: Params }) {
   const alvosLote = itens.filter((i) => marcadas.has(i.id))
   const comErroNoLote = alvosLote.filter((i) => i.conferencia === 'erro').length
 
-  const restringe = ['banca', 'concurso', 'caderno', 'status', 'motivo', 'disciplina', 'gab', 'fig', 'corrigida', 'q'].some((k) => filtros[k as keyof FiltrosConf])
+  const restringe = ['banca', 'concurso', 'caderno', 'status', 'motivo', 'disciplina', 'selo', 'prova', 'gab', 'fig', 'corrigida', 'q'].some((k) => filtros[k as keyof FiltrosConf])
 
   async function removerDoFiltro(motivo: string) {
     setAplicando(true)
@@ -266,7 +269,7 @@ export function Conferir({ params }: { params: Params }) {
     }
   })
 
-  const ctx: Contexto = { concursos: opcoes.dados?.concursos ?? [], disciplinas: opcoes.dados?.disciplinas ?? [] }
+  const ctx: Contexto = { concursos: opcoes.dados?.concursos ?? [], disciplinas: opcoes.dados?.disciplinas ?? [], provas: opcoes.dados?.provas ?? [] }
   const ativos = CHAVES.filter((k) => filtros[k] && k !== 'q')
   const descricaoFiltro = CHAVES.filter((k) => filtros[k]).filter((k) => k !== 'removidas').map((k) => ROTULOS[k](filtros[k] as string, ctx)).join(' · ')
   const concursosVisiveis = (opcoes.dados?.concursos ?? []).filter((c) => !filtros.banca || c.banca === filtros.banca)
@@ -297,6 +300,8 @@ export function Conferir({ params }: { params: Params }) {
             opcoes={[['', 'Todos'], ...concursosVisiveis.map((c) => [c.id, `${comAno(nomeCurto(c.nome), c.ano)}`] as [string, string])]} larga />
           <Seletor rotulo="Disciplina" valor={filtros.disciplina ?? ''} aoMudar={(v) => aplicar({ disciplina: v })}
             opcoes={[['', 'Todas'], ['-', 'Sem disciplina'], ...(opcoes.dados?.disciplinas ?? []).map((d) => [String(d.id), `${d.nome} (${fmt(d.questoes)})`] as [string, string])]} larga />
+          <Seletor rotulo="Resposta" valor={filtros.selo ?? ''} aoMudar={(v) => aplicar({ selo: v })}
+            opcoes={[['', 'Todas'], ...(Object.entries(NOMES_SELO) as [string, string][])]} />
           <Seletor rotulo="Sua conferência" valor={filtros.conf ?? ''} aoMudar={(v) => aplicar({ conf: v })}
             opcoes={[['', 'Todas'], ['pendente', 'Ainda não conferidas'], ['ok', 'Conferidas'], ['erro', 'Com erro marcado']]} />
           <button className="btn btn-fantasma filtros-mais-botao" aria-expanded={maisAbertos} onClick={() => setMaisAbertos((v) => !v)}>
@@ -463,6 +468,8 @@ function Linha({ item, selecionado, aoEscolher, lote, marcada }: { item: ItemLis
           {item.motivos.map((m) => <Chip key={m} tom="aviso">{NOMES_MOTIVO[m] ?? m}</Chip>)}
           {item.letra === null && item.gabarito === 'anulada' && <Chip>Anulada</Chip>}
           {item.letra === null && item.gabarito !== 'anulada' && <Chip tom="erro">Sem gabarito</Chip>}
+          {item.selo === 'conferir' && <Chip tom="aviso">Resposta a conferir</Chip>}
+          {item.selo === 'preliminar' && <Chip>Preliminar</Chip>}
           {item.corrigida && <Chip tom="acento">Corrigida</Chip>}
           {item.removida && <Chip>Removida</Chip>}
           {item.tipo_erro && <Chip tom="erro">{NOMES_ERRO[item.tipo_erro]?.split(' ')[0] ?? 'Erro'}</Chip>}
@@ -606,6 +613,12 @@ function Leitura({ q }: { q: QuestaoCompleta }) {
           ))}
         </div>
       </div>
+      {q.confianca && q.confianca.selo !== 'anulada' && q.confianca.selo !== 'sem_gabarito' && (
+        <div className="gab-linha">
+          <Chip tom={q.confianca.selo === 'confirmada' ? 'ok' : 'aviso'}>{NOMES_SELO[q.confianca.selo]}</Chip>
+          <span>{q.confianca.selo === 'confirmada' ? 'O número, a alternativa e a letra foram achados de novo nos PDFs oficiais.' : q.confianca.motivos.join('; ')}</span>
+        </div>
+      )}
       <div className="gab-linha">
         <span>Gabarito: <b>{anulada ? 'anulada' : ap.letra ?? 'não encontrado'}</b>{ap.gabarito_situacao ? ` (${ap.gabarito_situacao})` : ''}</span>
         {ap.gabarito_secao && <span>Seção usada: “{ap.gabarito_secao}”</span>}

@@ -9,10 +9,10 @@ from urllib.parse import unquote, urlparse
 from .bancas.base import BancaAdapter
 from .core.db import Banco
 from .core.http import Cliente
-from .core.models import CARGO_UNICO, Caderno, Relatorio
+from .core.models import CARGO_UNICO, Caderno, GabaritoItem, Relatorio
 from .core.normalize import normalizar, slug
 
-VERSAO_EXTRATOR = "fase2"
+VERSAO_EXTRATOR = "v2"      # caderno lido por versão anterior é relido na próxima coleta (ver busca.pendente)
 
 
 @dataclass
@@ -166,6 +166,7 @@ def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=No
         compativel = gabarito_compativel(v.respostas, questoes)
         chave = (ORDEM_CONFIANCA[v.confianca], g.tipo_doc == "gabarito_def", taxa if taxa is not None else 0.5,
                  v.nota or 0)
+        v.urls = [x.url for x in grupo]
         opcoes.append((compativel, v.nota or 0, chave, (v.respostas, _situacao(g), g.url, v)))
     alertas = []
     if opcoes:
@@ -183,6 +184,62 @@ def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=No
     for g, v in sorted(recusas, key=lambda r: not r[1].conflito)[:1]:
         alertas.append(f"gabarito: {v.motivo} ({g.url.rsplit('/', 1)[-1]})")
     return ({}, None, None, None), alertas
+
+
+PROMOVER_MINIMO = 0.85      # o definitivo muda poucas respostas; o de outro cargo concorda em ~20% (até ~55% com parte comum)
+PROMOVER_VANTAGEM = 0.10
+
+
+def promover_definitivo(adapter, doc, gab, vinculo, gabaritos, baixar):
+    """A escolha caiu no gabarito preliminar, mas a página tem o definitivo com o cargo escrito de outro jeito ("Prova 1"
+    em vez de "Manhã", "Contador" em vez do nome do exame). A seção do definitivo que repete quase todas as respostas do
+    preliminar só pode ser a do mesmo caderno. Devolve (respostas, url, título) ou None."""
+    if not gab or not vinculo or vinculo.confianca == "baixa" or len(gab) < 20:
+        return None
+    notas = []
+    for g in gabaritos:
+        if g.tipo_doc != "gabarito_def":
+            continue
+        try:
+            secoes = adapter.secoes_de_gabarito(doc, [(g, baixar(g))])
+        except Exception:
+            continue
+        for rotulo, respostas in secoes:
+            if set(respostas) != set(gab):
+                continue
+            pares = [(respostas[n].letra, gab[n].letra) for n in gab if respostas[n].letra and gab[n].letra]
+            if len(pares) >= 0.8 * len(gab):
+                notas.append((sum(a == b for a, b in pares) / len(pares), respostas, g.url, rotulo))
+    alvo = set(normalizar(doc.cargo or "").split())      # cargos com a mesma prova: fica o título mais parecido
+    notas.sort(key=lambda x: (-x[0], -len(alvo & set(normalizar(x[3] or "").split()))))
+    if not notas or notas[0][0] < PROMOVER_MINIMO:
+        return None
+    marcas = {n: i.letra for n, i in notas[0][1].items()}
+    rival = next((x for x in notas[1:] if {n: i.letra for n, i in x[1].items()} != marcas), None)
+    if rival and notas[0][0] - rival[0] < PROMOVER_VANTAGEM:
+        return None
+    novas = {}
+    for n, item in notas[0][1].items():         # com os dois em mãos, dá para dizer o que mudou nos recursos
+        antes = gab[n].letra
+        mudou = item.letra and antes and item.letra != antes
+        novas[n] = GabaritoItem(item.letra, "alterada" if mudou else item.status, antes if antes != item.letra else None)
+    return novas, notas[0][2], notas[0][3]
+
+
+def aplicar_atos(adapter, doc, docs, gab, situacao, baixar):
+    """Anulações publicadas fora do gabarito (ver BancaAdapter.atos_posteriores). (respostas, situação, alertas)."""
+    if not gab:
+        return gab, situacao, []
+    atos = adapter.atos_posteriores(doc, docs, baixar)
+    faltam = sorted(n for n in atos.anuladas if n not in gab)
+    alertas = atos.alertas + ([f"gabarito: questões anuladas {faltam} não estão no gabarito"] if faltam else [])
+    gab = dict(gab)
+    for n in atos.anuladas - set(faltam):
+        if gab[n].status != "anulada":
+            gab[n] = GabaritoItem(None, "anulada", gab[n].letra)
+    if atos.definitivo and not alertas:
+        situacao = "definitivo"
+    return gab, situacao, alertas
 
 
 def cargo_oficial(vinculo, cargo):
@@ -274,6 +331,15 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     adapter, doc, lido.questoes, gabaritos_da_aplicacao(gabaritos, doc), pdf_gabarito,
                     gab_falhas, log, db.respostas_conhecidas(lido.questoes, doc.url))
                 gab, situacao, url_gab, vinculo = escolha
+                nome_oficial, origem = cargo_oficial(vinculo, cargo), None
+                if situacao == "preliminar" and politica.gabarito == "definitivo":
+                    achado = promover_definitivo(adapter, doc, gab, vinculo, gabaritos_da_aplicacao(gabaritos, doc),
+                                                 pdf_gabarito)
+                    if achado:
+                        gab, url_gab, vinculo.rotulo = achado[0], achado[1], achado[2] or vinculo.rotulo
+                        situacao, origem, vinculo.urls = "definitivo", "preliminar", [url_gab]
+                gab, situacao, alertas_atos = aplicar_atos(adapter, doc, docs, gab, situacao, pdf_gabarito)
+                alertas_gab += alertas_atos
                 data = lido.data or doc.data
                 if data:
                     anos.add(data.year)
@@ -286,7 +352,8 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     gabarito_secao=vinculo.rotulo if vinculo else None,
                     gabarito_nota=vinculo.nota if vinculo else None,
                     gabarito_vinculo=vinculo.confianca if vinculo and vinculo.respostas else None,
-                    cargo_oficial=cargo_oficial(vinculo, cargo), capa=doc.capa)
+                    gabarito_urls=vinculo.urls if vinculo else [], gabarito_origem=origem,
+                    cargo_oficial=nome_oficial, capa=doc.capa)
                 rel = db.importar_caderno(caderno, lido.questoes, gab,
                                           [*lido.alertas, *alertas_gab,
                                            *([] if lido.texto_extra else

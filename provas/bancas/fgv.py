@@ -2,7 +2,7 @@
 
 Cargo e nível vêm da estrutura da página do concurso: cada bloco de data traz um título
 ("Prova Objetiva"), cabeçalhos recuados (`Indent1..3`: nível/cargo) e os links "Tipo N".
-O parser de PDF ainda é o de `scrape_fgv_questoes.py` (importado sob demanda).
+O leitor do PDF fica em `core/extrator_fgv.py`.
 """
 import hashlib
 import re
@@ -468,11 +468,29 @@ def _codigo_do_cabecalho(partes):
     return m.group(1).lower() if m else None
 
 
+REGEX_TURNO_DA_PAGINA = re.compile(r"(?i)\baplicadas?\b.*?[-–—]\s*(?:turno\s*:?\s*)?(manh[ãa]|tarde|noite)?\s*$")
+
+
+def _turnos_da_pagina(L):
+    """Turno dito só no alto da página ("APLICADAS NO DIA 07/07/2024 - TARDE"), linha a linha: o título das seções
+    da manhã e da tarde é igual, e sem isto as duas empatam (STN 2024)."""
+    saida, atual = [], None
+    for i, linha in enumerate(L):
+        if REGEX_FORA_DO_CABECALHO.search(linha) and re.search(r"(?i)\baplicadas?\b", linha):
+            m = REGEX_TURNO_DA_PAGINA.search(linha)
+            seguinte = L[i + 1] if i + 1 < len(L) else ""
+            t = m and (m.group(1) or (seguinte if re.fullmatch(r"(?i)manh[ãa]|tarde|noite", seguinte) else None))
+            atual = _sem_acento(t) if t else None
+        saida.append(atual)
+    return saida
+
+
 def secoes_do_gabarito(texto):
     """[(cargo, tipo, turno, {número: GabaritoItem}, código)] de um PDF de gabarito, nos dois layouts:
     "Cargo – Tipo 1" com as respostas em blocos, e "Cargo - 1 - Turno Manhã" com número e letra
     intercalados. O cargo e o tipo vêm do título acima de cada tabela."""
     L = _linhas_do_gabarito(texto)
+    turnos = _turnos_da_pagina(L)
     achadas = []
     for i in range(len(L)):
         forma = _inicio_de_secao(L, i)
@@ -490,7 +508,8 @@ def secoes_do_gabarito(texto):
             fim = achadas[k + 1][0] if k + 1 < len(achadas) else len(L)
             respostas = _ler_respostas("\n".join(L[i:fim]))
         if respostas and len(respostas) >= 5:
-            secoes.append((*decompor_cabecalho(partes), respostas, _codigo_do_cabecalho(partes)))
+            cargo, tipo, turno = decompor_cabecalho(partes)
+            secoes.append((cargo, tipo, turno or turnos[i], respostas, _codigo_do_cabecalho(partes)))
     return secoes
 
 
@@ -666,14 +685,14 @@ class Fgv(BancaAdapter):
 
     def ler_caderno(self, doc, pdf, pasta_saida):
         import pymupdf
-        import scrape_fgv_questoes as legado   # parser de PDF ainda vive no script original
+        from ..core import extrator_fgv as extrator
         with pymupdf.open(str(pdf)) as d:
-            linhas, figuras = legado.fluxo_de_linhas(d)
-            brutas = legado.parse_questoes(linhas)
+            linhas, figuras = extrator.fluxo_de_linhas(d)
+            brutas = extrator.parse_questoes(linhas)
             usadas = [Path(i).name for q in brutas for i in q["imagens"]]
             pasta_img = Path(pasta_saida) / "imagens"
             if usadas:
-                legado.salvar_imagens(d, figuras, usadas, pasta_img)
+                extrator.salvar_imagens(d, figuras, usadas, pasta_img)
             capa = d[0].get_text()
         doc.capa = capa
         questoes = []
@@ -698,6 +717,18 @@ class Fgv(BancaAdapter):
     def ler_gabarito(self, doc, cargo, textos):
         v = self.vincular_gabarito(doc, cargo, textos)
         return v.respostas if v and v.respostas else {}
+
+    def secoes_de_gabarito(self, doc, textos):
+        import pymupdf
+        saida = []
+        for _, pdf in textos:
+            with pymupdf.open(str(pdf)) as d:
+                texto = "\n".join(p.get_text() for p in d)
+            tipo = doc.caderno_tipo or tipo_da_capa(doc.capa)
+            saida += [(rotulo, respostas) for rotulo, t, _, respostas, _ in
+                      (secoes_do_gabarito(texto) or _secoes_pelo_regex(texto))
+                      if tipo is None or t is None or str(t).upper() == str(tipo).upper()]
+        return saida
 
     def vincular_gabarito(self, doc, cargo, textos):
         """A seção usada e a nota dela; se nenhum PDF tem seção segura, devolve a recusa mais

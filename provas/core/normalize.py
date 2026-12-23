@@ -25,12 +25,26 @@ def limpar(texto):
     return " ".join(REGEX_LIXO.sub("", decodificar(texto or "")).split())
 
 
+class _SemMarcas(dict):
+    """Tabela para str.translate que apaga os caracteres que `apagar` aponta, decidindo cada um só na 1ª vez."""
+    def __init__(self, apagar):
+        super().__init__()
+        self.apagar = apagar
+
+    def __missing__(self, codigo):
+        self[codigo] = v = None if self.apagar(chr(codigo)) else codigo
+        return v
+
+
+_COMBINANTES = _SemMarcas(unicodedata.combining)
+
+
 def normalizar(texto):
     """Forma comparável: minúsculas, sem acento, sem marcador, sem pontuação."""
     texto = REGEX_IMG.sub(" ", texto or "")
     texto = REGEX_MARCADOR.sub("", texto)
     texto = unicodedata.normalize("NFD", texto.lower())
-    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    texto = texto.translate(_COMBINANTES)
     return " ".join(re.sub(r"[^\w]+", " ", texto).split())
 
 

@@ -26,8 +26,9 @@ import json
 import re
 import sqlite3
 
-import scrape_fgv_questoes as _fgv   # detectores de norma/artigo/súmula/vocabulário (reuso)
+from ..core import extrator_fgv as _fgv   # detectores de norma/artigo/súmula/vocabulário (reuso)
 
+from ..core.paralelo import mapear
 from . import texto_juridico
 
 NIVEIS = ("sim", "revisar", "nao")
@@ -256,6 +257,10 @@ def _e_ingles(texto):
     return en >= 2 * max(pt, 1)
 
 
+def _classificar_item(args):
+    return classificar(*args)
+
+
 def classificar_banco(caminho_db, refazer=True, log=print):
     """Classifica todas as questões do banco e grava em `questao_juridica`. Devolve contagens.
     Rode `classificar-disciplinas` antes: a classificação usa a disciplina de cada questão."""
@@ -282,12 +287,12 @@ def classificar_banco(caminho_db, refazer=True, log=print):
             discs[r["questao_id"]] = {"id": r["id"], "status": r["status"], "origem": r["origem"],
                                       "grupo": r["grupo"], "juridica": bool(r["juridica"])}
     contagem = {n: 0 for n in NIVEIS}
-    for q in con.execute("SELECT id, enunciado, texto_apoio, disciplina_raw FROM questao").fetchall():
-        if q["id"] in ja or q["id"] not in bancas:
-            continue
-        nivel, pontos, regra, motivos = classificar(q["enunciado"], alts.get(q["id"], {}),
-                                                    q["disciplina_raw"], bancas[q["id"]],
-                                                    cargos.get(q["id"], ()), discs.get(q["id"]), q["texto_apoio"])
+    qs = [q for q in con.execute("SELECT id, enunciado, texto_apoio, disciplina_raw FROM questao").fetchall()
+          if q["id"] not in ja and q["id"] in bancas]
+    decisoes = mapear(_classificar_item, [
+        (q["enunciado"], alts.get(q["id"], {}), q["disciplina_raw"], bancas[q["id"]],
+         tuple(cargos.get(q["id"], ())), discs.get(q["id"]), q["texto_apoio"]) for q in qs])
+    for q, (nivel, pontos, regra, motivos) in zip(qs, decisoes):
         con.execute("INSERT OR REPLACE INTO questao_juridica VALUES (?,?,?,?,?,?)",
                     (q["id"], nivel, pontos, regra, json.dumps(motivos, ensure_ascii=False), VERSAO))
         contagem[nivel] += 1

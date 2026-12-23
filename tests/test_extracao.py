@@ -2,7 +2,7 @@
 import unittest
 from types import SimpleNamespace
 
-import scrape_fgv_questoes as legado
+from provas.core import extrator_fgv as legado
 from provas.bancas.fgv import gabarito_do_texto, pontuar_cargo, _tokens_cargo
 from provas.pipeline import _descartar_se_nao_for_objetiva
 
@@ -223,7 +223,7 @@ class AplicacoesDaOab(unittest.TestCase):
 
 class RodapeDaOab(unittest.TestCase):
     def test_rodape_com_erro_de_digitacao_da_oab_e_removido(self):
-        import scrape_oab as oab
+        from provas.core import extrator_oab as oab
         texto = "ok\n46o EXAME DO ORDEM UNIFICADO Tipo Branca – Página 4\nfim"
         self.assertNotIn("Página", oab.REGEX_CABECALHO.sub("", texto))
 
@@ -295,11 +295,11 @@ class CabecalhoERodapeCorrentes(unittest.TestCase):
 class SegundaFaseDaOab(unittest.TestCase):
     def test_caderno_por_area_de_direito_nao_e_prova_objetiva(self):
         from unittest import mock
-        import scrape_oab
+        from provas.core import extrator_oab
         from provas.bancas.oab import Oab
         links = {"http://x/a.pdf": "25/08/2011 - Caderno de Prova (Direito Civil)",
                  "http://x/b.pdf": "19/07/2011 - Caderno de Prova 01"}
-        with mock.patch.object(scrape_oab, "pdfs_da_pagina", return_value=links):
+        with mock.patch.object(extrator_oab, "pdfs_da_pagina", return_value=links):
             cliente = mock.Mock()
             cliente.get.return_value.text = ""
             docs = Oab().listar_documentos(cliente, mock.Mock(url="http://x"))
@@ -588,13 +588,13 @@ class EscolheEntreVariosGabaritos(unittest.TestCase):
 
 class RodapeOab(unittest.TestCase):
     def test_rodape_e_numero_de_pagina_saem_mas_artigo_fica(self):
-        import scrape_oab as oab
+        from provas.core import extrator_oab as oab
         self.assertEqual(oab._limpa("serviços.  TIPO 1 – BRANCA – Página 10"), "serviços.")
         self.assertEqual(oab._limpa("os interessados. 2"), "os interessados.")
         self.assertEqual(oab._limpa("nos termos do art. 5"), "nos termos do art. 5")
 
     def test_questionario_de_percepcao_nao_vira_alternativa(self):
-        import scrape_oab as oab
+        from provas.core import extrator_oab as oab
         capa = "Além deste caderno contendo 2 questões objetivas e o questionário de percepção sobre a prova\n"
         texto = (capa + "1\nEnunciado da primeira questão sobre um tema qualquer?\nA) um\nB) dois\nC) três\nD) quatro\n"
                  "2\nEnunciado da segunda questão sobre outro tema qualquer?\nA) cinco\nB) seis\nC) sete\nD) oito\n"

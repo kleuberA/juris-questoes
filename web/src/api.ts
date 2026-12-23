@@ -163,7 +163,14 @@ export const rotuloArtigo = (a: { sigla?: string | null; norma_nome?: string; no
 
 export type FiltrosConf = {
   banca?: string; concurso?: string; caderno?: string; status?: string; motivo?: string; disciplina?: string; conf?: string
-  gab?: string; fig?: string; corrigida?: string; removidas?: string; q?: string
+  selo?: string; prova?: string; gab?: string; fig?: string; corrigida?: string; removidas?: string; q?: string
+}
+
+/** Selo de confiança da resposta (provas/confianca.py). */
+export type Selo = 'confirmada' | 'preliminar' | 'conferir' | 'anulada' | 'sem_gabarito'
+export const NOMES_SELO: Record<Selo, string> = {
+  confirmada: 'Resposta confirmada', preliminar: 'Gabarito preliminar', conferir: 'Resposta a conferir',
+  anulada: 'Anulada', sem_gabarito: 'Sem gabarito',
 }
 
 export type Sinal = { nivel: 'erro' | 'aviso' | 'info'; texto: string; onde: string | null }
@@ -172,7 +179,7 @@ export type ItemLista = {
   id: string; caderno: number; numero: number; resumo: string; qa: string; motivos: string[]
   letra: string | null; gabarito: string; concurso: string; concurso_nome: string; banca: string; ano: number | null
   cargo: string; tipo: string | null; conferencia: 'ok' | 'erro' | null; tipo_erro: string | null
-  corrigida: boolean; removida: boolean; cadernos: number; figura: boolean; caderno_qa: string
+  corrigida: boolean; removida: boolean; cadernos: number; figura: boolean; caderno_qa: string; selo: Selo | null
 }
 
 export type Aplicacao = {
@@ -195,10 +202,12 @@ export type QuestaoCompleta = {
   sinais: Sinal[]
   edicao: { en: string; apoio: string | null; alt: Record<string, string>; ok: string | null; st: string }
   conferencia: { estado: 'ok' | 'erro'; tipo: string; nota: string; em: string } | null
+  confianca: { selo: Selo; rotulo: string; motivos: string[] } | null
   removida: string | null; corrigida: boolean
 }
 
 export type ResumoConf = {
+  selos: Record<Selo, number> | null; selo_motivos: { id: string; texto: string; questoes: number }[]
   questoes: number; revisar: number; conferidas: number; com_erro: number; sem_gabarito: number
   removidas: number; corrigidas: number
   cadernos: { total: number; ok: number; revisar: number; falha: number }
@@ -213,6 +222,7 @@ export type OpcoesConf = {
   concursos: { id: string; banca: string; nome: string; ano: number | null; cadernos: number }[]
   disciplinas: { id: string; nome: string; grupo: string | null; questoes: number }[]
   tipos_de_erro: string[]
+  provas: { id: string; texto: string }[]
   motivos: { id: string; questoes: number }[]
 }
 

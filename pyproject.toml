@@ -1,7 +1,7 @@
 [project]
 name = "provas"
-version = "0.3.0"
-description = "Coleta de provas e gabaritos de concursos (FGV, OAB) com controle de qualidade"
+version = "2.0.0"
+description = "Coleta de provas e gabaritos de concursos (FGV, Cebraspe, OAB, Vunesp, AOCP, Fundatec, IBGP e órgãos) com cada resposta conferida contra os PDFs"
 requires-python = ">=3.11"
 dependencies = [
     "requests>=2.31",
@@ -22,7 +22,7 @@ select = ["E", "F", "W", "B"]
 ignore = ["E741", "B905", "E501", "E702", "E731", "B007", "B008"]   # E741/B905: idiomáticos neste código; E501, E702, E731, B007, B008: estilo legado, não afetam o comportamento
 
 [tool.ruff.lint.per-file-ignores]
-"scrape_*.py" = ["E501"]      # scripts originais, em migração para provas/
+"provas/core/extrator_fgv.py" = ["E501", "B023"]
 "tests/*" = ["E501"]
 "provas/enrich/disciplinas.py" = ["E501"]   # tabela de vocabulário: um regex por linha lógica
 "provas/enrich/normas.py" = ["E501"]        # catálogo de normas: idem
