@@ -1,0 +1,155 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "painel",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8766",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "data"
+      ],
+      "port": 8766
+    },
+    {
+      "name": "revisao-teste",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "provas",
+        "--data",
+        "C:/Users/kleub/AppData/Local/Temp/claude/bf8d72dcca9f6394/f4d9df08-944d-4668-bb84-2033b543cd8c/scratchpad/dados2",
+        "revisar",
+        "--sem-abrir",
+        "--porta",
+        "8767"
+      ],
+      "port": 8767,
+      "url": "http://127.0.0.1:8767"
+    },
+    {
+      "name": "lei-teste",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "provas",
+        "--data",
+        "C:/Users/kleub/AppData/Local/Temp/claude/bf8d72dcca9f6394/f4d9df08-944d-4668-bb84-2033b543cd8c/scratchpad/dados3",
+        "lei",
+        "--sem-abrir",
+        "--porta",
+        "8768"
+      ],
+      "port": 8768,
+      "url": "http://127.0.0.1:8768"
+    },
+    {
+      "name": "amostra-teste",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "provas",
+        "--data",
+        "C:/Users/kleub/AppData/Local/Temp/claude/bf8d72dcca9f6394/f4d9df08-944d-4668-bb84-2033b543cd8c/scratchpad/dados_rr",
+        "revisar",
+        "--sem-abrir",
+        "--porta",
+        "8769"
+      ],
+      "port": 8769,
+      "url": "http://127.0.0.1:8769"
+    },
+    {
+      "name": "app-teste",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "provas",
+        "--data",
+        "C:/Users/kleub/AppData/Local/Temp/claude/bf8d72dcca9f6394/f4d9df08-944d-4668-bb84-2033b543cd8c/scratchpad/dados_rr",
+        "app",
+        "--sem-abrir",
+        "--porta",
+        "8770"
+      ],
+      "port": 8770,
+      "url": "http://127.0.0.1:8770"
+    },
+    {
+      "name": "api-8765",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "provas",
+        "--data",
+        "C:/Users/kleub/AppData/Local/Temp/claude/bf8d72dcca9f6394/f4d9df08-944d-4668-bb84-2033b543cd8c/scratchpad/dados_rr",
+        "app",
+        "--sem-abrir",
+        "--porta",
+        "8765"
+      ],
+      "port": 8765,
+      "url": "http://127.0.0.1:8765"
+    },
+    {
+      "name": "vite-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "web",
+        "run",
+        "dev"
+      ],
+      "port": 5173,
+      "url": "http://localhost:5173"
+    },
+    {
+      "name": "mesa-conf",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "provas",
+        "--data",
+        "C:/Users/kleub/AppData/Local/Temp/claude/s/203508536231/scratchpad/dados_conf",
+        "app",
+        "--sem-abrir",
+        "--porta",
+        "8771"
+      ],
+      "port": 8771,
+      "url": "http://127.0.0.1:8771"
+    },
+    {
+      "name": "app-real",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-X",
+        "utf8",
+        "-m",
+        "provas",
+        "app",
+        "--sem-abrir",
+        "--porta",
+        "8772"
+      ],
+      "port": 8772,
+      "url": "http://127.0.0.1:8772"
+    }
+  ]
+}
