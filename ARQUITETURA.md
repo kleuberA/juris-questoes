@@ -1082,3 +1082,44 @@ desmarcado: nas provas de juiz e cartório da Vunesp são 508 de 920 questões, 
 - Remover (marcadas ou todas do filtro) grava em `questao_removida` com motivo próprio; restaurar só mexe nesse motivo.
 - "Remover todas" manda a contagem vista na tela; se a lista mudou no meio, o servidor recusa (409).
 - "Manter" (`questao_mantida`) tira da lista e protege do filtro de áreas nas próximas coletas.
+
+## 34. Não jurídicas saem sozinhas e o que você removeu não volta (2026-12-23)
+
+**Classificação sem lei citada** (`enrich/texto_juridico.py`, `modelo_juridica.json`). Regressão logística em Python puro sobre
+palavras e pares de palavras, treinada com 7.600 questões de 78 concursos cujo assunto já era conhecido. Lê também o comando do
+Cebraspe, que fica no texto de apoio. As regras antigas continuam; o modelo as confere. Texto curto demais fica em `revisar`.
+
+Leitura à mão de questões sem lei citada (`avaliacao/juridica.csv`):
+
+| Amostra | "não" | "sim" |
+|---|---|---|
+| ajuste (150, usada para acertar os limites) | nenhuma jurídica (antes: 4 em 25) | 61 das 71 jurídicas reconhecidas (antes: 34); 1 errada |
+| teste (210, concursos fora do treino) | 120 lidas: nenhuma claramente jurídica, 4 a 5 de fronteira | 50 lidas: 48 certas, 1 errada, 1 de fronteira |
+
+Para retreinar: `python -m provas.enrich.texto_juridico BANCO.db ...` (mostra a validação cruzada por concurso).
+
+**Remoção automática** (`limpeza.aplicar`, ligada por padrão, chave na aba Limpeza). Depois de cada coleta, a não jurídica sem lei
+nem artigo sai com motivo próprio. "Em dúvida" e "jurídica sem lei" esperam a pessoa. É refeita do zero: se a classificação
+muda, a questão volta. Restaurar equivale a manter: não sai de novo. Escolher uma área fora do Direito a protege.
+
+**O que foi removido não volta** (`core/db.py`, `_herdar_decisao`). Reler a mesma prova já mantinha a remoção; o furo era o leitor
+melhorado, que muda o texto e dá outro id à questão. Agora a decisão (remover ou manter) passa para a nova leitura: mesma prova
+e número com 60% das palavras em comum, ou outro lugar do mesmo concurso com 90%. Limite: não atravessa concursos diferentes.
+
+## 35. Lei encontrada pela comparação com o texto das leis (2026-12-23)
+
+`lei_provavel.py`, regra `comparacao`. A questão que não cita lei é comparada (BM25) com todos os artigos das leis baixadas. Uma
+regressão logística junta essa nota com os votos das questões parecidas e a frequência da lei na disciplina.
+
+- Validação cruzada por concurso, em 2.694 questões que citam uma lei só, com a citação apagada: no limiar 0,68, 90% de acerto em
+  1.551. As regras anteriores somavam cerca de 660.
+- Essa medição é otimista para quem **não** cita lei nenhuma, que é o uso real. Em 70 lidas à mão, no limiar 0,68, só 56 estavam certas
+  (80%). Erros típicos: lei previdenciária, do estágio ou da Terra trocada pela CLT ou pela Constituição, porque a lei certa não
+  está no banco. Por isso o piso é 0,90, só para questão `sim` e lei com texto baixado. Nele a validação cruzada
+  dá 94% em 1.083, e é esse número que o painel mostra.
+- Com o piso, outra amostra de 60 (`avaliacao/lei_provavel.csv`): 56 certas (93%; intervalo de 84% a 97%). O resto vira sugestão.
+- Banco de teste (13.982 questões, 43 leis): as com lei inferida `ok` no mapa foram de 337 para 676.
+
+O **artigo** exato continua com calibração própria. Procurar em mais leis deu mais sugestões (de 2.335 para 2.706 questões em
+`revisar`), mas não mais artigos confirmados (650 antes, 641 depois). O próximo ganho deve vir de mais leis baixadas e de mais
+questões com artigo conferido, que ensinam o reordenador.

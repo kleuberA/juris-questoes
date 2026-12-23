@@ -14,8 +14,13 @@ duas coisas (nenhum sinal jurídico forte e evidência de outro assunto); na dú
 sigla de órgão no meio ("Portaria MAPA nº 3...", "Resolução CNPC nº 46/2021", "Decreto Federal nº ...")
 e confiava num cabeçalho que às vezes vaza de uma seção para outra (saúde sob "Raciocínio Lógico").
 
+Desde a VERSAO 3 (2026-12-23) as regras (`_regras`) são conferidas por um modelo de texto (`texto_juridico.py`), que
+reconhece a questão de Direito mesmo sem lei nem artigo citado. Ele tira do "não" o que parece jurídico, confirma parte do
+"revisar" e só decide sozinho com vocabulário conhecido suficiente (ARQUITETURA.md, seção 34).
+
 A disciplina vem de `questao_disciplina` (enrich/disciplinas.py), que só aceita o cabeçalho quando o
-texto o confirma. O texto de apoio não conta (provas de Português citam leis nos textos-base).
+texto o confirma. Do texto de apoio só contam o comando ("Com base na Lei X, julgue os itens") e o caso hipotético: provas de Português
+citam leis nos textos-base.
 """
 import json
 import re
@@ -23,8 +28,10 @@ import sqlite3
 
 import scrape_fgv_questoes as _fgv   # detectores de norma/artigo/súmula/vocabulário (reuso)
 
+from . import texto_juridico
+
 NIVEIS = ("sim", "revisar", "nao")
-VERSAO = 2
+VERSAO = 3
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_juridica (
@@ -43,16 +50,16 @@ BANCAS_SO_JURIDICAS = {"oab"}
 _ORGAO = r"(?:[\s\-–,]+(?![Nn][ºo°]\b)[A-ZÀ-Ú][A-Za-zÀ-ú]{1,12}){0,3}"
 _NUM_EXPLICITO = r"[\s,]*[Nn](?:[ºo°]|\.º|\.)\s*\.?\s*\d"                    # "nº 3", "n° 5", "n. 7"
 _NUM_COM_ANO = r"[\s,]*\d{1,5}(?:\.\d{3})*\s*/\s*(?:\d{2}|\d{4})\b"      # "243/2018", "9.000/98"
-_TIPOS_FORTES = (r"Lei(?:\s+(?:Complementar|Ordin[áa]ria|Delegada|Federal|Estadual|Municipal|Distrital))?"
-                 r"|Decreto(?:-Lei|\s+(?:Federal|Estadual|Municipal|Legislativo|Distrital|Executivo))?"
+_TIPOS_FORTES = (r"Leis?(?:\s+(?:Complementar|Ordin[áa]ria|Delegada|Federal|Estadual|Municipal|Distrital))?"
+                 r"|Decretos?(?:-Lei|\s+(?:Federal|Estadual|Municipal|Legislativo|Distrital|Executivo))?"
                  r"|Medida\s+Provis[óo]ria|Emenda\s+Constitucional|Emenda\s+à\s+Constitui[çc][ãa]o")
-_TIPOS_FRACOS = (r"Resolu[çc][ãa]o|Portaria|Instru[çc][ãa]o\s+Normativa|Orienta[çc][ãa]o\s+Normativa|Provimento"
+_TIPOS_FRACOS = (r"Resolu[çc](?:[ãa]o|[õo]es)|Portarias?|Instru[çc][ãa]o\s+Normativa|Orienta[çc][ãa]o\s+Normativa|Provimento"
                  r"|Circular|Delibera[çc][ãa]o|Parecer\s+Normativo|Ato\s+Normativo|Ac[óo]rd[ãa]o|Nota\s+T[ée]cnica"
                  r"|Norma\s+Regulamentadora|Conven[çc][ãa]o|Tratado|Protocolo|RDC")
 REGEX_NORMA_CITADA = re.compile(
     rf"\b(?:{_TIPOS_FORTES}){_ORGAO}(?:{_NUM_EXPLICITO}|[\s,]*\d{{1,3}}(?:\.\d{{3}})+|[\s,]*\d{{3,5}}\b|{_NUM_COM_ANO})"
     rf"|\b(?:{_TIPOS_FRACOS}){_ORGAO}(?:{_NUM_EXPLICITO}|{_NUM_COM_ANO})"
-    r"|\bNR[\s\-]?\d{1,2}\b"
+    r"|\bNR[\s\-]?\d{1,2}\b|\b[Nn]ormas?\s+[Rr]egulamentador(?:a|as)\b"
     r"|\bS[úu]mula(?:\s+Vinculante)?\s+(?:n[ºo°.]{0,2}\s*)?\d+"
     r"|\bLei\s+Org[âa]nica\b|\bRegimento\s+Interno\b"
     r"|\bConstitui[çc][ãa]o\s+(?:Federal|Estadual|da\s+Rep[úu]blica|do\s+Estado)\b"
@@ -113,6 +120,19 @@ REGEX_CARGO_JURIDICO = re.compile(
     r"(?i)\b(?:juiz|ju[íi]za|magistrad|procurador|promotor|defensor|advogad|delegad|"
     r"oficial\s+de\s+justi|analista\s+judici|t[ée]cnico\s+judici|assessor\s+jur[íi]dic|consultor\s+jur[íi]dic)|jur[íi]dic")
 
+# comando de certo/errado que manda analisar o texto (gramática e interpretação), mesmo que o texto fale de lei
+REGEX_COMANDO_LINGUA = re.compile(
+    r"(?i)(?:aspectos|estruturas|propriedades|elementos|recursos)\s+(?:gramaticais|lingu[íi]stic[oa]s|textuais|coesivos)"
+    r"|(?:ideias|sentidos|estrutura(?:s|[çc][ãa]o)?|tipologia|informa[çc][õo]es)\s.{0,60}\btexto\b|corre[çc][ãa]o\s+gramatical")
+# Limiares da probabilidade do texto (enrich/texto_juridico.py), medidos em amostra lida à mão (ARQUITETURA.md, seção 34)
+NAO_ATE = 0.25          # regra diz "não", mas o texto passa disto: vai para "revisar"
+SIM_CONTRADITO = 0.20   # regra diz "sim" sem norma citada, mas o texto fica abaixo disto: "revisar"
+SIM_DESDE = 0.80        # regra em dúvida e texto acima disto: "sim"
+SIM_CONTRA_ROTULO = 0.95
+NAO_SEM_REGRA = 0.15    # regra em dúvida e texto abaixo disto: "não"
+MIN_EVIDENCIAS = 5      # palavras conhecidas do modelo para ele dizer "não" sozinho
+REGRAS_FINAIS = {"banca_juridica", "cita_norma", "disciplina_juridica_confirmada", "lingua_portuguesa"}
+
 CONFIAVEIS = {"cabecalho", "cabecalho+conteudo", "cargo", "vizinhas"}   # origens de disciplina com apoio do texto
 GRUPOS_FORA_DO_DIREITO = {"linguagens", "exatas", "tecnologia", "saude", "humanas", "tecnicas", "gestao", "educacao"}
 
@@ -128,9 +148,40 @@ def _rotulo(disciplina_raw):
     return None
 
 
-def classificar(enunciado, alternativas, disciplina_raw=None, banca_id=None, cargos=(), disciplina=None):
+def classificar(enunciado, alternativas, disciplina_raw=None, banca_id=None, cargos=(), disciplina=None, apoio=None,
+                modelo=None):
     """(nivel, pontos, regra, motivos). `alternativas`: dict letra -> texto.
-    `disciplina`: {'grupo', 'juridica', 'status', 'origem'} de `questao_disciplina`, quando existir."""
+    `disciplina`: {'grupo', 'juridica', 'status', 'origem'} de `questao_disciplina`, quando existir.
+    `apoio`: texto de apoio; dele só contam o comando do certo/errado e o caso hipotético (`texto_juridico.contexto`)."""
+    ctx = texto_juridico.contexto(apoio)
+    if REGEX_COMANDO_LINGUA.search(ctx):
+        return "nao", 0, "lingua_portuguesa", ["o comando pede análise do texto"]
+    enunciado = f"{ctx} {enunciado}".strip()
+    nivel, pontos, regra, motivos = _regras(enunciado, alternativas, disciplina_raw, banca_id, cargos, disciplina)
+    if regra in REGRAS_FINAIS:
+        return nivel, pontos, regra, motivos
+    d = disciplina or {}
+    texto = " ".join([enunciado, *alternativas.values()])
+    p = texto_juridico.probabilidade(texto, REGEX_NORMA_CITADA, modelo)
+    motivos = [*motivos, f"assunto parece Direito: {p:.0%}"]
+    if nivel == "nao" and p >= NAO_ATE:
+        return "revisar", pontos, "texto_contradiz_nao", motivos
+    if nivel == "sim" and p < SIM_CONTRADITO:
+        return "revisar", pontos, "texto_contradiz_sim", motivos
+    if nivel == "revisar":
+        fora = d.get("status") == "ok" and d.get("origem") in CONFIAVEIS and d.get("grupo") in GRUPOS_FORA_DO_DIREITO
+        # o cabeçalho de outra matéria às vezes vaza da seção anterior: não proíbe o "sim", mas exige mais certeza
+        if p >= (SIM_CONTRA_ROTULO if _rotulo(disciplina_raw) is False else SIM_DESDE) and not fora:
+            return "sim", pontos, "assunto_juridico", motivos
+        # disciplina de Direito sugerida só pelo vocabulário não segura a questão; pelo cabeçalho ou cargo, segura
+        rotulo_juridico = (d.get("juridica") and d.get("origem") != "conteudo") or _rotulo(disciplina_raw) is True
+        if p < NAO_SEM_REGRA and not rotulo_juridico and texto_juridico.evidencias(texto) >= MIN_EVIDENCIAS:
+            return "nao", pontos, "assunto_fora_do_direito", motivos
+    return nivel, pontos, regra, motivos
+
+
+def _regras(enunciado, alternativas, disciplina_raw, banca_id, cargos, disciplina):
+    """A decisão só por regras: norma citada, disciplina e vocabulário."""
     if banca_id in BANCAS_SO_JURIDICAS:
         return "sim", 0, "banca_juridica", ["prova só de direito"]
     q = {"enunciado": enunciado, "alternativas": alternativas, "disciplina": disciplina_raw or "",
@@ -231,12 +282,12 @@ def classificar_banco(caminho_db, refazer=True, log=print):
             discs[r["questao_id"]] = {"id": r["id"], "status": r["status"], "origem": r["origem"],
                                       "grupo": r["grupo"], "juridica": bool(r["juridica"])}
     contagem = {n: 0 for n in NIVEIS}
-    for q in con.execute("SELECT id, enunciado, disciplina_raw FROM questao").fetchall():
+    for q in con.execute("SELECT id, enunciado, texto_apoio, disciplina_raw FROM questao").fetchall():
         if q["id"] in ja or q["id"] not in bancas:
             continue
         nivel, pontos, regra, motivos = classificar(q["enunciado"], alts.get(q["id"], {}),
                                                     q["disciplina_raw"], bancas[q["id"]],
-                                                    cargos.get(q["id"], ()), discs.get(q["id"]))
+                                                    cargos.get(q["id"], ()), discs.get(q["id"]), q["texto_apoio"])
         con.execute("INSERT OR REPLACE INTO questao_juridica VALUES (?,?,?,?,?,?)",
                     (q["id"], nivel, pontos, regra, json.dumps(motivos, ensure_ascii=False), VERSAO))
         contagem[nivel] += 1

@@ -148,6 +148,47 @@ class LeiProvavel(NoBanco):
         self.assertTrue(ranking(self.db, por="norma"))
 
 
+class LeiPeloTexto(NoBanco):
+    """A questão é comparada com o texto de todas as leis, não só com as questões parecidas."""
+
+    def test_nota_e_da_lei_que_trata_do_assunto(self):
+        from provas.enrich.lei_provavel import TextoDasLeis
+        con = sqlite3.connect(self.db)
+        con.executemany("INSERT INTO norma_dispositivo (norma_id, seq, artigo, texto, vigente) VALUES ('lei:8245:1991', ?, ?, ?, 1)",
+                        [(1, "4", "O locatário pode devolver o imóvel alugado pagando a multa pactuada"),
+                         (2, "22", "O locador é obrigado a entregar o imóvel alugado em estado de servir ao uso")])
+        leis = TextoDasLeis(con)
+        con.close()
+        from provas.enrich.alinhamento import palavras
+        notas = leis.notas(palavras("O inquilino, locatário do imóvel alugado, quer devolver o bem antes do prazo e discute a multa"))
+        self.assertEqual(max(notas, key=lambda n: notas[n]), "lei:8245:1991")
+
+    def test_modelo_so_aprova_lei_com_texto_e_questao_de_direito(self):
+        from provas.enrich import lei_provavel
+        lei = {"155": "dl:2848:1940", "157": "dl:2848:1940", "121": "lei:9999:2020"}
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT OR IGNORE INTO norma (id, nome) VALUES ('lei:9999:2020', 'Lei de teste')")
+        con.executemany("INSERT INTO questao_norma_papel VALUES (?, ?, 'enunciado')",
+                        [(self.ids[n], lei[self.rotulo[n]]) for n in range(1, 101)])
+        con.execute("DELETE FROM norma_dispositivo WHERE artigo = '121'")       # a lei:9999 não tem texto
+        for k in range(1, 6):                                                   # validação precisa de vários concursos
+            con.execute("INSERT INTO concurso (id, banca_id, slug, nome, url_pagina) VALUES (?, 'fgv', ?, ?, 'u')", (f"fgv:{k}", str(k), str(k)))
+            con.execute("""INSERT INTO caderno (id, concurso_id, cargo_id, fase, tipo, url_prova, pdf_sha256, extrator_versao)
+                           SELECT ?, ?, cargo_id, fase, tipo, url_prova, pdf_sha256, extrator_versao FROM caderno WHERE id = 1""",
+                        (100 + k, f"fgv:{k}"))
+            con.execute("UPDATE aplicacao SET caderno_id = ? WHERE numero % 6 = ?", (100 + k, k))
+        con.execute("UPDATE questao_juridica SET nivel = 'revisar' WHERE questao_id = ?",
+                    (next(self.ids[n] for n in range(101, 121) if self.rotulo[n] == "155"),))
+        con.commit()
+        r = lei_provavel.executar(self.db, log=lambda m: None)
+        self.assertGreater(r["ok_comparacao"], 5)
+        ok = con.execute("""SELECT i.norma_id, i.nota, j.nivel FROM questao_norma_inferida i
+                            JOIN questao_juridica j ON j.questao_id = i.questao_id WHERE i.status = 'ok'""").fetchall()
+        con.close()
+        self.assertEqual({(n, j) for n, _, j in ok}, {("dl:2848:1940", "sim")})
+        self.assertTrue(all(nota >= lei_provavel.PISO_COMPARACAO for _, nota, _ in ok))
+
+
 class DisciplinaComoSegundaPista(unittest.TestCase):
     def test_lei_dominante_da_disciplina_sem_contar_a_propria(self):
         from provas.enrich.lei_provavel import Disciplinas, concorda_disciplina

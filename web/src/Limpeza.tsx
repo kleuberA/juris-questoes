@@ -46,11 +46,11 @@ export function Limpeza({ filtros, versao, abrir, aoMudar }: { filtros: Filtros;
   }
   const remover = (ids: string[]) => executar(async () => {
     const r = await api.limpar('remover', ids)
-    return { texto: `${plural(r.afetadas)} fora do mapa.`, desfazer: () => api.limpar('restaurar', ids) }
+    return { texto: `${plural(r.afetadas)} fora do mapa.`, desfazer: () => api.limpar('desfazer_remover', ids) }
   })
   const removerTodas = () => executar(async () => {
     const r = await api.limparTodas(filtros, grupos, dados!.total)
-    return { texto: `${plural(r.afetadas)} fora do mapa.`, desfazer: () => api.limpar('restaurar', r.ids) }
+    return { texto: `${plural(r.afetadas)} fora do mapa.`, desfazer: () => api.limpar('desfazer_remover', r.ids) }
   })
   const manter = (ids: string[]) => executar(async () => {
     const r = await api.limpar('manter', ids)
@@ -58,7 +58,11 @@ export function Limpeza({ filtros, versao, abrir, aoMudar }: { filtros: Filtros;
   })
   const devolver = (ids: string[]) => executar(async () => {
     const r = await api.limpar(ver === 'removidas' ? 'restaurar' : 'desfazer_manter', ids)
-    return ver === 'removidas' ? `${plural(r.afetadas)} de volta no mapa.` : `${plural(r.afetadas)} de volta na lista de limpeza.`
+    return ver === 'removidas' ? `${plural(r.afetadas)} de volta no mapa. A próxima coleta não tira de novo.` : `${plural(r.afetadas)} de volta na lista de limpeza.`
+  })
+  const mudarAutomatica = (ligada: boolean) => executar(async () => {
+    const r = await api.limpezaAutomatica(ligada)
+    return ligada ? `Ligada: ${plural(r.afetadas)} não ${r.afetadas === 1 ? 'jurídica' : 'jurídicas'} fora do mapa.` : 'Desligada: as que saíram sozinhas voltaram para a lista.'
   })
   const alternar = (id: string) => setMarcadas((m) => { const n = new Set(m); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const alternarPagina = () => setMarcadas((m) => { const n = new Set(m); for (const i of daPagina) if (todasMarcadas) n.delete(i); else n.add(i); return n })
@@ -67,7 +71,11 @@ export function Limpeza({ filtros, versao, abrir, aoMudar }: { filtros: Filtros;
 
   return (
     <>
-      <p className="sec suave" style={{ marginBottom: 12, maxWidth: '70ch' }}>Questões sem nenhuma lei ou artigo ligado a elas. Remover tira do mapa, da conferência e da exportação, mas nada é apagado: dá para restaurar aqui mesmo.{filtros.norma ? ' O filtro de lei não se aplica a esta aba.' : ''}</p>
+      <p className="sec suave" style={{ marginBottom: 12, maxWidth: '70ch' }}>Questões sem nenhuma lei ou artigo ligado a elas. Remover tira do mapa, da conferência e da exportação, mas nada é apagado: dá para restaurar aqui mesmo. O que você remover continua fora nas próximas coletas.{filtros.norma ? ' O filtro de lei não se aplica a esta aba.' : ''}</p>
+      <label className="painel limpeza-auto">
+        <input type="checkbox" checked={dados.automatica} disabled={ocupado} onChange={(e) => mudarAutomatica(e.target.checked)} />
+        <span><b>Remover automaticamente as não jurídicas a cada coleta</b><span className="meta">Só as não jurídicas, sem lei nem artigo. As em dúvida e as jurídicas sem lei esperam você. As que saem ficam em “Removidas”.</span></span>
+      </label>
       <div className="limpeza-ver" role="group" aria-label="O que mostrar">
         {([['candidatas', 'Para limpar', dados.grupos.nao + dados.grupos.duvida + dados.grupos.juridica], ['removidas', 'Removidas', dados.removidas], ['mantidas', 'Mantidas', dados.mantidas]] as [VerLimpeza, string, number][]).map(([id, nome, n]) => (
           <button key={id} className="btn" aria-pressed={ver === id} onClick={() => setVer(id)}>{nome} ({fmt(n)})</button>
@@ -109,7 +117,7 @@ export function Limpeza({ filtros, versao, abrir, aoMudar }: { filtros: Filtros;
               <button className="q-resumo" onClick={() => abrir(q.id)}>
                 <span className="meta">{q.concurso} · {q.ano ?? 's/ ano'} · {q.cargo}{q.numero ? ` · questão ${q.numero}` : ''}</span>
                 <p>{q.resumo}</p>
-                <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><Chip tom={g.tom}>{g.um}</Chip>{q.disciplina && <Chip>{q.disciplina}</Chip>}</span>
+                <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><Chip tom={g.tom}>{g.um}</Chip>{ver === 'removidas' && <Chip>{q.automatica ? 'Saiu sozinha' : 'Você removeu'}</Chip>}{q.disciplina && <Chip>{q.disciplina}</Chip>}</span>
               </button>
             </div>
           )

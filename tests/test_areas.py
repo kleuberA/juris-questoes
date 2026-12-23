@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from provas import areas, dados_api
+from provas import areas, dados_api, limpeza
 from provas.bancas.base import BancaAdapter, ConcursoRef, Documento
 from provas.busca import buscar_periodo
 from provas.core.db import Banco
@@ -64,6 +64,8 @@ class TestAreas(unittest.TestCase):
                          (self.ids["crase no texto"],))
         areas.aplicar(self.con)
         areas.definir(self.con, None)
+        self.assertEqual(self.fora(), {"crase no texto", "sem disciplina alguma"})     # a 2ª: não jurídica, automática
+        limpeza.definir_automatica(self.con, {"ligada": False})
         self.assertEqual(self.fora(), {"crase no texto"})
         self.assertFalse(areas.situacao(self.con)["filtro_ligado"])
 

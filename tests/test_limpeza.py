@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from provas import areas, dados_api
+from provas import areas, dados_api, limpeza
 from provas.core.db import Banco
 from provas.core.models import Caderno, Concurso, GabaritoItem, QuestaoLida
 from provas.enrich import disciplinas, juridica
@@ -101,6 +101,103 @@ class TestLimpeza(unittest.TestCase):
                       {"acao": "remover", "grupos": ["x"], "esperadas": 0}):
             self.assertEqual(self.post(**corpo)[1], 400, corpo)
         self.assertEqual(dados_api.api_get(self.con, "/api/dados/limpeza", {"ver": "x"})[1], 400)
+
+    def test_automatica_tira_so_as_nao_juridicas_e_respeita_o_que_voce_restaurou(self):
+        self.assertEqual(limpeza.aplicar(self.con), 2)
+        self.assertEqual(self.nomes(ver="removidas"), {"crase", "planilha"})
+        self.assertTrue(all(q["automatica"] for q in self.ver(ver="removidas")["questoes"]))
+        self.post(acao="restaurar", ids=[self.id["crase"]])
+        self.assertEqual(limpeza.aplicar(self.con), 1)                      # a próxima coleta não a tira de novo
+        self.assertEqual((self.nomes(ver="removidas"), self.nomes(ver="mantidas")), ({"planilha"}, {"crase"}))
+        self.assertEqual(areas.aplicar(self.con)["fora"], 0)
+
+    def test_automatica_volta_atras_quando_a_classificacao_muda(self):
+        limpeza.aplicar(self.con)
+        self.con.execute("UPDATE questao_juridica SET nivel = 'sim' WHERE questao_id = ?", (self.id["planilha"],))
+        self.assertEqual(limpeza.aplicar(self.con), 1)
+        self.assertEqual(self.removidas(), {self.id["crase"]})
+
+    def test_desfazer_logo_apos_remover_nao_marca_como_mantida(self):
+        self.post(acao="remover", ids=[self.id["ética"]])
+        self.post(acao="desfazer_remover", ids=[self.id["ética"]])
+        self.assertEqual((self.ver()["mantidas"], self.ver()["removidas"]), (0, 0))
+
+    def test_desligar_a_automatica(self):
+        limpeza.aplicar(self.con)
+        self.post(acao="remover", ids=[self.id["ética"]])
+        areas.definir(self.con, None)
+        self.assertEqual(self.post(acao="automatica", ligada=False), ({"afetadas": 0, "ligada": False}, 200))
+        self.assertEqual(self.nomes(ver="removidas"), {"ética"})            # a remoção sua fica
+        self.assertFalse(self.ver()["automatica"])
+        self.assertEqual(limpeza.aplicar(self.con), 0)
+        self.assertEqual(self.post(acao="automatica", ligada="sim")[1], 400)
+
+    def test_automatica_respeita_area_escolhida_fora_do_direito(self):
+        self.con.execute("INSERT INTO questao_disciplina VALUES (?, 'lingua_portuguesa', 'ok', 1, 'cabecalho', '[]', NULL, 1)",
+                         (self.id["crase"],))
+        areas.definir(self.con, ["direito", "lingua_portuguesa"])
+        self.assertEqual(self.removidas(), {self.id["planilha"]})
+
+
+class TestRemovidaNaoVolta(unittest.TestCase):
+    """O que você removeu continua fora quando a prova é relida, mesmo que o texto mude e a questão ganhe outro id."""
+    ALTS = {"A": "o contrato deve ser rescindido", "B": "a multa contratual é indevida", "C": "cabe apelação em quinze dias",
+            "D": "o recurso seria intempestivo"}
+    CORTADA = "João celebrou contrato de prestação de serviços com Maria e deixou de pagar as parcelas combinadas. Nesse caso,"
+    INTEIRA = CORTADA + " considerando a jurisprudência dominante dos tribunais superiores sobre o inadimplemento, é correto afirmar que"
+    OUTRA = "Sobre a organização administrativa do município e seus órgãos auxiliares, assinale a opção verdadeira"
+
+    def setUp(self):
+        self.b = Banco(":memory:")
+        self.addCleanup(self.b.fechar)
+        self.b.upsert_banca("fgv", "FGV")
+        self.b.upsert_concurso(Concurso("fgv:a", "fgv", "a", "Concurso A", "u", ano=2025))
+
+    def ler(self, *textos, tipo="1", url="prova-a"):
+        qs = [QuestaoLida(n, t, self.ALTS if t != self.OUTRA else {l: f"{v} municipal {l * 5}" for l, v in
+                                                                  zip("ABCD", ("autarquia", "secretaria", "fundação", "câmara"))})
+              for n, t in enumerate(textos, 1)]
+        self.b.importar_caderno(Caderno("fgv:a", url, "s", cargo="Analista", tipo=tipo), qs,
+                                {q.numero: GabaritoItem("A") for q in qs})
+        self.b.limpar_orfas()
+
+    def visiveis(self):
+        return {r[0] for r in self.b.con.execute(
+            """SELECT q.enunciado FROM questao q JOIN aplicacao a ON a.questao_id = q.id
+               WHERE NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = q.id)""")}
+
+    def remover(self, texto, motivo="limpeza: sem lei nem artigo"):
+        self.b.con.execute("INSERT INTO questao_removida (questao_id, motivo) SELECT id, ? FROM questao WHERE enunciado = ?",
+                           (motivo, texto))
+
+    def test_mesmo_texto_e_texto_que_mudou(self):
+        self.ler(self.CORTADA, self.OUTRA)
+        self.remover(self.CORTADA)
+        for leitura in ((self.CORTADA, self.OUTRA), (self.INTEIRA, self.OUTRA), (self.OUTRA, self.INTEIRA)):
+            self.ler(*leitura)
+            self.assertEqual(self.visiveis(), {self.OUTRA})
+
+    def test_numeracao_mudou_junto_com_o_texto(self):
+        self.ler(self.CORTADA)
+        self.remover(self.CORTADA)
+        self.ler(self.OUTRA, self.INTEIRA)
+        self.assertEqual(self.visiveis(), {self.OUTRA})
+
+    def test_outra_questao_no_mesmo_numero_nao_herda(self):
+        self.ler(self.CORTADA)
+        self.remover(self.CORTADA)
+        self.ler(self.OUTRA)
+        self.assertEqual(self.visiveis(), {self.OUTRA})
+
+    def test_remocao_automatica_nao_e_herdada_e_a_mantida_e(self):
+        self.ler(self.CORTADA)
+        self.remover(self.CORTADA, limpeza.MOTIVO_AUTO)
+        self.ler(self.INTEIRA)
+        self.assertEqual(self.visiveis(), {self.INTEIRA})
+        limpeza.marcar_mantidas(self.b.con, [r[0] for r in self.b.con.execute("SELECT id FROM questao WHERE enunciado = ?", (self.INTEIRA,))])
+        self.ler(self.CORTADA)
+        self.assertEqual(self.b.con.execute("""SELECT COUNT(*) FROM questao_mantida m JOIN questao q ON q.id = m.questao_id
+                                               WHERE q.enunciado = ?""", (self.CORTADA,)).fetchone()[0], 1)
 
 
 if __name__ == "__main__":

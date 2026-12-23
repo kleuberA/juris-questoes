@@ -95,7 +95,10 @@ def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
 
 
 def _filtrar_areas(caminho_db):
+    from . import limpeza
     from .areas import aplicar_banco
+    n = limpeza.aplicar_banco(caminho_db)        # antes das áreas: assim aparecem (e voltam) pela aba Limpeza
+    print(f"não jurídicas removidas sozinhas: {n} (veja e restaure no app, aba Limpeza)")
     r = aplicar_banco(caminho_db)
     print(f"áreas de interesse: {r['dentro']} questões ficam, {r['fora']} fora das áreas (veja: python -m provas areas)")
 
@@ -244,7 +247,7 @@ def main(argv=None):
 
     s = sub.add_parser("areas", help="escolhe as áreas de interesse; as questões de fora saem (dá para desfazer)")
     s.add_argument("--manter", nargs="+", metavar="AREA", help="'direito' (todo o Direito, padrão) ou nomes: penal \"direito civil\"")
-    s.add_argument("--tudo", action="store_true", help="desliga o filtro: todas as questões voltam")
+    s.add_argument("--tudo", action="store_true", help="desliga o filtro de áreas (a remoção das não jurídicas se desliga no app, aba Limpeza)")
 
     sub.add_parser("detectar-normas", help="leis, artigos (parágrafo, inciso, alínea) e súmulas citados")
 
@@ -458,6 +461,7 @@ def main(argv=None):
         elif args.cmd == "classificar-juridica":
             db.con.commit()
             print(classificar_banco(data / "provas.db", refazer=args.refazer))
+            _filtrar_areas(data / "provas.db")
         elif args.cmd == "coletar-leis":
             from .enrich.leis import coletar as coletar_leis
             db.con.commit()

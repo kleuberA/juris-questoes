@@ -8,17 +8,28 @@ mandou manter. Os grupos vêm da classificação jurídica:
             São muitas e quase sempre boas, por isso o app não as marca sozinho.
 
 Remover não apaga: a questão vai para `questao_removida` com o MOTIVO, como nas outras remoções, e `restaurar` só mexe
-nas deste motivo. "Manter" tira a questão desta lista e a protege do filtro de áreas (`areas.py`).
+nas desta tela. "Manter" tira a questão desta lista e a protege do filtro de áreas (`areas.py`).
+
+Remoção automática (`aplicar`, ligada por padrão): depois de cada coleta, as do grupo `nao` saem sozinhas com o
+MOTIVO_AUTO. Só elas: "em dúvida" e "jurídica sem lei" sempre esperam você. É refeita do zero a cada vez, então a questão
+volta se a classificação mudar. Restaurar uma questão equivale a mandar manter: a próxima coleta não a tira de novo.
 """
+import sqlite3
+
 from .exclusoes import _existe
 from .exclusoes import garantir as _garantir_removida
 
 MOTIVO = "limpeza: sem lei nem artigo"
+MOTIVO_AUTO = "automática: não jurídica"
 GRUPOS = ("nao", "duvida", "juridica")
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_mantida (
   questao_id TEXT PRIMARY KEY REFERENCES questao(id) ON DELETE CASCADE,
   mantida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS limpeza_automatica (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  ligada INTEGER NOT NULL                -- sem linha: ligada
 );
 """
 
@@ -46,8 +57,8 @@ def _origem(con, q, ver):
     sql, args = _escopo(q, removidas=ver == "removidas")
     mantida = "EXISTS (SELECT 1 FROM questao_mantida m WHERE m.questao_id = a.questao_id)"
     if ver == "removidas":
-        return (sql + " AND EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id AND r.motivo = ?)",
-                [*args, MOTIVO])
+        return (sql + " AND EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id AND r.motivo IN (?, ?))",
+                [*args, MOTIVO, MOTIVO_AUTO])
     if ver == "mantidas":
         return f"{sql} AND {mantida}", args
     for tabela in ("questao_lei", "questao_artigo", "questao_norma"):
@@ -76,7 +87,7 @@ def listar(con, q):
     ver = q.get("ver") or "candidatas"
     if ver not in ("candidatas", "removidas", "mantidas"):
         raise ValueError("ver deve ser candidatas, removidas ou mantidas")
-    contagens = {}
+    contagens = {"automatica": automatica_ligada(con)}
     for v in ("candidatas", "removidas", "mantidas"):
         sql, args = _origem(con, q, v)
         if v == "candidatas":
@@ -93,12 +104,13 @@ def listar(con, q):
         total = contagens[ver]
     pagina = min(max(int(q.get("pagina") or 1), 1), max(1, -(-total // POR_PAGINA)))
     linhas = con.execute(
-        f"""SELECT a.questao_id, {_grupo(con)}, MAX(d.nome) {sql} GROUP BY a.questao_id
+        f"""SELECT a.questao_id, {_grupo(con)}, MAX(d.nome),
+                   (SELECT r.motivo FROM questao_removida r WHERE r.questao_id = a.questao_id) {sql} GROUP BY a.questao_id
             ORDER BY CASE {_grupo(con)} WHEN 'nao' THEN 0 WHEN 'duvida' THEN 1 ELSE 2 END, 3, 1 LIMIT ? OFFSET ?""",
         (*args, POR_PAGINA, (pagina - 1) * POR_PAGINA)).fetchall()
     itens = resumo_das_questoes(con, [r[0] for r in linhas])
     for item, r in zip(itens, linhas):
-        item.update(grupo=r[1], disciplina=r[2])
+        item.update(grupo=r[1], disciplina=r[2], automatica=r[3] == MOTIVO_AUTO)
     return {**contagens, "total": total, "pagina": pagina, "por_pagina": POR_PAGINA, "questoes": itens}
 
 
@@ -130,13 +142,66 @@ def remover(con, corpo):
     return {"afetadas": len(ids), "ids": ids}
 
 
-def restaurar(con, corpo):
-    """Devolve as questões de `ids` que saíram por esta tela."""
+def restaurar(con, corpo, proteger=True):
+    """Devolve as questões de `ids` que saíram por esta tela e as marca como mantidas, para não saírem de novo sozinhas.
+    `proteger=False` é o "Desfazer" logo após remover: volta ao que era."""
     garantir(con)
-    n = sum(con.execute("DELETE FROM questao_removida WHERE questao_id = ? AND motivo = ?", (i, MOTIVO)).rowcount
-            for i in _ids(corpo))
+    voltam = [i for i in _ids(corpo) if con.execute(
+        "DELETE FROM questao_removida WHERE questao_id = ? AND motivo IN (?, ?)", (i, MOTIVO, MOTIVO_AUTO)).rowcount]
+    if proteger:
+        marcar_mantidas(con, voltam)
     con.commit()
-    return {"afetadas": n}
+    return {"afetadas": len(voltam)}
+
+
+def marcar_mantidas(con, ids):
+    """A pessoa quis estas questões de volta: nem a remoção automática nem o filtro de áreas as tira de novo."""
+    garantir(con)
+    con.executemany("INSERT OR IGNORE INTO questao_mantida (questao_id) SELECT id FROM questao WHERE id = ?",
+                    [(i,) for i in ids])
+
+
+def automatica_ligada(con):
+    garantir(con)
+    r = con.execute("SELECT ligada FROM limpeza_automatica WHERE id = 1").fetchone()
+    return r is None or bool(r[0])
+
+
+def aplicar(con):
+    """Refaz a remoção automática das não jurídicas sem lei nem artigo. Devolve quantas estão fora por ela.
+    Disciplina de fora do Direito que você escolheu nas áreas de interesse não sai."""
+    from . import areas
+    garantir(con)
+    # as fora das áreas voltam por um instante: a não jurídica sai por aqui, onde você a vê e restaura; áreas pega o resto
+    con.execute("DELETE FROM questao_removida WHERE motivo IN (?, ?)", (MOTIVO_AUTO, areas.MOTIVO))
+    if automatica_ligada(con) and _existe(con, "questao_juridica"):
+        sql, args = _origem(con, {}, "candidatas")
+        quero = sorted((areas.escolhidas(con) or set()) - areas.JURIDICAS)
+        if quero and _existe(con, "questao_disciplina"):
+            sql += (" AND NOT EXISTS (SELECT 1 FROM questao_disciplina qx WHERE qx.questao_id = a.questao_id "
+                    f"AND qx.disciplina_id IN ({','.join('?' * len(quero))}))")
+            args = [*args, *quero]
+        con.execute(f"""INSERT OR IGNORE INTO questao_removida (questao_id, motivo)
+                        SELECT DISTINCT a.questao_id, '{MOTIVO_AUTO}' {sql} {_no_grupo(con, ['nao'])}""", (*args, "nao"))
+    areas.aplicar(con)
+    return con.execute("SELECT COUNT(*) FROM questao_removida WHERE motivo = ?", (MOTIVO_AUTO,)).fetchone()[0]
+
+
+def aplicar_banco(caminho_db):
+    con = sqlite3.connect(str(caminho_db))
+    try:
+        return aplicar(con)
+    finally:
+        con.close()
+
+
+def definir_automatica(con, corpo):
+    """Liga ou desliga a remoção automática e aplica na hora."""
+    if not isinstance(corpo.get("ligada"), bool):
+        raise ValueError("ligada deve ser true ou false")
+    garantir(con)
+    con.execute("INSERT OR REPLACE INTO limpeza_automatica (id, ligada) VALUES (1, ?)", (int(corpo["ligada"]),))
+    return {"afetadas": aplicar(con), "ligada": corpo["ligada"]}
 
 
 def manter(con, corpo, manter=True):
@@ -149,11 +214,12 @@ def manter(con, corpo, manter=True):
 
 
 ACOES = {"remover": remover, "restaurar": restaurar, "manter": manter,
+         "desfazer_remover": lambda con, corpo: restaurar(con, corpo, False), "automatica": definir_automatica,
          "desfazer_manter": lambda con, corpo: manter(con, corpo, False)}
 
 
 def api_post(con, corpo):
-    """POST /api/dados/limpeza {acao, ids} ou {acao: 'remover', filtros, grupos, esperadas}."""
+    """POST /api/dados/limpeza {acao, ids}, {acao: 'remover', filtros, grupos, esperadas} ou {acao: 'automatica', ligada}."""
     acao = ACOES.get(corpo.get("acao"))
     if acao is None:
         return {"erro": f"acao deve ser {', '.join(ACOES)}"}, 400

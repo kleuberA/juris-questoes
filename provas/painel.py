@@ -56,14 +56,23 @@ def _lei_provavel(con):
     """Calibração da lei provável de quem não cita lei (enrich/lei_provavel.py, deixando um de fora)."""
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='calibracao_lei_provavel'").fetchone():
         return []
-    nomes = {"votos": "vizinhos concordam (votos)", "disciplina": "vizinhos + disciplina concordam (casos a mais)"}
+    nomes = {"votos": "vizinhos concordam (votos)", "disciplina": "vizinhos + disciplina concordam (casos a mais)",
+             "comparacao": "comparação com o texto de todas as leis"}
+    linhas = con.execute("SELECT regra, limiar, casos, precisao, exemplos, medido_em FROM calibracao_lei_provavel "
+                         "ORDER BY regra DESC").fetchall()
+    ativa = any(r[0] == "comparacao" and r[1] is not None for r in linhas)       # substitui as outras duas
+
+    def uso(regra, lim):
+        if lim is None:
+            return "só sugestão"
+        return "substituída pela comparação com o texto" if ativa and regra != "comparacao" else "entra no mapa por lei como ok"
+
     return [{"etapa": f"Lei provável de quem não cita lei: {nomes.get(regra, regra)}",
-             "como": f"deixando um de fora entre {ex} questões que citam uma lei; votos dos vizinhos ≥ {lim}"
+             "como": f"deixando um de fora entre {ex} questões que citam uma lei; nota ≥ {lim}"
                      if lim is not None else f"deixando um de fora entre {ex} questões que citam uma lei",
-             "n": casos, "precisao": prec, "uso": "entra no mapa por lei como ok" if lim is not None else "só sugestão",
+             "n": casos, "precisao": prec, "uso": uso(regra, lim),
              "detalhe": f"medido em {quando}"}
-            for regra, lim, casos, prec, ex, quando in con.execute(
-                "SELECT regra, limiar, casos, precisao, exemplos, medido_em FROM calibracao_lei_provavel ORDER BY regra DESC")]
+            for regra, lim, casos, prec, ex, quando in linhas]
 
 
 def _vizinhos(con):

@@ -15,16 +15,26 @@ Segunda regra, `disciplina` (2026-11-11): a lei dos vizinhos é também a lei ma
 independentes. Sozinha, a disciplina acerta só 74-84%, mas junto com os vizinhos o limiar de votos pode ser bem menor.
 A calibração usa só os casos que a regra de votos ainda não cobre, então a soma das duas regras também fica medida.
 
+Terceira regra, `comparacao` (2026-12-23): a questão também é comparada com o texto de TODAS as leis baixadas
+(`TextoDasLeis`, BM25 sobre todos os artigos). Uma regressão logística junta essa nota com os votos das parecidas e a
+frequência da lei na disciplina, e dá a probabilidade de cada lei candidata. O limiar sai de validação cruzada com o
+concurso inteiro de um lado só. Quando ela bate a meta, substitui as outras duas, que ficam para banco pequeno ou sem
+texto de lei (ARQUITETURA.md, seção 35).
+
 A lei `ok` entra no mapa por lei (mapa.questao_lei, fonte `inferida`) e na busca do artigo (enrich/alinhamento:
 o BM25 e a transcrição procuram nessa lei, sempre como sugestão `revisar`, salvo a transcrição longa).
 """
+import math
+import random
 import sqlite3
 from collections import Counter, defaultdict
 from datetime import date
 
+from .alinhamento import esconder_citacoes, palavras
+from .texto_juridico import contexto
 from .vizinhos import MIN_CASOS, MIN_SUGERIR, Base, _escolher, termos
 
-VERSAO = 1
+VERSAO = 2
 EXCLUIR = ("sv:", "sumula")       # súmula não é lei: não vira rótulo de "lei da questão"
 
 ESQUEMA = """
@@ -35,7 +45,8 @@ CREATE TABLE IF NOT EXISTS questao_norma_inferida (
   vizinho_id TEXT NOT NULL,           -- a questão rotulada mais parecida com essa lei
   status TEXT NOT NULL CHECK (status IN ('ok','revisar')),
   versao INTEGER NOT NULL,
-  regra TEXT                          -- votos | disciplina | NULL (sugestão)
+  regra TEXT,                         -- comparacao | votos | disciplina | NULL (sugestão)
+  nota REAL                           -- probabilidade dada pela regra `comparacao`
 );
 CREATE TABLE IF NOT EXISTS calibracao_lei_provavel (
   regra TEXT PRIMARY KEY, limiar REAL,  -- NULL: não atingiu a meta, nada vira `ok`
@@ -108,6 +119,124 @@ def calibrar(base, disc=None):
     return {"votos": votos, "disciplina": _escolher(resto, lambda c: c[1], GRADE_DISCIPLINA)}
 
 
+class TextoDasLeis:
+    """BM25 da questão contra os artigos de todas as leis baixadas, com o idf do conjunto."""
+
+    def __init__(self, con, k1=1.2, b=0.75):
+        docs, vistos = defaultdict(list), set()
+        try:
+            linhas = con.execute("SELECT norma_id, artigo, texto, rubrica, secao FROM norma_dispositivo ORDER BY norma_id, seq")
+        except sqlite3.OperationalError:       # nenhuma lei baixada
+            linhas = ()
+        for n, a, texto, rubrica, secao in linhas:
+            docs[(n, a)] += palavras(texto)
+            if (n, a) not in vistos:
+                vistos.add((n, a))
+                docs[(n, a)] += palavras(rubrica) * 3 + palavras(secao)
+        self.leis = {n for n, _ in docs}
+        self.artigos = list(docs)
+        tf = [Counter(docs[k]) for k in self.artigos]
+        tam = [sum(t.values()) for t in tf]
+        total = len(tf)
+        media = sum(tam) / max(total, 1)
+        df = Counter(w for t in tf for w in t)
+        self.invertido = defaultdict(list)
+        for i, t in enumerate(tf):
+            for w, f in t.items():
+                if df[w] <= MAX_DF_LEI * total + 5:      # palavra que está em todo artigo só custa tempo
+                    idf = math.log(1 + (total - df[w] + 0.5) / (df[w] + 0.5))
+                    self.invertido[w].append((i, idf * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
+
+    def notas(self, ws, n=20):
+        """{lei: (nota do melhor artigo, soma das notas dela entre os n primeiros)}."""
+        s = defaultdict(float)
+        for w in ws:
+            for i, x in self.invertido.get(w, ()):
+                s[i] += x
+        saida = {}
+        for i, x in sorted(s.items(), key=lambda kv: (-kv[1], kv[0]))[:n]:
+            m, soma = saida.get(self.artigos[i][0], (0.0, 0.0))
+            saida[self.artigos[i][0]] = (max(m, x), soma + x)
+        return saida
+
+
+MAX_DF_LEI = 0.15
+CANDIDATAS = 3                  # leis que cada pista (parecidas, texto) indica para o modelo escolher
+MAX_TREINO = 2500               # questões por ajuste: mais que isso só deixa lento
+SINAIS_LEI = ("votos", "votos_dif", "parecida", "texto", "texto_dif", "texto_medio", "texto_parte", "disciplina",
+              "concordam", "tem_texto", "disciplina_rotuladas")
+
+
+def _candidatas(base, disc, leis, q, vetor, texto, excluir=None):
+    """[(lei, sinais, vizinha mais parecida)] das leis que as questões parecidas ou o texto das leis apontam."""
+    ws = sorted(set(palavras(esconder_citacoes(texto))))
+    notas = leis.notas(ws)
+    votos, melhor = defaultdict(float), {}
+    for q2, s in base.vizinhos(vetor, excluir):
+        for lei, _ in base.rotulos[q2]:
+            votos[lei] += s
+            if s > melhor.get(lei, (0, None))[0]:
+                melhor[lei] = (s, q2)
+    conta = disc.conta.get(disc.de.get(q)) or {}
+    propria = {r[0] for r in base.rotulos[excluir]} if excluir else set()
+    total = sum(conta.values()) - len(propria)
+    soma = sum(x[1] for x in notas.values()) or 1
+    por_votos = sorted(votos, key=lambda n: (-votos[n], n))
+    por_texto = sorted(notas, key=lambda n: (-notas[n][0], n))
+    saida = []
+    for lei in sorted({*por_votos[:CANDIDATAS], *por_texto[:CANDIDATAS]}):
+        v, (t, parte) = votos.get(lei, 0.0), notas.get(lei, (0.0, 0.0))
+        outro_v = max((votos[n] for n in por_votos[:2] if n != lei), default=0.0)
+        outro_t = max((notas[n][0] for n in por_texto[:2] if n != lei), default=0.0)
+        saida.append((lei, {
+            "votos": v, "votos_dif": v - outro_v, "parecida": melhor.get(lei, (0.0,))[0],
+            "texto": t / 50, "texto_dif": (t - outro_t) / 20, "texto_medio": t / max(len(ws), 1), "texto_parte": parte / soma,
+            "disciplina": (conta.get((lei, ""), 0) - (lei in propria)) / total if total > 0 else 0.0,
+            "concordam": float(t > outro_t and v > outro_v), "tem_texto": float(lei in leis.leis),
+            "disciplina_rotuladas": math.log1p(max(total, 0)) / 5}, melhor.get(lei, (0.0, None))))
+    return saida
+
+
+def calibrar_comparacao(base, disc, leis, textos, concurso):
+    """(modelo, medição): cada exemplo, com a citação apagada, é previsto por um modelo que não viu o concurso dele."""
+    from .reranker import ajustar, prob
+    grupos = {q: _candidatas(base, disc, leis, q, vet, textos[q], excluir=q) for q, vet in base.vetores.items()}
+    certa = {q: next(iter(base.rotulos[q]))[0] for q in grupos}
+
+    def ajuste(qs):
+        qs = sorted(qs)
+        if len(qs) > MAX_TREINO:
+            qs = random.Random(0).sample(qs, MAX_TREINO)
+        return ajustar([(x, int(lei == certa[q])) for q in qs for lei, x, _ in grupos[q]], nomes=SINAIS_LEI)
+
+    medidas = []
+    for semente in (1, 2):
+        concursos = sorted({concurso.get(q, "") for q in grupos})
+        random.Random(semente).shuffle(concursos)
+        parte = {c: i % 5 for i, c in enumerate(concursos)}
+        casos = []
+        for f in range(5):
+            fora = [q for q in grupos if parte[concurso.get(q, "")] == f and grupos[q]]
+            dentro = [q for q in grupos if parte[concurso.get(q, "")] != f and grupos[q]]
+            if not fora or not dentro:
+                continue
+            m = ajuste(dentro)
+            for q in fora:
+                p, lei = max((prob(x, m), lei) for lei, x, _ in grupos[q])
+                casos.append((p, True, lei == certa[q]))
+        medidas.append(_escolher(casos, lambda c: True, GRADE_COMPARACAO))
+    if any(m["limiar"] is None for m in medidas):
+        return None, next(m for m in medidas if m["limiar"] is None)
+    return ajuste([q for q in grupos if grupos[q]]), max(medidas, key=lambda m: m["limiar"])
+
+
+# A validação cruzada usa quem CITA a lei. Lida à mão, a questão que não cita nenhuma é mais difícil: no limiar dela
+# (0,68, quando a grade começava em 0,50) a precisão caiu de 90% para 80% (70 lidas). Por isso o piso, a exigência de ser de Direito e de a lei ter texto.
+PISO_COMPARACAO = 0.90
+SUGERIR_COMPARACAO = 0.3        # abaixo disto nem como sugestão
+GRADE_COMPARACAO = [round(PISO_COMPARACAO + 0.02 * i, 2) for i in range(5)]     # 0,90 ... 0,98
+
+
 def executar(caminho_db, log=print):
     con = sqlite3.connect(str(caminho_db))
     con.execute("PRAGMA foreign_keys = ON")
@@ -115,6 +244,8 @@ def executar(caminho_db, log=print):
     _garantir_etapas(con)
     if "regra" not in {r[1] for r in con.execute("PRAGMA table_info(questao_norma_inferida)")}:
         con.execute("ALTER TABLE questao_norma_inferida ADD COLUMN regra TEXT")     # tabela de antes da regra 2
+    if "nota" not in {r[1] for r in con.execute("PRAGMA table_info(questao_norma_inferida)")}:
+        con.execute("ALTER TABLE questao_norma_inferida ADD COLUMN nota REAL")
     rotulos = _rotulos(con)
     if len(rotulos) < MIN_CASOS:
         con.execute("DELETE FROM questao_norma_inferida")
@@ -125,27 +256,49 @@ def executar(caminho_db, log=print):
     alts = defaultdict(dict)
     for q, o, t in con.execute("SELECT questao_id, ordem, texto FROM alternativa"):
         alts[q][o] = t
-    for q, e, c in con.execute("SELECT id, enunciado, alt_correta_ordem FROM questao"):
-        textos[q] = f"{e} {alts[q].get(c, '') if c is not None else ''}"
+    for q, e, c, apoio in con.execute("SELECT id, enunciado, alt_correta_ordem, texto_apoio FROM questao"):
+        textos[q] = f"{contexto(apoio)} {e} {alts[q].get(c, '') if c is not None else ''}"
     base = Base(textos, rotulos)
     disc = Disciplinas(con, rotulos)
     regras = calibrar(base, disc)
+    leis = TextoDasLeis(con)
+    modelo = None
+    if leis.leis:
+        concurso = dict(con.execute("""SELECT a.questao_id, MIN(k.concurso_id) FROM aplicacao a
+                                       JOIN caderno k ON k.id = a.caderno_id GROUP BY 1"""))
+        modelo, regras["comparacao"] = calibrar_comparacao(base, disc, leis, textos, concurso)
     con.execute("DELETE FROM calibracao_lei_provavel")
     for nome, m in regras.items():
         con.execute("INSERT INTO calibracao_lei_provavel VALUES (?,?,?,?,?,?,?,?)",
                     (nome, m["limiar"], m["casos"], m["acertos"], m["precisao"], m["wilson"], base.n,
                      date.today().isoformat()))
-        log(f"  lei provável, regra {nome:10}: votos >= {m['limiar']}  precisão {m['precisao']} em {m['casos']}"
+        log(f"  lei provável, regra {nome:10}: nota >= {m['limiar']}  precisão {m['precisao']} em {m['casos']}"
             f" (Wilson {m['wilson']}), {base.n} exemplos")
     lim_votos, lim_disc = regras["votos"]["limiar"], regras["disciplina"]["limiar"]
     com_lei = {r[0] for r in con.execute("""SELECT DISTINCT questao_id FROM questao_norma_papel
                                             WHERE papel IN ('enunciado', 'apoio', 'correta')""")}
     candidatas = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel != 'nao'")} - com_lei
+    de_direito = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel = 'sim'")}
     linhas, contagem = [], Counter()
+    from .reranker import prob
     for q in candidatas:
         if q not in textos:
             continue
-        p = base.prever(base.pesar(termos(textos[q])))
+        vetor = base.pesar(termos(textos[q]))
+        if modelo is not None:
+            # uma regra só: a medição do modelo já cobre os casos que as outras duas pegariam
+            escolhida = max(((prob(x, modelo), lei, x, viz) for lei, x, viz in
+                             _candidatas(base, disc, leis, q, vetor, textos[q])), key=lambda e: e[:2], default=None)
+            if escolhida is None or escolhida[0] < SUGERIR_COMPARACAO:
+                continue
+            nota, norma, x, (sim, viz) = escolhida
+            certa = nota >= regras["comparacao"]["limiar"] and q in de_direito and norma in leis.leis
+            regra = "comparacao" if certa else None
+            linhas.append((q, norma, round(sim, 3), round(x["votos"], 3), viz or "", "ok" if regra else "revisar", VERSAO, regra,
+                           round(nota, 3)))
+            contagem[f"ok_{regra}" if regra else "revisar"] += 1
+            continue
+        p = base.prever(vetor)
         if not p or p[1] < MIN_SUGERIR / 2:
             continue
         (norma, _), sim, votos, viz = p
@@ -155,11 +308,11 @@ def executar(caminho_db, log=print):
         elif lim_disc is not None and votos >= lim_disc and concorda_disciplina(disc, q, (norma, "")):
             regra = "disciplina"
         status = "ok" if regra else "revisar"
-        linhas.append((q, norma, round(sim, 3), round(votos, 3), viz, status, VERSAO, regra))
+        linhas.append((q, norma, round(sim, 3), round(votos, 3), viz, status, VERSAO, regra, None))
         contagem[f"ok_{regra}" if regra else "revisar"] += 1
     with con:
         con.execute("DELETE FROM questao_norma_inferida")
-        con.executemany("INSERT INTO questao_norma_inferida VALUES (?,?,?,?,?,?,?,?)", linhas)
+        con.executemany("INSERT INTO questao_norma_inferida VALUES (?,?,?,?,?,?,?,?,?)", linhas)
     con.close()
     return {"exemplos": base.n, **dict(contagem)}
 

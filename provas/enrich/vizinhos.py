@@ -75,6 +75,7 @@ class Base:
         self.df = Counter(w for v in brutos.values() for w in v)
         self.idf = {w: math.log((self.n + 1) / (d + 1)) + 1 for w, d in self.df.items()}
         self.vetores = {q: self.pesar(v) for q, v in brutos.items()}
+        self._prontos = {}                              # vizinhas de cada exemplo: mais de uma calibração as usa
         self.invertido = defaultdict(list)
         for q, p in self.vetores.items():
             for w, x in p.items():
@@ -88,12 +89,17 @@ class Base:
         return {w: x / norma for w, x in p.items()}
 
     def vizinhos(self, vetor, excluir=None):
+        if excluir in self._prontos and vetor is self.vetores.get(excluir):
+            return self._prontos[excluir]
         s = defaultdict(float)
         for w, x in vetor.items():
             for q2, y in self.invertido.get(w, ()):
                 s[q2] += x * y
         s.pop(excluir, None)
-        return sorted(s.items(), key=lambda kv: (-kv[1], kv[0]))[:K]
+        saida = sorted(s.items(), key=lambda kv: (-kv[1], kv[0]))[:K]
+        if excluir is not None and vetor is self.vetores.get(excluir):
+            self._prontos[excluir] = saida
+        return saida
 
     def prever(self, vetor, normas=None, excluir=None):
         """(rótulo, similaridade, votos, vizinho) ou None. Com `normas`, só rótulos dessas leis."""
