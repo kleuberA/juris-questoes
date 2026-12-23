@@ -6,6 +6,7 @@ import { Cadernos } from './Cadernos'
 import { Conferir } from './Conferir'
 import { Mapa } from './Mapa'
 import { PainelGeral } from './PainelGeral'
+import { useAtualizacao } from './Tarefas'
 import { link, useRota, type Vista } from './rota'
 import { Avisos, fmt } from './ui'
 
@@ -35,7 +36,7 @@ const ITENS: { vista: Vista; nome: string; icone: NomeIcone; params?: Record<str
   { vista: 'mapa', nome: 'Mapa de artigos', icone: 'mapa' },
 ]
 
-function Navegacao({ vista, fechar, pendentes }: { vista: Vista; fechar?: () => void; pendentes?: number }) {
+function Navegacao({ vista, fechar, pendentes, buscando }: { buscando?: string; vista: Vista; fechar?: () => void; pendentes?: number }) {
   const tema = useTema()
   return (
     <>
@@ -52,6 +53,7 @@ function Navegacao({ vista, fechar, pendentes }: { vista: Vista; fechar?: () => 
             {i.vista === 'conferir' && pendentes ? <span className="contagem">{fmt(pendentes)}</span> : null}
           </a>
         ))}
+        {buscando && <a href={link('painel', {})} onClick={fechar} title={buscando}><Icone nome="atualizar" /><span className="texto">{buscando}</span></a>}
         <div className="nav-grupo">Ferramentas</div>
         <a href="/revisao.html" target="_blank" rel="noreferrer" title="Revisão de artigos (abre em outra aba)">
           <Icone nome="revisao" /><span className="texto">Revisão de artigos</span>
@@ -73,6 +75,9 @@ export default function App() {
   const { vista, params, ir } = useRota()
   const [gaveta, setGaveta] = useState(false)
   const resumo = useCarregar(() => apiConf.resumo(), [])
+  const atualizacao = useAtualizacao(resumo.recarregar)
+  const at = atualizacao.estado
+  const buscando = at.situacao === 'rodando' ? `Buscando provas (${Math.max(at.etapa, 1)}/${at.etapas})` : undefined
   const pendentes = resumo.dados ? Math.max(resumo.dados.revisar - resumo.dados.conferidas, 0) : undefined
   const nomeVista = ITENS.find((i) => i.vista === vista)?.nome ?? ''
   const botaoMenu = useRef<HTMLButtonElement>(null)
@@ -94,15 +99,15 @@ export default function App() {
   return (
     <Avisos>
       <a className="pulo" href="#conteudo" onClick={(e) => { e.preventDefault(); document.getElementById('conteudo')?.focus() }}>Pular para o conteúdo</a>
-      <div className="app">
-        <aside className="trilho"><Navegacao vista={vista} pendentes={pendentes} /></aside>
+      <div className="app" data-vista={vista}>
+        <aside className="trilho"><Navegacao buscando={buscando} vista={vista} pendentes={pendentes} /></aside>
         <div className="palco">
           <header className="topo-estreito">
             <button ref={botaoMenu} className="btn btn-fantasma btn-icone hit" aria-label="Abrir menu" onClick={() => setGaveta(true)}><Icone nome="menu" /></button>
             <span className="titulo">{nomeVista}</span>
           </header>
           <main id="conteudo" tabIndex={-1} style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1, outline: 'none' }}>
-            {vista === 'painel' && <PainelGeral resumo={resumo} />}
+            {vista === 'painel' && <PainelGeral resumo={resumo} atualizacao={atualizacao} />}
             {vista === 'conferir' && <Conferir params={params} />}
             {vista === 'cadernos' && <Cadernos params={params} />}
             {vista === 'mapa' && <Mapa />}
@@ -113,7 +118,7 @@ export default function App() {
         <div className="gaveta" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="gaveta-fundo" onClick={() => setGaveta(false)} />
           <div className="gaveta-corpo">
-            <Navegacao vista={vista} pendentes={pendentes} fechar={() => { setGaveta(false); botaoMenu.current?.focus() }} />
+            <Navegacao buscando={buscando} vista={vista} pendentes={pendentes} fechar={() => { setGaveta(false); botaoMenu.current?.focus() }} />
           </div>
         </div>
       )}

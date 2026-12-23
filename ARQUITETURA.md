@@ -1188,3 +1188,12 @@ jurídica 40,5 s → 9,3 s; normas 25,3 s → 5,6 s.
 - `scrape_fgv_questoes.py` e `scrape_oab.py` viraram `core/extrator_fgv.py` e `core/extrator_oab.py`, só com o que é usado.
 - Saíram `gerar_visualizador.py` e `visualizar` (substituídos pelo app) e `legado.py` e `importar-legado` (migração já feita).
 - Ficam `visualizador-oab.html` e `oab_dados/todas_questoes.json`: são a página publicada no GitHub Pages.
+
+### Usabilidade do app (2026-12-23)
+
+- **Conferir**: em 1280×800 o texto da questão começava a 619 px do alto; agora a 404. Filtros em uma linha, cabeçalho e barra do
+  PDF compactos, menu só com ícones até 1440 px nessa tela. No celular, setas de anterior e próxima.
+- **Painel**: "Exportar questões" (`/api/exportar`, grava em `data/exportacoes/`) e "Buscar provas novas" (`provas/tarefa.py`: roda o
+  `autopilot` em outro processo, um por vez, com etapa, registro e botão de interromper).
+- **Cadernos** no celular: cartões no lugar da tabela que rolava de lado.
+- Revisão de artigos e Mapa das leis continuam páginas próprias (`revisao_pagina.py`, `lei_pagina.py`).

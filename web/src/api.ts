@@ -249,7 +249,22 @@ async function enviar<T>(rota: string, corpo: object): Promise<T> {
   return dados as T
 }
 
+export type Exportacao = { questoes: number; arquivo: string; caminho: string }
+export type EstadoAtualizacao = { situacao: 'parada' } | {
+  situacao: 'rodando' | 'concluida' | 'falhou' | 'interrompida'
+  etapa: number; etapas: number; nome: string; linhas: string[]; segundos: number; log: string
+}
+
 export const apiConf = {
+  exportar: (o: { juridicas: boolean; preliminares: boolean; ano: number | null }) => enviar<Exportacao>('/api/exportar', o),
+  urlExportado: (arquivo: string) => `/api/exportado?arquivo=${encodeURIComponent(arquivo)}`,
+  atualizacao: async () => {
+    const r = await fetch('/api/atualizacao')
+    if (!r.ok) throw new Error(`erro ${r.status}`)
+    return (await r.json()) as EstadoAtualizacao
+  },
+  iniciarAtualizacao: (anos: string) => enviar<EstadoAtualizacao>('/api/atualizacao/iniciar', { anos }),
+  pararAtualizacao: () => enviar<EstadoAtualizacao>('/api/atualizacao/parar', {}),
   opcoes: () => conf<OpcoesConf>('opcoes'),
   resumo: () => conf<ResumoConf>('resumo'),
   cadernos: (f: Record<string, string | number | undefined>) =>

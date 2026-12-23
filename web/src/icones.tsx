@@ -18,6 +18,8 @@ const CAMINHOS = {
   editar: <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></>,
   lixeira: <><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" /></>,
   desfazer: <><path d="M9 14 4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></>,
+  baixar: <><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14" /></>,
+  atualizar: <><path d="M20 11a8 8 0 0 0-14.3-3.6L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 3.6L20 15M20 20v-5h-5" /></>,
   externo: <><path d="M14 4h6v6M20 4 10 14M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></>,
   esq: <><path d="m15 5-7 7 7 7" /></>,
   dir: <><path d="m9 5 7 7-7 7" /></>,

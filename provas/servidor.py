@@ -10,7 +10,7 @@ import json
 import sqlite3
 import sys
 
-from . import conferencia, correcao, dados_api, lei_mapa, limpeza, pagina, revisao
+from . import conferencia, correcao, dados_api, lei_mapa, limpeza, pagina, revisao, tarefa
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -50,6 +50,8 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
     garantir_tabela(caminho_db)
     hosts = {f"127.0.0.1:{porta}", f"localhost:{porta}"}
 
+    atualizacao = tarefa.Atualizacao(caminho_db.parent)
+
     def abrir():
         con = sqlite3.connect(str(caminho_db), timeout=30)
         con.row_factory = sqlite3.Row            # a camada de correção acessa colunas por nome
@@ -78,6 +80,17 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
         def do_GET(self):
             if not self._host_ok():
                 return self._json({"erro": "host inválido"}, 403)
+            if self.path.split("?")[0] == "/api/atualizacao":
+                antes, estado = atualizacao.fim, atualizacao.estado()
+                if antes is None and atualizacao.fim:
+                    conferencia.invalidar()          # acabou agora: as listas em memória são de antes da coleta
+                return self._json(estado)
+            if self.path.split("?")[0] == "/api/exportado":
+                from urllib.parse import parse_qs, urlparse
+                arq = tarefa.exportado(caminho_db, parse_qs(urlparse(self.path).query).get("arquivo", [""])[0])
+                if arq is None:
+                    return self._json({"erro": "arquivo não encontrado"}, 404)
+                return self._bytes(arq.read_bytes(), "application/x-ndjson; charset=utf-8", "no-store", arq.name)
             if self.path.split("?")[0] == "/api/removidas":
                 con = abrir()
                 try:
@@ -163,10 +176,11 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
             finally:
                 con.close()
 
-        def _bytes(self, corpo, tipo, cache="max-age=3600"):
+        def _bytes(self, corpo, tipo, cache="max-age=3600", baixar=None):
             self.send_response(200)
             self.send_header("Content-Type", tipo)
-            self.send_header("Content-Disposition", "inline")      # abre no navegador, não baixa
+            self.send_header("Content-Disposition",
+                             f'attachment; filename="{baixar}"' if baixar else "inline")      # inline: abre no navegador
             self.send_header("Content-Length", str(len(corpo)))
             self.send_header("Cache-Control", cache)
             self.end_headers()
@@ -193,6 +207,12 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
             except (ValueError, TypeError):
                 return self._json({"erro": "JSON inválido"}, 400)
             rota = self.path.split("?")[0]
+            if rota == "/api/exportar":
+                return self._json(*tarefa.exportar(caminho_db, corpo))
+            if rota == "/api/atualizacao/iniciar":
+                return self._json(*atualizacao.iniciar(str(corpo.get("anos") or "")))
+            if rota == "/api/atualizacao/parar":
+                return self._json(*atualizacao.parar())
             conferencia.invalidar()          # qualquer gravação pode mudar as listas em memória
             if rota.startswith("/api/conf/"):
                 con = abrir()
@@ -265,4 +285,5 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
     except KeyboardInterrupt:
         pass
     finally:
+        atualizacao.parar()
         srv.server_close()

@@ -355,7 +355,8 @@ def _sinais(q, alts, ap, caderno, imagens):
         elif ap.get("gabarito_situacao") == "preliminar":
             add("aviso", "Só há o gabarito preliminar: a resposta ainda pode mudar com os recursos.", "gabarito")
     if caderno:
-        if caderno["gabarito_vinculo"] in ("media", "baixa"):
+        # sem seção escolhida e vínculo médio é prova de cargo único (OAB): não há outro cargo com que confundir
+        if caderno["gabarito_vinculo"] == "baixa" or (caderno["gabarito_vinculo"] == "media" and caderno["gabarito_secao"]):
             add("aviso", f"O gabarito do cargo foi escolhido por semelhança (confiança {caderno['gabarito_vinculo']}): "
                          f"seção \"{caderno['gabarito_secao'] or '?'}\". Confira se é o cargo certo.", "cargo")
         try:

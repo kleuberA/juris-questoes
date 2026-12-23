@@ -1,12 +1,13 @@
 import { type ResumoConf, type Selo, NOMES_MOTIVO, NOMES_ERRO, NOMES_SELO } from './api'
 import type { Estado } from './hooks'
 import { link } from './rota'
+import { AcoesPainel, Andamento, type Atualizacao } from './Tarefas'
 import { comAno, Esqueletos, FaixaErro, fmt, NOMES_BANCA, pct } from './ui'
 
 // Painel — pattern "Dashboard": um olhar para saber quanto falta e por onde continuar. Tudo leva a um recorte filtrado.
-type Props = { resumo: Estado<ResumoConf> & { recarregar: () => void } }
+type Props = { resumo: Estado<ResumoConf> & { recarregar: () => void }; atualizacao: Atualizacao }
 
-export function PainelGeral({ resumo }: Props) {
+export function PainelGeral({ resumo, atualizacao }: Props) {
   const r = resumo.dados
   return (
     <div className="pagina">
@@ -15,7 +16,9 @@ export function PainelGeral({ resumo }: Props) {
           <h1>Painel</h1>
           <p>Quanto da base já foi conferida contra os PDFs e onde ainda há dúvida.</p>
         </div>
+        <AcoesPainel atualizacao={atualizacao} />
       </div>
+      <Andamento atualizacao={atualizacao} />
       {resumo.erro && <FaixaErro aoTentar={resumo.recarregar}>Não consegui carregar o painel: {resumo.erro}. O servidor está rodando (python -m provas app)?</FaixaErro>}
       {!r && !resumo.erro && <Esqueletos n={4} altura={110} />}
       {r && <Conteudo r={r} />}

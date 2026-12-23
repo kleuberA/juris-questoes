@@ -351,7 +351,7 @@ export function Conferir({ params }: { params: Params }) {
               )}
               {itens.length > 0 && (
                 <button className="btn btn-fantasma" style={{ minHeight: 28, padding: '0 8px' }} aria-pressed={lote}
-                  onClick={() => { setLote((v) => !v); setMarcadas(new Set()) }}>{lote ? 'Concluir' : 'Selecionar várias'}</button>
+                  onClick={() => { setLote((v) => !v); setMarcadas(new Set()) }}>{lote ? 'Concluir' : 'Selecionar'}</button>
               )}
             </span>
           </div>
@@ -462,7 +462,7 @@ function Linha({ item, selecionado, aoEscolher, lote, marcada }: { item: ItemLis
           : <span className="ponto" style={{ marginTop: 5, color: item.qa === 'ok' ? 'var(--linha-forte)' : 'var(--aviso)' }} />}
       </span>
       <span style={{ minWidth: 0 }}>
-        <span className="item-cab"><b className="num">Q{item.numero}</b><span className="truncar">{item.concurso_nome}</span></span>
+        <span className="item-cab"><b className="num">Q{item.numero}</b><span className="truncar">{nomeCurto(item.concurso_nome)}</span></span>
         <span className="item-resumo">{item.resumo || '(sem texto)'}</span>
         <span className="item-rod">
           {item.motivos.map((m) => <Chip key={m} tom="aviso">{NOMES_MOTIVO[m] ?? m}</Chip>)}
@@ -511,17 +511,18 @@ function Detalhe(p: {
           <button className="btn btn-fantasma voltar" onClick={p.voltar}><Icone nome="esq" /> Lista</button>
           <Chip>{NOMES_BANCA[ap.banca] ?? ap.banca}</Chip>
           <h2>Questão {ap.numero}{ap.tipo ? ` · prova tipo ${ap.tipo}` : ''}</h2>
-          {q.qa === 'revisar' ? <Chip tom="aviso">Leitor pede revisão</Chip> : <Chip tom="ok">Leitor sem alertas</Chip>}
+          {q.qa === 'revisar' && <Chip tom="aviso">Leitor pede revisão</Chip>}
           {conf?.estado === 'ok' && <Chip tom="ok">Você conferiu</Chip>}
           {conf?.estado === 'erro' && <Chip tom="erro">Erro: {NOMES_ERRO[conf.tipo] ?? conf.tipo}</Chip>}
           {q.corrigida && <Chip tom="acento">Corrigida por você</Chip>}
           {q.removida !== null && <Chip>Removida</Chip>}
-          {p.posicao && <span className="meta" style={{ marginLeft: 'auto' }}>{p.posicao}</span>}
+          <span className="posicao">
+            {p.faixa === 'estreito' && <button className="btn btn-fantasma btn-icone hit" onClick={p.anterior} disabled={!p.anterior} aria-label="Questão anterior"><Icone nome="esq" /></button>}
+            {p.posicao && <span className="meta num">{p.posicao}</span>}
+            {p.faixa === 'estreito' && <button className="btn btn-fantasma btn-icone hit" onClick={p.proxima} disabled={!p.proxima} aria-label="Próxima questão"><Icone nome="dir" /></button>}
+          </span>
         </div>
-        <div className="detalhe-sub">
-          <span className="truncar" style={{ maxWidth: '100%' }}>{comAno(ap.concurso_nome, ap.ano)}</span>
-          <span>{ap.cargo}</span>
-        </div>
+        <div className="detalhe-sub truncar" title={`${ap.concurso_nome} · ${ap.cargo}`}>{comAno(nomeCurto(ap.concurso_nome), ap.ano)} · {ap.cargo}</div>
       </header>
       <div className="acoes" role="toolbar" aria-label="Ações da questão">
         {conf ? (
@@ -535,6 +536,7 @@ function Detalhe(p: {
         <button className="btn" onClick={p.aoCorrigir} title="Corrigir (C)"><Icone nome="editar" tamanho={16} /> <span className="rot-longo">Corrigir</span></button>
         <button className="btn btn-fantasma" title="Remover (X)" onClick={p.aoRemover} disabled={q.removida !== null}><Icone nome="lixeira" tamanho={16} /> <span className="rot-longo">Remover</span></button>
         <span className="sep" />
+        {p.faixa !== 'estreito' && <Zoom rotulo="Texto" valor={p.zoom} aoMudar={p.aoZoom} min={0.8} max={2.4} dica="+  −  0" />}
         <button className="btn btn-fantasma btn-icone nav-q" onClick={p.anterior} disabled={!p.anterior} aria-label="Questão anterior" title="Anterior (K)"><Icone nome="esq" /></button>
         <button className="btn btn-fantasma btn-icone nav-q" onClick={p.proxima} disabled={!p.proxima} aria-label="Próxima questão" title="Próxima (J)"><Icone nome="dir" /></button>
       </div>
@@ -546,7 +548,7 @@ function Detalhe(p: {
       </div>
       <div className="detalhe-corpo">
         <div className="col-texto" data-painel="lido" data-oculto={p.aba !== 'lido'} style={{ '--zoom': p.zoom } as CSSProperties} tabIndex={-1}>
-          <Zoom rotulo="Texto" valor={p.zoom} aoMudar={p.aoZoom} min={0.8} max={2.4} dica="+  −  0" />
+          {p.faixa === 'estreito' && <Zoom rotulo="Texto" valor={p.zoom} aoMudar={p.aoZoom} min={0.8} max={2.4} />}
           <Sinais q={q} />
           <Leitura q={q} />
         </div>
@@ -671,16 +673,16 @@ function Pdf({ q, cad, aoMudarCad, visivel, fonte, aoMudarFonte, zoom, aoZoom }:
           </select>
         )}
         {!gab && loc && pg !== null && (
-          <>
+          <span className="pdf-paginas">
             <button className="btn btn-fantasma btn-icone" onClick={() => irPara(pg - 1)} disabled={pg <= 0} aria-label="Página anterior"><Icone nome="esq" /></button>
-            <span className="num">pág. {pg + 1} de {loc.total}</span>
+            <span className="num" aria-label={`Página ${pg + 1} de ${loc.total}`}>{pg + 1}/{loc.total}</span>
             <button className="btn btn-fantasma btn-icone" onClick={() => irPara(pg + 1)} disabled={pg >= loc.total - 1} aria-label="Próxima página"><Icone nome="dir" /></button>
             {!naPaginaDaQuestao && <button className="btn btn-fantasma" onClick={() => irPara(loc.pagina)}>Voltar à questão</button>}
-          </>
+          </span>
         )}
         <span className="sep" />
         {!gab && <Zoom rotulo="Página" valor={zoom} aoMudar={aoZoom} min={0.6} max={3} />}
-        <a className="btn btn-fantasma" href={apiConf.urlPdf(caderno, (gab ? loc?.pagina : pg) ?? undefined, gab)} target="_blank" rel="noreferrer"><Icone nome="externo" tamanho={16} /> Abrir PDF</a>
+        <a className="btn btn-fantasma btn-icone" href={apiConf.urlPdf(caderno, (gab ? loc?.pagina : pg) ?? undefined, gab)} target="_blank" rel="noreferrer" aria-label="Abrir PDF em outra aba" title="Abrir PDF em outra aba"><Icone nome="externo" tamanho={16} /></a>
       </div>
       {gab && ap.gabarito_secao && <div className="pdf-nota">Seção usada: <b>{ap.gabarito_secao}</b>{ap.gabarito_vinculo && ap.gabarito_vinculo !== 'alta' ? ` · confiança ${ap.gabarito_vinculo}` : ''}</div>}
       {erro ? (

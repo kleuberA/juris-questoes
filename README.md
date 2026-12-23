@@ -11,5 +11,5 @@ python -m provas app                # abre o app
 python -m provas exportar --out data/questoes.jsonl --so-juridicas     # só respostas confirmadas
 ```
 
-`python -m provas --help` lista tudo. Decisões e medições: [ARQUITETURA.md](ARQUITETURA.md) (versão 2.0 na seção 36).
+No app, o Painel também exporta e busca provas novas, sem usar o terminal. `python -m provas --help` lista tudo. Decisões e medições: [ARQUITETURA.md](ARQUITETURA.md) (versão 2.0 na seção 36).
 Fonte nova: [NOVA_FONTE.md](NOVA_FONTE.md).
