@@ -9,6 +9,7 @@
     GET /api/dados/disciplinas?<filtros>       questões por disciplina no recorte
     GET /api/dados/evolucao?<filtros>&norma&artigo   questões por ano (de uma lei ou de um artigo)
     GET /api/dados/questoes?<filtros>&norma&artigo&pagina   questões do recorte (50 por página)
+    GET /api/dados/limpeza?<filtros>&ver&grupos&pagina   questões sem lei nem artigo (limpeza.py)
     GET /api/dados/questao?id                  a questão inteira (a mesma da página de revisão)
 
 <filtros>: banca, anos ("2024,2025"), concurso, cargo (exato), disciplina (exata), norma, revisar=1 (inclui as
@@ -47,13 +48,13 @@ def _filtros_visao(q, com_norma=True, status=True):
     return " AND ".join(onde), args
 
 
-def _escopo(q):
-    """FROM/WHERE das questões do recorte (todas, com ou sem artigo)."""
-    sql = """FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id JOIN concurso k ON k.id = c.concurso_id
+def _escopo(q, removidas=False):
+    """FROM/WHERE das questões do recorte (todas, com ou sem artigo); com `removidas`, só as que saíram do mapa."""
+    sql = f"""FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id JOIN concurso k ON k.id = c.concurso_id
              JOIN cargo g ON g.id = c.cargo_id
              LEFT JOIN questao_disciplina qd ON qd.questao_id = a.questao_id
              LEFT JOIN disciplina d ON d.id = qd.disciplina_id
-             WHERE NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id)
+             WHERE {'' if removidas else 'NOT'} EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id)
                AND NOT EXISTS (SELECT 1 FROM conferencia h WHERE h.questao_id = a.questao_id AND h.estado = 'erro')"""
     args = []
     for campo, coluna in (("banca", "k.banca_id"), ("concurso", "k.id"), ("cargo", EXPR_CARGO),
@@ -226,6 +227,11 @@ def areas_de_interesse(con, q):
     return areas.situacao(con)
 
 
+def limpeza(con, q):
+    from . import limpeza as modulo
+    return modulo.listar(con, q)
+
+
 def evolucao(con, q):
     if q.get("artigo"):
         w, args = _filtros_visao(q)
@@ -237,6 +243,24 @@ def evolucao(con, q):
         visao = "v_mapa_leis"
     return {"anos": [{"ano": r[0], "questoes": r[1]} for r in con.execute(
         f"SELECT ano, COUNT(DISTINCT questao_id) FROM {visao} WHERE {w} GROUP BY 1 ORDER BY 1", args)]}
+
+
+def resumo_das_questoes(con, ids):
+    """Uma linha por questão para as listas do app, na ordem de `ids`."""
+    itens = []
+    for qid in ids:
+        e = con.execute("SELECT enunciado FROM questao WHERE id = ?", (qid,)).fetchone()
+        ap = con.execute(f"""SELECT k.nome, k.banca_id, {EXPR_ANO}, {EXPR_CARGO}, a.numero
+                             FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id JOIN concurso k ON
+                             k.id = c.concurso_id JOIN cargo g ON g.id = c.cargo_id WHERE a.questao_id = ?
+                             ORDER BY 3 DESC LIMIT 1""", (qid,)).fetchone()
+        arts = [{"norma": r[0], "artigo": r[1], "fonte": r[2], "status": r[3]} for r in con.execute(
+            """SELECT norma_id, artigo, fonte, status FROM questao_artigo WHERE questao_id = ?
+               ORDER BY status = 'ok' DESC, confianca DESC LIMIT 4""", (qid,))]
+        itens.append({"id": qid, "resumo": " ".join((e[0] if e else "").split())[:260],
+                      "concurso": ap[0] if ap else None, "banca": ap[1] if ap else None, "ano": ap[2] if ap else None,
+                      "cargo": ap[3] if ap else None, "numero": ap[4] if ap else None, "artigos": arts})
+    return itens
 
 
 def questoes(con, q):
@@ -255,29 +279,17 @@ def questoes(con, q):
     total = con.execute(f"SELECT COUNT(*) FROM ({ids_sql})", args).fetchone()[0]
     ids = [r[0] for r in con.execute(f"{ids_sql} ORDER BY 1 LIMIT ? OFFSET ?",
                                      (*args, POR_PAGINA, (pagina - 1) * POR_PAGINA))]
-    itens = []
-    for qid in ids:
-        e = con.execute("SELECT enunciado FROM questao WHERE id = ?", (qid,)).fetchone()
-        ap = con.execute(f"""SELECT k.nome, k.banca_id, {EXPR_ANO}, {EXPR_CARGO}, a.numero
-                             FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id JOIN concurso k ON
-                             k.id = c.concurso_id JOIN cargo g ON g.id = c.cargo_id WHERE a.questao_id = ?
-                             ORDER BY 3 DESC LIMIT 1""", (qid,)).fetchone()
-        arts = [{"norma": r[0], "artigo": r[1], "fonte": r[2], "status": r[3]} for r in con.execute(
-            """SELECT norma_id, artigo, fonte, status FROM questao_artigo WHERE questao_id = ?
-               ORDER BY status = 'ok' DESC, confianca DESC LIMIT 4""", (qid,))]
-        itens.append({"id": qid, "resumo": " ".join((e[0] if e else "").split())[:260],
-                      "concurso": ap[0] if ap else None, "banca": ap[1] if ap else None, "ano": ap[2] if ap else None,
-                      "cargo": ap[3] if ap else None, "numero": ap[4] if ap else None, "artigos": arts})
-    return {"total": total, "pagina": pagina, "por_pagina": POR_PAGINA, "questoes": itens}
+    return {"total": total, "pagina": pagina, "por_pagina": POR_PAGINA, "questoes": resumo_das_questoes(con, ids)}
 
 
-ROTAS = {"previa_exclusao": previa_exclusao, "areas": areas_de_interesse, "opcoes": lambda con, q: opcoes(con), "provas": provas, "cargos": cargos, "resumo": resumo,
+ROTAS = {"previa_exclusao": previa_exclusao, "areas": areas_de_interesse, "limpeza": limpeza, "opcoes": lambda con, q: opcoes(con), "provas": provas, "cargos": cargos, "resumo": resumo,
          "artigos": artigos, "leis": leis, "disciplinas": disciplinas, "evolucao": evolucao, "questoes": questoes}
 
 
 def api_post(con, rota, corpo):
     """POST /api/dados/disciplina {nome, acao: excluir|restaurar, proteger}: tira (ou devolve) uma disciplina do mapa.
-    POST /api/dados/areas {areas: [ids ou nomes] | null}: define as áreas de interesse (null desliga o filtro)."""
+    POST /api/dados/areas {areas: [ids ou nomes] | null}: define as áreas de interesse (null desliga o filtro).
+    POST /api/dados/limpeza: tira questões sem lei nem artigo (ver limpeza.py)."""
     from . import areas, exclusoes
     if rota == "/api/dados/areas":
         pedidas = corpo.get("areas")
@@ -287,6 +299,9 @@ def api_post(con, rota, corpo):
             return areas.definir(con, pedidas), 200
         except ValueError as exc:
             return {"erro": str(exc)}, 400
+    if rota == "/api/dados/limpeza":
+        from . import limpeza as modulo
+        return modulo.api_post(con, corpo)
     if rota != "/api/dados/disciplina":
         return {"erro": "rota desconhecida"}, 404
     nome = str(corpo.get("nome") or "")

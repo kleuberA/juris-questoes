@@ -8,6 +8,7 @@ Escuta só em 127.0.0.1; os POSTs exigem JSON (o navegador não os envia de outr
 """
 import json
 import sqlite3
+import sys
 
 from . import conferencia, correcao, dados_api, lei_mapa, pagina, revisao
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +35,14 @@ def garantir_tabela(caminho_db):
     conferencia.garantir(con)
     con.commit()
     con.close()
+
+
+class Servidor(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        """O navegador desiste de respostas que não quer mais (trocar de tela, recarregar): não é erro do programa e
+        não vai para o terminal. Qualquer outra falha continua aparecendo."""
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
@@ -244,7 +253,7 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
 
     Handler._corrigir = _corrigir
     ThreadingHTTPServer.allow_reuse_address = True
-    srv = ThreadingHTTPServer(("127.0.0.1", porta), Handler)
+    srv = Servidor(("127.0.0.1", porta), Handler)
     if not bloquear:                      # uso em testes: o chamador faz srv.shutdown()
         import threading
         threading.Thread(target=srv.serve_forever, daemon=True).start()

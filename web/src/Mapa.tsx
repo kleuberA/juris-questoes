@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { api, NOMES_FONTE, type AreaInteresse, type Disciplina, type Filtros, type Previa } from './api'
+import { Limpeza } from './Limpeza'
 import { useAtrasado, useCarregar } from './hooks'
 import { Icone } from './icones'
 import { useRota, type Params } from './rota'
 import { Chip, Confirmar, Esqueletos, FaixaErro, fmt, Lateral, pct, useAviso, Vazio } from './ui'
 
 // Mapa de artigos — pattern "Analytics": filtra o recorte, vê o que mais cai e abre o artigo ou a questão.
-type Aba = 'artigos' | 'leis' | 'disciplinas' | 'questoes'
-const ABAS: [Aba, string][] = [['artigos', 'Artigos mais cobrados'], ['leis', 'Leis'], ['disciplinas', 'Disciplinas'], ['questoes', 'Questões']]
+type Aba = 'artigos' | 'leis' | 'disciplinas' | 'questoes' | 'limpeza'
+const ABAS: [Aba, string][] = [['artigos', 'Artigos mais cobrados'], ['leis', 'Leis'], ['disciplinas', 'Disciplinas'], ['questoes', 'Questões'], ['limpeza', 'Limpeza']]
 type Alvo = { norma: string; artigo?: string; titulo: string; sub: string }
 
 const filtrosDe = (p: Params): Filtros => ({
@@ -101,6 +102,7 @@ export function Mapa() {
           {aba === 'leis' && <Leis filtros={filtros} chave={chave} alvo={alvo} escolher={setAlvo} />}
           {aba === 'disciplinas' && <Disciplinas filtros={filtros} chave={chave} escolher={(d) => f({ disciplina: d, aba: 'artigos' } as never)} aoMudar={() => setVersao((v) => v + 1)} />}
           {aba === 'questoes' && <Questoes filtros={filtros} chave={chave} abrir={setQuestao} />}
+          {aba === 'limpeza' && <Limpeza filtros={filtros} versao={versao} abrir={setQuestao} aoMudar={() => setVersao((v) => v + 1)} />}
         </div>
         {alvo && <DetalheAlvo key={`${alvo.norma}|${alvo.artigo}|${chave}`} filtros={filtros} alvo={alvo} fechar={() => setAlvo(null)} abrirQuestao={setQuestao} />}
       </div>

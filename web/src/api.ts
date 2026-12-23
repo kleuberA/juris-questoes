@@ -89,7 +89,22 @@ export type Areas = { filtro_ligado: boolean; todo_o_direito: boolean; disciplin
 export type Previa = { disciplina: string; questoes: number; de_legislacao: number; ja_removidas: number
   sairiam_protegendo: number; sairiam_todas: number }
 
+export type GrupoLimpeza = 'nao' | 'duvida' | 'juridica'
+export type VerLimpeza = 'candidatas' | 'removidas' | 'mantidas'
+export type ItemLimpeza = QuestaoResumo & { grupo: GrupoLimpeza; disciplina: string | null }
+export type Limpeza = {
+  grupos: Record<GrupoLimpeza, number>; removidas: number; mantidas: number
+  total: number; pagina: number; por_pagina: number; questoes: ItemLimpeza[]
+}
+
 export const api = {
+  limpeza: (f: Filtros, ver: VerLimpeza, grupos: GrupoLimpeza[], pagina: number) =>
+    get<Limpeza>('limpeza', { ...f, ver, grupos: grupos.join(','), pagina }),
+  limpar: (acao: 'remover' | 'restaurar' | 'manter' | 'desfazer_manter', ids: string[]) =>
+    post<{ afetadas: number }>('limpeza', { acao, ids }),
+  /** Remove todas as do filtro; `esperadas` é a contagem vista na tela (o servidor recusa se mudou). */
+  limparTodas: (filtros: Filtros, grupos: GrupoLimpeza[], esperadas: number) =>
+    post<{ afetadas: number; ids: string[] }>('limpeza', { acao: 'remover', filtros, grupos, esperadas }),
   opcoes: () => get<Opcoes>('opcoes'),
   provas: (p: { banca?: string; anos?: string; q?: string; id?: string }) => get<{ provas: Prova[] }>('provas', p),
   cargos: (concurso: string) => get<{ cargos: { cargo: string; cadernos: number; questoes: number }[] }>('cargos', { concurso }),

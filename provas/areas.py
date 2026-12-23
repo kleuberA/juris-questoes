@@ -11,7 +11,7 @@ Quando a questão sai (na dúvida ela FICA, para você revisar):
   - ou a disciplina foi confirmada pelo texto e não é escolhida. Com todo o Direito escolhido, a questão de
     legislação fica mesmo assim (Administração Pública que cobra a Lei 8.112); com áreas específicas ("só penal"),
     ela sai, porque é de outra área.
-Questão que você conferiu como certa nunca sai.
+Questão que você conferiu como certa, ou mandou manter na tela de limpeza, nunca sai.
 """
 import sqlite3
 
@@ -90,6 +90,8 @@ def aplicar(con):
         protege = f"AND NOT {_de_legislacao(con)}" if ids >= JURIDICAS else ""
         conferida = ("AND NOT EXISTS (SELECT 1 FROM conferencia c WHERE c.questao_id = q.id AND c.estado = 'ok')"
                      if _existe(con, "conferencia") else "")
+        if _existe(con, "questao_mantida"):          # "Manter" na tela de limpeza
+            conferida += " AND NOT EXISTS (SELECT 1 FROM questao_mantida m WHERE m.questao_id = q.id)"
         con.execute(
             f"""INSERT OR IGNORE INTO questao_removida (questao_id, motivo)
                 SELECT q.id, ? FROM questao q LEFT JOIN questao_disciplina qd ON qd.questao_id = q.id

@@ -1072,3 +1072,13 @@ discursiva. A mesma correção vale para cadernos antigos: em alguns (HUB 2020, 
 tinham virado as questões 1 a 6, e a última trazia o texto da discursiva. Comparação em 48 cadernos (3.448 questões): só
 mudaram os defeituosos. **Quem já coletou o Cebraspe precisa rodar `buscar cebraspe --ano 2019- --refazer`**: sem o
 `--refazer`, concurso já no banco é pulado. As questões erradas são substituídas, não duplicadas.
+
+## 33. Limpeza: questões sem lei nem artigo (2026-12-23)
+
+Aba **Limpeza** do Mapa (`provas/limpeza.py`, `web/src/Limpeza.tsx`). Lista as questões visíveis sem nenhuma lei, artigo ou
+norma citada (nem sugestão), em três grupos da classificação jurídica: não jurídicas, em dúvida e jurídicas sem lei. O último vem
+desmarcado: nas provas de juiz e cartório da Vunesp são 508 de 920 questões, quase todas de doutrina ou jurisprudência.
+
+- Remover (marcadas ou todas do filtro) grava em `questao_removida` com motivo próprio; restaurar só mexe nesse motivo.
+- "Remover todas" manda a contagem vista na tela; se a lista mudou no meio, o servidor recusa (409).
+- "Manter" (`questao_mantida`) tira da lista e protege do filtro de áreas nas próximas coletas.
