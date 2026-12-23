@@ -746,7 +746,7 @@ Erro evitado no caminho: a 1ª versão do corte do questionário apagava as 80 q
 
 ## 19. Revisão humana dos artigos (2026-11-07)
 
-`python -m provas revisar` abre `http://127.0.0.1:8765/revisao.html`, servida pelo mesmo servidor local do visualizador (`servidor.py`, rotas `/api/revisao/*`; código em `revisao.py` e `revisao_pagina.py`).
+`python -m provas revisar` abre a tela Revisão de artigos do app (`#/revisao`; código em `revisao.py`, rotas `/api/revisao/*`, e `web/src/Revisao.tsx`).
 
 - **Fila** com filtros (situação, status, fonte, lei, banca, ano, disciplina, cargo) e duas ordens: **aleatória** (semente fixa por navegador; é a que mede) e **mais cobrados primeiro**.
 - **Questão:** enunciado, texto de apoio, alternativas com a correta em destaque, citações achadas no texto, página do PDF com a questão destacada.
@@ -832,7 +832,7 @@ A calibração da regra `disciplina` usa só os casos que a regra `votos` ainda 
 
 ## 24. Mapa visual de uma lei (2026-11-11)
 
-`python -m provas lei [--norma cf:1988]` abre `http://127.0.0.1:8765/lei.html`, no mesmo servidor local da revisão. O código está em `lei_mapa.py` (API `/api/lei/*`) e `lei_pagina.py` (HTML).
+`python -m provas lei [--norma cf:1988]` abre a tela Mapa das leis do app (`#/leis`). O código está em `lei_mapa.py` (API `/api/lei/*`) e `web/src/Leis.tsx`.
 
 - **Mapa**: a lei dividida na sua estrutura (título > capítulo > seção, de `norma_dispositivo.secao`). Cada artigo é uma célula pintada pelo número de questões distintas que o cobram, em escala logarítmica de 5 tons.
   - Artigo revogado aparece hachurado.
@@ -841,8 +841,8 @@ A calibração da regra `disciplina` usa só os casos que a regra `votos` ainda 
   - "Fora do texto baixado" agrupa artigos citados que não estão na lei atual.
 - **Números do topo**: questões que cobram a lei (`v_mapa_leis`), quantas têm artigo identificado, artigos cobrados entre todos os da lei e artigos com questão desatualizada. Abaixo vêm os 15 artigos mais cobrados, com a barra de confiáveis e sugestões, e a lista de questões que cobram a lei sem artigo identificado.
 - **Filtros** (calculados no navegador sobre as linhas compactas de `estrutura`): banca, anos, cargo e "incluir sugestões". Por padrão só conta o que é `ok`.
-- **Painel do artigo**: o texto por dispositivo (a redação antiga riscada, com a nota "Redação dada pela...") e a navegação ◀ ▶, também pelas setas do teclado. Mostra ainda o link do Planalto e as questões que cobram o artigo. Cada questão traz banca, ano, cargo e concurso, o enunciado e a alternativa certa, a fonte e o status, o aviso de desatualizada e o link "Abrir na revisão" (`revisao.html?id=...`, que agora abre a questão pedida).
-- A URL guarda a lei e o artigo (`?norma=cf:1988&art=37`), dá para salvar como favorito. A revisão tem o botão "Mapa da lei".
+- **Painel do artigo**: o texto por dispositivo (a redação antiga riscada, com a nota "Redação dada pela...") e a navegação ◀ ▶, também pelas setas do teclado. Mostra ainda o link do Planalto e as questões que cobram o artigo. Cada questão traz banca, ano, cargo e concurso, o enunciado e a alternativa certa, a fonte e o status, o aviso de desatualizada e o link "Abrir na revisão" (`#/revisao?id=...`).
+- A URL guarda a lei e o artigo (`#/leis?norma=cf:1988&art=37`), dá para salvar como favorito.
 
 Medido na cópia do banco: a CF tem 276 artigos, 78 seções, 1.708 questões que a cobram, 419 com artigo e 130 artigos cobrados; a página carrega em menos de 1 s.
 
@@ -1022,7 +1022,7 @@ Conferir = split pane, Cadernos = lista/índice, Mapa = analítico (a tela anter
 - **Fila padrão do Conferir**: leitor = revisar e conferência = pendente. "Está certa" (V) avança; tudo tem desfazer.
 - Correção, remoção e restauração reaproveitam `/api/corrigir`, `/api/remover`, `/api/restaurar`.
 - A página do PDF vem de `/api/localizar` + `/api/pagina` (retângulo destacado). Revisão de artigos e mapa das leis
-  seguem como páginas Python (`/revisao.html`, `/lei.html`), linkadas no menu; não foram portadas.
+  viraram telas do app na versão 2.0 (seção 36).
 - Testes: `tests/test_conferencia.py`.
 
 Conferência humana na exportação (2026-12-13): `exportar` inclui as questões que você marcou como certas (mesmo com
@@ -1196,4 +1196,9 @@ jurídica 40,5 s → 9,3 s; normas 25,3 s → 5,6 s.
 - **Painel**: "Exportar questões" (`/api/exportar`, grava em `data/exportacoes/`) e "Buscar provas novas" (`provas/tarefa.py`: roda o
   `autopilot` em outro processo, um por vez, com etapa, registro e botão de interromper).
 - **Cadernos** no celular: cartões no lugar da tabela que rolava de lado.
-- Revisão de artigos e Mapa das leis continuam páginas próprias (`revisao_pagina.py`, `lei_pagina.py`).
+- **Revisão de artigos e Mapa das leis** agora são telas do app (`Revisao.tsx`, `Leis.tsx`, `imagemMapa.ts`), com as mesmas funções. As
+  páginas Python saíram; `/revisao.html?id=` e `/lei.html?norma=` redirecionam para a tela. `revisar` e `lei` abrem o app já nela e
+  precisam dele compilado; o terminal avisa quando `web/src` é mais novo que `web/dist`.
+- **Fila aleatória**: a posição de cada questão vem de um hash da semente com o id. Antes a lista era embaralhada, e ao sair uma revisada
+  a ordem mudava inteira, então "carregar mais" podia pular ou repetir questões.
+- Só conta como amostra de medição a questão aberta pela fila aleatória, não a aberta por um link.

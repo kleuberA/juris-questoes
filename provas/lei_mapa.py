@@ -1,12 +1,12 @@
 """Mapa visual de uma lei (comando `lei`): a estrutura da lei (títulos, capítulos, seções), cada artigo pintado
 pelo número de questões que o cobram e, ao clicar, o texto do artigo com as questões.
 
-    python -m provas lei                     # abre http://127.0.0.1:8765/lei.html (escolha a lei na página)
+    python -m provas lei                     # abre http://127.0.0.1:8765/#/leis (escolha a lei na tela)
     python -m provas lei --norma cf:1988     # já abre na Constituição
 
 Os dados vêm do mapa (enrich/mapa.py): `v_mapa_artigos` (questão x artigo, com fonte e status) e `v_mapa_leis`
 (questão x lei, inclusive sem artigo). A página filtra no navegador (banca, anos, cargo, só confiáveis), por isso
-`estrutura` manda linhas compactas em vez de contagens prontas. Rotas em servidor.py: /lei.html e /api/lei/*.
+`estrutura` manda linhas compactas em vez de contagens prontas. A tela é web/src/Leis.tsx; rotas /api/lei/*.
 """
 import re
 import sqlite3

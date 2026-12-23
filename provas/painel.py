@@ -304,7 +304,7 @@ tr.clic:hover td { background: var(--accent-soft); }
     <h2>Confiança medida</h2>
     <p class="sub">Cada etapa só marca <span class="tag ok">ok</span> quando a medição passa da meta de 90%. O resto entra como sugestão.
       Para conferir questão por questão (e medir com as suas revisões): <code>python -m provas revisar</code>, que abre
-      <a href="http://127.0.0.1:8765/revisao.html">a página de revisão</a>.</p>
+      <a href="http://127.0.0.1:8765/#/revisao">a revisão de artigos</a>.</p>
     <table id="t-valid"></table>
   </section>
 

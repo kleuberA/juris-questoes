@@ -3,7 +3,7 @@ import { api, NOMES_FONTE, type AreaInteresse, type Disciplina, type Filtros, ty
 import { Limpeza } from './Limpeza'
 import { useAtrasado, useCarregar } from './hooks'
 import { Icone } from './icones'
-import { useRota, type Params } from './rota'
+import { link, useRota, type Params } from './rota'
 import { Chip, Confirmar, Esqueletos, FaixaErro, fmt, Lateral, pct, useAviso, Vazio } from './ui'
 
 // Mapa de artigos — pattern "Analytics": filtra o recorte, vê o que mais cai e abre o artigo ou a questão.
@@ -202,7 +202,7 @@ function DetalheAlvo({ filtros, alvo, fechar, abrirQuestao }: { filtros: Filtros
       <div className="painel-corpo" style={{ display: 'grid', gap: 16 }}>
         {texto?.tem_texto && <div>{texto.secao && <div className="meta" style={{ marginBottom: 4 }}>{texto.secao}</div>}<div className="texto-prova texto-apoio">{texto.texto}</div></div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <a className="btn" href={`/lei.html?norma=${encodeURIComponent(alvo.norma)}`} target="_blank" rel="noreferrer"><Icone nome="externo" tamanho={16} /> Mapa da lei</a>
+          <a className="btn" href={link('leis', { norma: alvo.norma, art: alvo.artigo ?? '' })}><Icone nome="lei" tamanho={16} /> Ver no mapa da lei</a>
           {texto?.url && <a className="btn" href={texto.url} target="_blank" rel="noreferrer"><Icone nome="externo" tamanho={16} /> Planalto</a>}
         </div>
         {evolucao.length > 0 && (
@@ -251,7 +251,7 @@ function JanelaQuestao({ id, fechar }: { id: string; fechar: () => void }) {
               {s.texto && <q>{s.texto}</q>}
             </div>
           ))}
-          <a className="sec" href={`/revisao.html?id=${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">Abrir na revisão de artigos</a>
+          <a className="sec" href={link('revisao', { id })}>Abrir na revisão de artigos</a>
         </>
       )}
     </Lateral>

@@ -128,6 +128,24 @@ def _imprimir_mapa(linhas, por):
               f"{r['concursos']:4} concursos  {r['de']}-{r['ate']}{marca}")
 
 
+def _abrir_app(data, args, tela="", params=None):
+    """Serve o app (web/dist) e abre o navegador na `tela` pedida (rota no hash, ver web/src/rota.ts)."""
+    from urllib.parse import urlencode
+    from .servidor import servir
+    web = Path(__file__).resolve().parent.parent / "web"
+    pronto = web / "dist" / "index.html"
+    if not pronto.exists():
+        print("O app ainda não foi compilado. Rode uma vez:  cd web && npm install && npm run build")
+    elif any(f.stat().st_mtime > pronto.stat().st_mtime for f in (web / "src").rglob("*") if f.is_file()):
+        print("O app mudou desde a última compilação. Para ver as novidades:  cd web && npm install && npm run build")
+    consulta = urlencode({k: v for k, v in (params or {}).items() if v})
+    url = f"http://127.0.0.1:{args.porta}/" + (f"#/{tela}" + (f"?{consulta}" if consulta else "") if tela else "")
+    if not args.sem_abrir:
+        import webbrowser
+        webbrowser.open(url)
+    servir(data / "provas.db", web / "dist", args.porta, aviso=f"App em {url}  (Ctrl+C para parar)")
+
+
 def main(argv=None):
     for fluxo in (sys.stdout, sys.stderr):       # console do Windows (cp1252) quebra com caractere raro
         try:
@@ -426,7 +444,7 @@ def main(argv=None):
                              Cliente(delay=args.delay))
         elif args.cmd == "app":
             import sqlite3
-            from .servidor import garantir_tabela, servir
+            from .servidor import garantir_tabela
             from .enrich.mapa import construir as construir_mapa
             db.con.commit()
             garantir_tabela(data / "provas.db")
@@ -436,17 +454,7 @@ def main(argv=None):
             if sem_mapa:
                 print("mapa de artigos:", construir_mapa(data / "provas.db"))
             db.fechar()
-            dist = Path(__file__).resolve().parent.parent / "web" / "dist"
-            url = f"http://127.0.0.1:{args.porta}/"
-            if not (dist / "index.html").exists():
-                print("O app ainda não foi compilado. Rode uma vez:  cd web && npm install && npm run build")
-                print("(ou, para desenvolver: deixe este servidor rodando e use  cd web && npm run dev)")
-                url += "revisao.html"
-            if not args.sem_abrir:
-                import webbrowser
-                webbrowser.open(url)
-            servir(data / "provas.db", dist if dist.exists() else ".", args.porta,
-                   aviso=f"App em {url}  (Ctrl+C para parar)")
+            _abrir_app(data, args)
             return 0
         elif args.cmd == "auditar":
             from .auditoria import auditar
@@ -486,16 +494,11 @@ def main(argv=None):
             reranker.avaliar(data / "provas.db", gravar=False)
         elif args.cmd == "lei":
             from .enrich.mapa import construir as construir_mapa
-            from .servidor import servir
             db.con.commit()
             print("mapa de artigos:", construir_mapa(data / "provas.db"))
-            url = f"http://127.0.0.1:{args.porta}/lei.html" + (f"?norma={args.norma}" if args.norma else "")
-            print(f"mapa da lei em {url}  (Ctrl+C para sair)")
-            if not args.sem_abrir:
-                import threading
-                import webbrowser
-                threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-            servir(data / "provas.db", ".", args.porta)
+            db.fechar()
+            _abrir_app(data, args, "leis", {"norma": args.norma})
+            return 0
         elif args.cmd == "padronizar-concursos":
             from .bancas import adapter as obter
             from .core.instituicao import derivar
@@ -552,19 +555,13 @@ def main(argv=None):
                 con.close()
         elif args.cmd == "revisar":
             from .enrich.mapa import construir as construir_mapa
-            from .servidor import garantir_tabela, servir
+            from .servidor import garantir_tabela
             db.con.commit()
             garantir_tabela(data / "provas.db")
             print("mapa de artigos:", construir_mapa(data / "provas.db"))
             db.fechar()
-            url = f"http://127.0.0.1:{args.porta}/revisao.html"
-            if args.amostra:            # amostra aleatória (fixa) de uma fonte `ok`, para medir a precisão real
-                url += f"?fonte={args.amostra}&status=ok&ordem=aleatoria&situacao=pendentes"
-            print(f"Revisão em {url}  (Ctrl+C para parar)")
-            if not args.sem_abrir:
-                import webbrowser
-                webbrowser.open(url)
-            servir(data / "provas.db", ".", args.porta)
+            # --amostra: amostra aleatória (fixa) de uma fonte `ok`, para medir a precisão real
+            _abrir_app(data, args, "revisao", {"fonte": args.amostra, "status": "ok"} if args.amostra else {})
             return 0
         elif args.cmd == "painel":
             from .painel import gerar

@@ -141,6 +141,14 @@ class Revisao(unittest.TestCase):
         self.assertEqual(destino.name, "revisoes_backup.json")
         self.assertIn(self.q1, destino.read_text(encoding="utf-8"))
 
+    def test_ordem_aleatoria_nao_muda_quando_a_fila_encolhe(self):
+        antes = [x["id"] for x in revisao.fila(self.con, {"situacao": "pendentes", "semente": "7"})["itens"]]
+        self.assertEqual(len(antes), 2)
+        revisao.decidir(self.con, antes[0], {"sem_artigo": True})
+        self.assertEqual([x["id"] for x in revisao.fila(self.con, {"situacao": "pendentes", "semente": "7"})["itens"]], antes[1:])
+        ordens = {tuple(x["id"] for x in revisao.fila(self.con, {"semente": str(n)})["itens"]) for n in range(12)}
+        self.assertEqual(len(ordens), 2)            # a semente sorteia
+
     def test_normaliza_artigo(self):
         for entrada, saida in (("Art. 5º", "5"), ("art 121-a", "121-A"), ("28-A", "28-A"), ("", "")):
             self.assertEqual(revisao.normalizar_artigo(entrada), saida)
@@ -155,8 +163,9 @@ class Revisao(unittest.TestCase):
         srv = servir(self.db, self.tmp.name, porta, bloquear=False)
         try:
             base = f"http://127.0.0.1:{porta}"
-            html = urllib.request.urlopen(f"{base}/revisao.html").read().decode("utf-8")
-            self.assertIn("Revisão de artigos", html)
+            with urllib.request.urlopen(f"{base}/revisao.html?id={self.q1}") as r:      # favorito antigo leva à tela do app
+                self.assertEqual(r.geturl(), f"{base}/#/revisao?id={self.q1}")
+                self.assertIn("Falta compilar o app", r.read().decode("utf-8"))
             fila = json.loads(urllib.request.urlopen(f"{base}/api/revisao/fila?situacao=pendentes").read())
             self.assertEqual(fila["total"], 2)
             req = urllib.request.Request(f"{base}/api/revisao/decidir", method="POST",

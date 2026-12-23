@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS conferencia (
 """
 
 
+PAGINAS_ANTIGAS = {"/revisao.html": "revisao", "/lei.html": "leis"}
+SEM_APP = """<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><title>App não compilado</title>
+<body style="font:16px/1.6 system-ui;max-width:40rem;margin:4rem auto;padding:0 1rem"><h1>Falta compilar o app</h1>
+<p>Pare este comando (Ctrl+C), rode as linhas abaixo na pasta do projeto e abra de novo:</p>
+<pre>cd web\nnpm install\nnpm run build\ncd ..</pre></body></html>"""
+
+
 def garantir_tabela(caminho_db):
     con = sqlite3.connect(str(caminho_db))
     con.executescript(ESQUEMA)
@@ -123,13 +130,15 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
                                                            caminho_db.parent))
                 finally:
                     con.close()
-            if self.path.split("?")[0] == "/revisao.html":
-                from .revisao_pagina import HTML
-                # sem cache: a página muda com o código, e a versão velha no navegador escondia a nova
-                return self._bytes(HTML.encode("utf-8"), "text/html; charset=utf-8", "no-store")
-            if self.path.split("?")[0] == "/lei.html":
-                from .lei_pagina import HTML as HTML_LEI
-                return self._bytes(HTML_LEI.encode("utf-8"), "text/html; charset=utf-8", "no-store")
+            if self.path.split("?")[0] in PAGINAS_ANTIGAS:       # favoritos das páginas que viraram telas do app
+                destino = "/#/" + PAGINAS_ANTIGAS[self.path.split("?")[0]] + self.path[len(self.path.split("?")[0]):]
+                self.send_response(302)
+                self.send_header("Location", destino)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
+            if self.path.split("?")[0] in ("/", "/index.html") and not (Path(raiz) / "index.html").exists():
+                return self._bytes(SEM_APP.encode("utf-8"), "text/html; charset=utf-8", "no-store")
             if self.path.startswith(("/api/revisao/", "/api/lei/", "/api/dados/")):
                 from urllib.parse import parse_qs, urlparse
                 url = urlparse(self.path)
