@@ -194,6 +194,24 @@ def numeros_de_cargo(chave_doc):
     return citados, excluidos, generico
 
 
+def _partes(t):
+    """{1, 2} de '(P1 E P2) - CARGO 2' ou {1} de 'CONHECIMENTOS BASICOS (PROVA OBJETIVA P1) - CARGO 2'."""
+    return {int(x) for x in re.findall(r"\bP(\d)\b", _norm(t))}
+
+
+def _definitivos_por_partes(p, gabs):
+    """A prova saiu num arquivo só com o preliminar ("PROVA OBJETIVA (P1 E P2) E GABARITO PRELIMINAR - CARGO 2") e o
+    definitivo em um arquivo por parte ("CONHECIMENTOS BÁSICOS (PROVA OBJETIVA P1) - CARGO 2" + "... P2"): SEPLAD-DF
+    2022, PC-PE 2023. Só quando o cargo é o mesmo e cada parte da prova tem exatamente um gabarito."""
+    cargo, partes = numeros_de_cargo(p.capa)[0], _partes(p.capa)
+    if len(cargo) != 1 or not partes:
+        return []
+    meus = [g for g in gabs if g.tipo_doc == "gabarito_def" and _partes(g.rotulo)
+            and numeros_de_cargo(chave(g.rotulo))[0] == cargo and _partes(g.rotulo) <= partes]
+    citadas = [n for g in meus for n in _partes(g.rotulo)]
+    return meus if sorted(citadas) == sorted(partes) else []
+
+
 def _dono(g, p):
     g.donos = getattr(g, "donos", set()) | {(p.cargo, p.capa)}
 
@@ -246,6 +264,9 @@ def documentos_do_evento(evento):
         if par is not None:
             for g in gabs:
                 if chave(g.rotulo) == par:
+                    _dono(g, p)
+            if not any(g.tipo_doc == "gabarito_def" and chave(g.rotulo) == par for g in gabs):
+                for g in _definitivos_por_partes(p, gabs):
                     _dono(g, p)
             continue
         if len(provas) == 1:
@@ -375,6 +396,17 @@ REGEX_ALTERNATIVA = re.compile(r"^\s*([A-E])(?:\s+(.*))?$")
 RECUO_MIN, RECUO_MAX = 8, 26        # recuo da continuação de item/alternativa (≈18 pt); parágrafo de texto é ≈29
 
 
+def _sem_erro_de_digitacao(candidatos):
+    """'Questão 33', 'Questão 344', 'Questão 35' (SEPLAD-DF 2022): o cabeçalho entre a 33 e a 35 é a 34. Sem isto a
+    sequência parava na 33 e o resto da prova se perdia."""
+    numeros = [n for _pos, n in candidatos]
+    for k in range(1, len(numeros) - 1):
+        certo = numeros[k - 1] + 1
+        if numeros[k] != certo and numeros[k + 1] == certo + 1 and certo not in numeros:
+            numeros[k] = certo
+    return [(pos, n) for (pos, _), n in zip(candidatos, numeros)]
+
+
 def _maior_sequencia(candidatos):
     """Dos (posição, número) candidatos a início de item, a maior sequência n, n+1, n+2... na ordem do caderno.
     Separa os números dos itens dos números de linha dos textos (1, 5, 10...) e de números soltos."""
@@ -450,8 +482,8 @@ def ler_caderno_pdf(pdf):
     margens = _margens(linhas)
     formato = _formato(linhas)
     if formato == "multipla":
-        candidatos = [(i, int(REGEX_QUESTAO.match(l[4]).group(1))) for i, l in enumerate(linhas)
-                      if REGEX_QUESTAO.match(l[4])]
+        candidatos = _sem_erro_de_digitacao([(i, int(REGEX_QUESTAO.match(l[4]).group(1)))
+                                             for i, l in enumerate(linhas) if REGEX_QUESTAO.match(l[4])])
     else:
         candidatos = []
         for i, (np, col, x0, _y, texto) in enumerate(linhas):
@@ -459,6 +491,7 @@ def ler_caderno_pdf(pdf):
             if m and abs(x0 - margens[i]) <= TOLERANCIA_MARGEM and 0 < int(m.group(1)) < 400:
                 candidatos.append((i, int(m.group(1))))
     inicios = _maior_sequencia(candidatos)
+    numero_em = dict(candidatos)
     alternativas = _inicios_das_alternativas(linhas, margens, inicios) if formato == "multipla" else {}
 
     questoes, atual, apoio, apoio_aberto, disciplina = [], None, [], False, None
@@ -470,6 +503,18 @@ def ler_caderno_pdf(pdf):
         ("Considerando ..., julgue os itens a seguir."), que passa a ser o apoio dos próximos itens."""
         nonlocal apoio, justificativa
         linhas_j, justificativa = justificativa, None
+        if formato == "multipla" and justificada is not None:
+            justificada["resposta"] = resposta_das_justificativas(
+                [REGEX_JUSTIFICATIVAS_ME.sub("", linhas_j[0]), *linhas_j[1:]], justificada["alternativas"])
+        fins = [k for k, t in enumerate(linhas_j) if FIM_DA_LETRA in t]
+        if fins:            # a banca marca onde a justificativa acaba: o que vem depois é da próxima questão
+            resto = linhas_j[fins[-1] + 1:]
+            if any(REGEX_TITULO_PROVA.match(t) for t in resto):
+                apoio = []                          # outra parte da prova: o texto-base anterior não vale mais
+                resto = [t for t in resto if not REGEX_TITULO_PROVA.match(t)]
+            if resto and not REGEX_LETRA_JUSTIFICADA.match(resto[0]):
+                apoio = resto
+            return
         for k, t in enumerate(linhas_j):
             if re.search(r"(?i)\bjulgue\b|^\s*Texto\s+[A-Z0-9]", t):
                 inicio = k
@@ -503,9 +548,6 @@ def ler_caderno_pdf(pdf):
         elif justificativa is not None and i not in inicios:
             justificativa.append(texto)
         if justificativa is not None and i not in inicios:
-            mc = REGEX_LETRA_CORRETA.search(texto)
-            if mc and justificada is not None and formato == "multipla":
-                justificada["resposta"] = mc.group(1)
             continue
         if i in inicios:
             fechar()
@@ -513,8 +555,7 @@ def ler_caderno_pdf(pdf):
                 fim_da_justificativa()
             apoio_aberto = False
             resto = "" if formato == "multipla" else REGEX_ITEM.match(texto).group(2)
-            atual = {"numero": int(REGEX_QUESTAO.match(texto).group(1)) if formato == "multipla"
-                     else int(REGEX_ITEM.match(texto).group(1)),
+            atual = {"numero": numero_em[i],
                      "texto": [resto], "alts": {}, "letra": None, "apoio": list(apoio), "disciplina": disciplina}
             continue
         if REGEX_TITULO_PROVA.match(texto) or REGEX_INSTRUCAO.search(texto):
@@ -552,8 +593,33 @@ def ler_caderno_pdf(pdf):
             apoio, apoio_aberto = [], True      # novo bloco de apoio: as questões seguintes passam a usá-lo
         apoio.append(texto)
     fechar()
+    if justificativa is not None:
+        fim_da_justificativa()
     questoes.sort(key=lambda q: q["numero"])
+    if formato == "multipla":
+        for q in questoes:
+            if not _usa_o_texto_base(q):
+                q["apoio"] = None
     return formato, questoes
+
+
+REGEX_ROTULO_TEXTO = re.compile(r"(?i)^\s*(?:-+\s*)?(?:texts?|textos?|figuras?|situa[çc][ãa]o hipot[ée]tica)\s+"
+                                r"((?=[\w-]*\d)[\w-]+)")
+REGEX_CITA_TEXTO = re.compile(r"(?i)\b(?:text|figur|gr[áa]fic|tabel|quadr|imag|situa[çc]|par[áa]graf|per[íi]odo|linha|autor|"
+                              r"trecho|voc[áa]bul|palavr|express|frase|ora[çc]|senten|verso|estrof|poe|conto|cr[ôo]nic|narra|"
+                              r"personage|leitura|sentido|sin[ôo]n|preced|anterior|apresentad|mencionad|referid|acima|hipot|"
+                              r"cas[oa]\b|the\b|el\b|los\b|seg[úu]n\b)")
+
+
+def _usa_o_texto_base(q):
+    """O texto-base com código ("Texto CB1A1-I") vale até o próximo, mas a banca o cita nas questões que o usam. Sem
+    isto, as de Direito herdavam o último texto da prova de português ou inglês. Só solta quando nada na questão
+    lembra um texto; na dúvida, ele fica."""
+    m = REGEX_ROTULO_TEXTO.match(q["apoio"] or "")
+    if not m:
+        return True
+    tudo = " ".join([q["enunciado"], *q["alternativas"].values()])
+    return m.group(1).lower() in tudo.lower() or bool(REGEX_CITA_TEXTO.search(tudo))
 
 
 def ler_itens(pdf):
@@ -572,8 +638,34 @@ RESPOSTA_ESCRITA = {"CORRETO": "C", "ERRADO": "E", "ANULADO": "X"}
 REGEX_JUSTIFICATIVA = re.compile(r"(?i)^\s*JUSTIFICATIVA\s*[-–:]\s*(CERT|ERRAD|ANULAD|C\b|E\b)")
 RESPOSTA_JUSTIFICATIVA = {"CERT": "C", "C": "C", "ERRAD": "E", "E": "E", "ANULAD": "X"}
 # múltipla escolha com justificativas (CAESB 2024): "||JUSTIFICATIVAS|| ||A|| - Incorreta. ... ||C|| - Correta. ..."
-REGEX_JUSTIFICATIVAS_ME = re.compile(r"^\s*\|\|\s*JUSTIFICATIVAS?\s*\|\|")
-REGEX_LETRA_CORRETA = re.compile(r"\|\|\s*([A-E])\s*\|\|\s*[-–]\s*Corret")
+# ou só "JUSTIFICATIVAS" sozinho na linha e "A - Errado. ...*/ B - CERTO. ...*/" (SEPLAD-DF 2022)
+REGEX_JUSTIFICATIVAS_ME = re.compile(r"^\s*(?:\|\|\s*JUSTIFICATIVAS?\s*\|\||JUSTIFICATIVAS?\s*$|"
+                                    r"Espa[çc]o\s+livre\s*(?=A\s*[-–]))")      # o título faltou e o rodapé colou
+FIM_DA_LETRA = "*/"
+REGEX_LETRA_JUSTIFICADA = re.compile(r"(?:^|\*/)\s*([A-E])\s*[-–]\s*|\|\|\s*([A-E])\s*\|\|\s*(?:[-–]\s*)?")
+# o veredito vem no começo da justificativa, às vezes depois do tópico do edital ("4 Moeda e crédito._CORRETA.",
+# "2.2Errado, pois ..."); só conta com pontuação logo depois ou em maiúsculas ("CERTO Segundo o art. 190")
+REGEX_VEREDITO = re.compile(r"(?<![^\W\d_])(?:(?i:(incorret[oa]|errad[oa])|(corret[oa]|cert[oa]))(?=\s*[.,:;–-])"
+                            r"|(ERRAD[OA]|INCORRET[OA])\b|(CERT[OA]|CORRET[OA])\b)")
+
+
+def resposta_das_justificativas(linhas, letras):
+    """Letra certa (ou 'X', anulada) segundo as justificativas da banca, alternativa por alternativa. Só responde
+    quando TODAS as alternativas têm veredito e exatamente uma é a certa; na dúvida, None (sem gabarito é melhor
+    que gabarito errado)."""
+    texto = " ".join(linhas)
+    marcas = list(REGEX_LETRA_JUSTIFICADA.finditer(texto))
+    if not marcas:
+        return "X" if re.search(r"(?i)\bquest[ãa]o\s+anulada\b", texto) else None
+    vereditos = {}
+    for m, prox in zip(marcas, [*marcas[1:], None]):
+        v = REGEX_VEREDITO.search(texto[m.end():prox.start() if prox else len(texto)])
+        letra = m.group(1) or m.group(2)
+        if not v or letra in vereditos:
+            return None
+        vereditos[letra] = bool(v.group(2) or v.group(4))
+    certas = [k for k, certo in vereditos.items() if certo]
+    return certas[0] if len(certas) == 1 and set(vereditos) == set(letras) else None
 
 
 def _marca(t):
@@ -629,9 +721,12 @@ def ler_respostas_pdf(pdf):
     import pymupdf
     from ..core.pdf import texto_do_pdf
     texto_completo = texto_do_pdf(pdf)[0]
-    if re.search(r"(?im)^\s*JUSTIFICATIVA\s*[-–:]|\|\|\s*JUSTIFICATIVAS?\s*\|\|", texto_completo):
+    titulos = sum(1 for l in texto_completo.splitlines() if REGEX_JUSTIFICATIVAS_ME.match(l))
+    if titulos or re.search(r"(?im)^\s*JUSTIFICATIVA\s*[-–:]", texto_completo):
         com_justificativa = {q["numero"]: q["resposta"] for q in ler_caderno_pdf(pdf)[1] if q.get("resposta")}
-        if len(com_justificativa) >= 5:
+        # num caderno todo justificado não há outra resposta a procurar: letras e números soltos da própria prova
+        # passariam por gabarito (SEPLAD-DF 2022: 89 "respostas" que concordavam com o definitivo só por acaso)
+        if len(com_justificativa) >= 5 or titulos >= 5:
             return com_justificativa
     por_texto = ler_respostas(texto_completo)
     if len(por_texto) >= 5 and set(por_texto.values()) <= set(RESPOSTA_ESCRITA.values()) and \
@@ -667,6 +762,10 @@ def gabarito_de_respostas(resp):
 class Cebraspe(BancaAdapter):
     id = "cebraspe"
     nome = "Cebraspe"
+
+    def __init__(self):
+        super().__init__()
+        self._justificadas = {}         # url da prova -> {número: resposta} das justificativas impressas nela
 
     def _evento(self, cliente, slug):
         import json
@@ -712,6 +811,7 @@ class Cebraspe(BancaAdapter):
 
     def ler_caderno(self, doc, pdf, pasta_saida):
         _formato, lidas = ler_caderno_pdf(pdf)
+        self._justificadas[doc.url] = {q["numero"]: q["resposta"] for q in lidas if q.get("resposta")}
         questoes = [QuestaoLida(numero=q["numero"], enunciado=q["enunciado"], alternativas=q["alternativas"],
                                 texto_apoio=q["apoio"], disciplina_raw=q["disciplina"])
                     for q in lidas if q["enunciado"]]
@@ -749,5 +849,12 @@ class Cebraspe(BancaAdapter):
                 rotulos.append(g.rotulo)
         if not respostas:
             return None
+        # a prova com justificativas traz a própria resposta: o gabarito de outro caderno concordaria só por acaso
+        proprias = self._justificadas.get(doc.url) or {}
+        comuns = [n for n, r in proprias.items() if r != "X" and respostas.get(n, "X") != "X"]
+        iguais = sum(respostas[n] == proprias[n] for n in comuns)
+        if len(comuns) >= 8 and iguais < 0.8 * len(comuns):
+            return VinculoGabarito(None, rotulo=" + ".join(rotulos)[:300], conflito=True,
+                                   motivo=f"concorda com só {iguais} de {len(comuns)} justificativas da própria prova")
         return VinculoGabarito(gabarito_de_respostas(respostas), rotulo=" + ".join(rotulos)[:300], nota=1.0,
                                margem=1.0, confianca="alta", n_cargos=1)

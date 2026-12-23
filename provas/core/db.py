@@ -609,9 +609,10 @@ class Banco:
                WHERE NOT EXISTS (SELECT 1 FROM aplicacao a WHERE a.questao_id = q.id)
                AND NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = q.id)
                AND NOT EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = q.id)""")]
-        for tabela in ("questao_alias", "alternativa", "imagem", "questao_norma"):
-            self.con.executemany(f"DELETE FROM {tabela} WHERE questao_id=?", [(i,) for i in ids])
-        self.con.executemany("DELETE FROM questao WHERE id=?", [(i,) for i in ids])
+        with self.con:      # grava já: sem isto, a limpeza do último concurso da coleta se perdia ao fechar o banco
+            for tabela in ("questao_alias", "alternativa", "imagem", "questao_norma"):
+                self.con.executemany(f"DELETE FROM {tabela} WHERE questao_id=?", [(i,) for i in ids])
+            self.con.executemany("DELETE FROM questao WHERE id=?", [(i,) for i in ids])
         return len(ids)
 
     def curar_gabaritos(self, concurso_id=None):

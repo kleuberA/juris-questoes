@@ -12,7 +12,7 @@ from .core.http import Cliente
 from .core.models import CARGO_UNICO, Caderno, GabaritoItem, Relatorio
 from .core.normalize import normalizar, slug
 
-VERSAO_EXTRATOR = "v2"      # caderno lido por versão anterior é relido na próxima coleta (ver busca.pendente)
+VERSAO_EXTRATOR = "v3"      # caderno lido por versão anterior é relido na próxima coleta (ver busca.pendente)
 
 
 @dataclass

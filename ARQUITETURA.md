@@ -1202,3 +1202,22 @@ jurídica 40,5 s → 9,3 s; normas 25,3 s → 5,6 s.
 - **Fila aleatória**: a posição de cada questão vem de um hash da semente com o id. Antes a lista era embaralhada, e ao sair uma revisada
   a ordem mudava inteira, então "carregar mais" podia pular ou repetir questões.
 - Só conta como amostra de medição a questão aberta pela fila aleatória, não a aberta por um link.
+
+### Cadernos do Cebraspe com justificativas (2026-12-23)
+
+A SEPLAD-DF 2022 e a PC-PE 2023 saíram num PDF só: prova, gabarito preliminar e a justificativa da banca depois de cada questão.
+
+| Defeito | Efeito | Correção |
+|---|---|---|
+| "JUSTIFICATIVAS" sem as barras `\|\|` não era reconhecido | o texto da banca entrava na última alternativa das 273 questões lidas | `REGEX_JUSTIFICATIVAS_ME`; `*/` marca onde a justificativa acaba |
+| Sem ler a justificativa, letras soltas da prova viravam "gabarito" | respostas erradas nas duas provas (o selo `conferir` impediu a exportação) | `resposta_das_justificativas`: só responde com veredito em todas as alternativas e uma única certa |
+| Definitivo em um arquivo por parte (P1, P2) e a prova num só | ficava o preliminar | `_definitivos_por_partes`: mesmo cargo e cada parte com exatamente um gabarito |
+| "Questão 344" no lugar de 34 | a prova parava na 33 | `_sem_erro_de_digitacao` |
+| Texto-base de português ou inglês herdado pelas questões de Direito | apoio sem relação com a questão (todos os cadernos A–E do Cebraspe) | `_usa_o_texto_base`: solta só o texto com código que a questão não cita |
+| `limpar_orfas` não gravava | a limpeza do último concurso da coleta se perdia | grava na hora |
+
+Trava: gabarito que concorda com menos de 80% das justificativas impressas na própria prova é recusado.
+
+Medido com os PDFs em cache: SEPLAD-DF de 0 para 236 confirmadas (280 questões, 33 anuladas, 11 a conferir); PC-PE de 0 para 199 (220
+questões, 15 anuladas, 6 a conferir). Das 247 respostas da SEPLAD que dá para comparar, a justificativa e o definitivo coincidem em
+241; nas outras 6 vale o definitivo. Nos demais 16 concursos do Cebraspe em cache, só o texto-base mudou. `VERSAO_EXTRATOR` = `v3`.
