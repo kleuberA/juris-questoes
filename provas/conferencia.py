@@ -18,7 +18,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from . import correcao
+from . import correcao, limpeza
 
 POR_PAGINA = 40
 TIPOS_DE_ERRO = ("enunciado", "alternativas", "gabarito", "figura", "cargo", "outro")
@@ -444,6 +444,7 @@ def remover_filtro(con, corpo):
     motivo = str(corpo.get("motivo") or "")[:200]
     if restaurar:
         con.executemany("DELETE FROM questao_removida WHERE questao_id = ?", [(i,) for i in ids])
+        limpeza.marcar_mantidas(con, ids)        # a próxima coleta não tira de novo
     else:
         con.executemany("INSERT OR REPLACE INTO questao_removida (questao_id, motivo) VALUES (?,?)", [(i, motivo) for i in ids])
     con.commit()

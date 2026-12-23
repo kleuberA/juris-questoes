@@ -10,7 +10,7 @@ import json
 import sqlite3
 import sys
 
-from . import conferencia, correcao, dados_api, lei_mapa, pagina, revisao
+from . import conferencia, correcao, dados_api, lei_mapa, limpeza, pagina, revisao
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -228,6 +228,7 @@ def servir(caminho_db, raiz=".", porta=8765, bloquear=True, aviso=None):
                 else:
                     n = con.executemany("DELETE FROM questao_removida WHERE questao_id=?",
                                         [(i,) for i in ids]).rowcount
+                    limpeza.marcar_mantidas(con, ids)        # a próxima coleta não tira de novo
                 con.commit()
                 total = con.execute("SELECT COUNT(*) FROM questao_removida").fetchone()[0]
             finally:

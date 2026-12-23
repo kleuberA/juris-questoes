@@ -76,7 +76,9 @@ def definir(con, nomes):
             raise ValueError("informe ao menos uma área")
         valor = PADRAO if ids == JURIDICAS else ",".join(sorted(ids))
     con.execute("INSERT OR REPLACE INTO area_interesse (id, areas) VALUES (1, ?)", (valor,))
-    return aplicar(con)
+    from . import limpeza
+    limpeza.aplicar(con)         # a remoção automática respeita as áreas escolhidas fora do Direito (e chama `aplicar`)
+    return resumo(con)
 
 
 def aplicar(con):

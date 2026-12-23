@@ -91,16 +91,17 @@ export type Previa = { disciplina: string; questoes: number; de_legislacao: numb
 
 export type GrupoLimpeza = 'nao' | 'duvida' | 'juridica'
 export type VerLimpeza = 'candidatas' | 'removidas' | 'mantidas'
-export type ItemLimpeza = QuestaoResumo & { grupo: GrupoLimpeza; disciplina: string | null }
+export type ItemLimpeza = QuestaoResumo & { grupo: GrupoLimpeza; disciplina: string | null; automatica: boolean }
 export type Limpeza = {
-  grupos: Record<GrupoLimpeza, number>; removidas: number; mantidas: number
+  automatica: boolean; grupos: Record<GrupoLimpeza, number>; removidas: number; mantidas: number
   total: number; pagina: number; por_pagina: number; questoes: ItemLimpeza[]
 }
 
 export const api = {
   limpeza: (f: Filtros, ver: VerLimpeza, grupos: GrupoLimpeza[], pagina: number) =>
     get<Limpeza>('limpeza', { ...f, ver, grupos: grupos.join(','), pagina }),
-  limpar: (acao: 'remover' | 'restaurar' | 'manter' | 'desfazer_manter', ids: string[]) =>
+  limpezaAutomatica: (ligada: boolean) => post<{ afetadas: number; ligada: boolean }>('limpeza', { acao: 'automatica', ligada }),
+  limpar: (acao: 'remover' | 'desfazer_remover' | 'restaurar' | 'manter' | 'desfazer_manter', ids: string[]) =>
     post<{ afetadas: number }>('limpeza', { acao, ids }),
   /** Remove todas as do filtro; `esperadas` é a contagem vista na tela (o servidor recusa se mudou). */
   limparTodas: (filtros: Filtros, grupos: GrupoLimpeza[], esperadas: number) =>

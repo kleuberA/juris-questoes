@@ -111,6 +111,9 @@ CREATE TABLE IF NOT EXISTS conferencia (          -- conferência humana (provas
   conferida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
+# remoções que o sistema refaz sozinho (exclusoes.PREFIXO, areas.MOTIVO, limpeza.MOTIVO_AUTO): não são decisão sobre a questão
+MOTIVOS_AUTOMATICOS = ("disciplina: ", "fora das áreas de interesse", "automática: ")
+MESMA_NO_LUGAR, MESMA_EM_OUTRO = 0.6, 0.9      # fração das palavras em comum (`_herdar_decisao`)
 LIMITE_ALTERNATIVA = 1500     # alternativa maior que isso quase sempre é vazamento de leitura
 
 
@@ -248,6 +251,7 @@ class Banco:
         valores = (data, cad.n_questoes_esperado, cad.url_prova, cad.url_gabarito,
                    cad.gabarito_situacao, cad.pdf_sha256, cad.extrator_versao, cad.gabarito_secao,
                    cad.gabarito_nota, cad.gabarito_vinculo, (cad.capa or "")[:1500] or None)
+        decididas = self._decididas(cad.concurso_id)      # antes de apagar as aplicações antigas
         if achado:
             caderno_id = achado[0]
             self.con.execute(
@@ -377,6 +381,8 @@ class Banco:
                     motivos.add("alternativas")
                 self._melhorar(alvo, enunciado, apoio, alts, mapa, tnorm)
             letras_json = json.dumps([mapa[l] for l in letras])
+            if decididas and not self.con.execute("SELECT 1 FROM aplicacao WHERE questao_id=?", (alvo,)).fetchone():
+                self._herdar_decisao(alvo, enunciado, alts, (cad.url_prova, q.numero), decididas)
 
             if h in vistos:
                 alerta(f"{rotulo}: conteúdo idêntico à questão {vistos[h]} do mesmo caderno")
@@ -462,6 +468,51 @@ class Banco:
             if 0 <= i < len(ordens) and ordens[i] == ordem:
                 return True
         return False
+
+    def _decididas(self, concurso_id):
+        """Questões deste concurso que você removeu ou mandou manter: [(id, motivo ou None, palavras, {(prova, número)})].
+        As remoções automáticas (disciplina, áreas, não jurídica) ficam de fora: são refeitas a cada coleta."""
+        tem = {r[0] for r in self.con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        mantida = ("EXISTS (SELECT 1 FROM questao_mantida m WHERE m.questao_id = q.id)" if "questao_mantida" in tem else "0")
+        saida = {}
+        for r in self.con.execute(
+                f"""SELECT q.id, r.motivo, q.enunciado, k.url_prova, a.numero, {mantida} AS mantida
+                    FROM questao q JOIN aplicacao a ON a.questao_id = q.id JOIN caderno k ON k.id = a.caderno_id
+                    LEFT JOIN questao_removida r ON r.questao_id = q.id
+                    WHERE k.concurso_id = ? AND (r.questao_id IS NOT NULL OR {mantida})""", (concurso_id,)).fetchall():
+            if r["motivo"] is not None and r["motivo"].startswith(MOTIVOS_AUTOMATICOS):
+                continue
+            d = saida.setdefault(r["id"], (r["id"], r["motivo"], self._palavras(r["enunciado"], self._alternativas(r["id"])),
+                                           set()))
+            d[3].add((r["url_prova"], r["numero"]))
+        return list(saida.values())
+
+    @staticmethod
+    def _palavras(enunciado, alternativas):
+        return {p for p in normalizar(" ".join([enunciado, *alternativas])).split() if len(p) > 3}
+
+    def _herdar_decisao(self, qid, enunciado, alts, lugar, decididas):
+        """Um leitor melhor muda o texto e a questão ganha outro id: sem isto, a que você removeu voltaria. A decisão
+        passa para a questão nova se for a mesma: quase todas as palavras da menor estão na maior (uma leitura cortada
+        ou com sobra da vizinha) ou, no mesmo número da mesma prova, a maioria delas."""
+        if any(d[0] == qid for d in decididas):
+            return                                      # é a própria questão: a decisão já está nela
+        novas = self._palavras(enunciado, alts.values())
+        melhor = None
+        for antiga, motivo, palavras, lugares in decididas:
+            menor = min(len(novas), len(palavras))
+            if not menor:
+                continue
+            comum = len(novas & palavras) / menor
+            if comum >= (MESMA_NO_LUGAR if lugar in lugares else MESMA_EM_OUTRO if menor >= 12 else 1.01):
+                if melhor is None or comum > melhor[0]:
+                    melhor = (comum, antiga, motivo)
+        if melhor is None:
+            return
+        if melhor[2] is not None:
+            self.con.execute("INSERT OR REPLACE INTO questao_removida (questao_id, motivo) VALUES (?,?)", (qid, melhor[2]))
+        else:
+            self.con.execute("INSERT OR IGNORE INTO questao_mantida (questao_id) VALUES (?)", (qid,))
 
     def _candidatas(self, concurso_id, caderno_id):
         """Questões já vistas neste concurso (em outros cadernos): alvo da fusão por similaridade."""

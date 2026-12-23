@@ -69,7 +69,7 @@ class TestMapa(unittest.TestCase):
         a, c = self.outras
         con.executemany("INSERT INTO questao_norma_papel VALUES (?,?,?)",
                         [(a, "lei:8112:1990", "enunciado"), (c, "lei:9784:1999", "distrator")])
-        con.execute("INSERT INTO questao_norma_inferida VALUES (?, 'lei:8112:1990', 0.5, 1.0, ?, 'ok', 1, 'votos')", (c, a))
+        con.execute("INSERT INTO questao_norma_inferida VALUES (?, 'lei:8112:1990', 0.5, 1.0, ?, 'ok', 1, 'votos', NULL)", (c, a))
         con.commit()
         con.close()
         construir(self.caminho)

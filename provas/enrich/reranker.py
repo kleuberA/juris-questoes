@@ -213,9 +213,9 @@ def _resolver(a, b):
     return [m[i][n] / m[i][i] if abs(m[i][i]) > 1e-12 else 0.0 for i in range(n)]
 
 
-def ajustar(linhas, l2=1.0, iteracoes=25):
+def ajustar(linhas, l2=1.0, iteracoes=25, nomes=None):
     """[(sinais, 0/1)] -> {'vies', 'pesos'}. Newton com regularização L2 (rápido: 12 sinais)."""
-    nomes = list(SINAIS)
+    nomes = list(nomes or SINAIS)
     d = len(nomes) + 1
     w = [0.0] * d
     xs = [[1.0] + [x[k] for k in nomes] for x, _ in linhas]
@@ -248,7 +248,7 @@ def ajustar(linhas, l2=1.0, iteracoes=25):
 
 
 def prob(x, m):
-    z = m["vies"] + sum(m["pesos"][k] * x[k] for k in SINAIS)
+    z = m["vies"] + sum(v * x[k] for k, v in m["pesos"].items())
     return 1 / (1 + math.exp(-max(min(z, 35), -35)))
 
 
