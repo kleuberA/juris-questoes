@@ -256,8 +256,10 @@ class Banco:
                    cad.gabarito_situacao, cad.pdf_sha256, cad.extrator_versao, cad.gabarito_secao,
                    cad.gabarito_nota, cad.gabarito_vinculo, (cad.capa or "")[:1500] or None)
         decididas = self._decididas(cad.concurso_id)      # antes de apagar as aplicações antigas
+        antes = {}
         if achado:
             caderno_id = achado[0]
+            antes = self._provado(caderno_id)
             self.con.execute(
                 """UPDATE caderno SET data_aplicacao=?, n_questoes_esperado=?, url_prova=?,
                    url_gabarito=?, gabarito_situacao=?, pdf_sha256=?, extrator_versao=?,
@@ -443,7 +445,26 @@ class Banco:
             rel.status = "falha"
         self.con.execute("UPDATE caderno SET qa_status=?, qa_alertas=? WHERE id=?",
                          (rel.status, json.dumps(rel.alertas, ensure_ascii=False), caderno_id))
+        self._derrubar_selos(antes, self._provado(caderno_id))
         return rel
+
+    def _provado(self, caderno_id):
+        """{questão: tudo que o selo de confiança provou sobre ela neste caderno}."""
+        saida = {}
+        for r in self.con.execute(
+                """SELECT a.questao_id, a.numero, a.letra, a.gabarito_status, a.letras_json, q.enunciado, q.alt_correta_ordem,
+                          q.alt_correta_texto, k.gabarito_situacao, k.gabarito_urls, k.url_prova
+                   FROM aplicacao a JOIN questao q ON q.id = a.questao_id JOIN caderno k ON k.id = a.caderno_id
+                   WHERE a.caderno_id = ?""", (caderno_id,)):
+            saida.setdefault(r[0], set()).add(tuple(r)[1:])
+        return saida
+
+    def _derrubar_selos(self, antes, depois):
+        """O selo vale para a resposta que foi provada. Se esta leitura mudou algo, ele sai até o `confianca` rodar de
+        novo: coleta interrompida no meio não pode exportar resposta nova com a prova da antiga."""
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_confianca'").fetchone():
+            mudou = [(q,) for q in antes.keys() | depois.keys() if antes.get(q) != depois.get(q)]
+            self.con.executemany("DELETE FROM questao_confianca WHERE questao_id=?", mudou)
 
     def respostas_conhecidas(self, questoes, url_prova):
         """{número: texto normalizado da alternativa certa} das questões deste caderno que já estão no banco
@@ -764,13 +785,14 @@ class Banco:
         conferidas = {}          # conferência humana (provas/conferencia.py): ok libera a questão, erro a segura
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='conferencia'").fetchone():
             conferidas = {r[0]: r[1] for r in self.con.execute("SELECT questao_id, estado FROM conferencia")}
-        selos = {}
+        selos, selado = {}, False       # `selado`: o banco já passou pelo `confianca`; daí em diante sem selo não sai
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_confianca'").fetchone():
             selos = {r[0]: (r[1], json.loads(r[2])) for r in
                      self.con.execute("SELECT questao_id, selo, motivos FROM questao_confianca")}
+            selado = bool(selos) or self.con.execute("SELECT 1 FROM caderno_conferencia LIMIT 1").fetchone() is not None
         selos_aceitos = {"confirmada", "preliminar"} if incluir_preliminares else {"confirmada"}
         aceitos = {"sim": {"sim"}, "sim+revisar": {"sim", "revisar"}}.get(juridica)
-        if incluir_revisar or selos:
+        if incluir_revisar or selado:
             filtro_q = ""
         elif conferidas:
             filtro_q = "WHERE q.qa_status = 'ok' OR q.id IN (SELECT questao_id FROM conferencia WHERE estado = 'ok')"
@@ -811,9 +833,9 @@ class Banco:
                 if aceitos is not None and nivel not in aceitos:
                     continue
                 selo, motivos_selo = selos.get(q["id"], (None, []))
-                if selos and not incluir_revisar and selo not in selos_aceitos:
+                if selado and not incluir_revisar and selo not in selos_aceitos:
                     continue
-                if not selos and not incluir_revisar and humano != "ok" and any(a["cad_status"] != "ok" for a in aps):
+                if not selado and not incluir_revisar and humano != "ok" and any(a["cad_status"] != "ok" for a in aps):
                     continue
                 if ano and not any(int((a["data_aplicacao"] or "")[:4] or a["ano"] or 0) == ano for a in aps):
                     continue

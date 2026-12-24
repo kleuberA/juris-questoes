@@ -142,6 +142,22 @@ class Selo(unittest.TestCase):
         self.assertEqual(self.db.exportar_jsonl(saida), 0)
         self.assertEqual(self.db.exportar_jsonl(saida, incluir_preliminares=True), len(TEMAS))
 
+    def test_releitura_que_muda_a_resposta_derruba_o_selo(self):
+        # a coleta pode ser interrompida antes da etapa dos selos: a resposta nova não sai com a prova da antiga
+        self.montar()
+        data, db = self.data, self.db
+        cad = Caderno("fgv:x", "http://x/prova.pdf", "0" * 64, "Analista", data_aplicacao=date(2025, 1, 5),
+                      url_gabarito="http://x/gab.pdf", gabarito_situacao="definitivo")
+        reler = lambda certas: db.importar_caderno(cad, questoes(), {i: GabaritoItem(c) for i, c in enumerate(certas, 1)})
+        exportadas = lambda: db.exportar_jsonl(data / "e.jsonl")
+        self.assertEqual(exportadas(), 24)
+        reler(CERTAS)
+        self.assertEqual(exportadas(), 24)                  # nada mudou: o selo continua
+        reler("B" + CERTAS[1:])
+        self.assertEqual(exportadas(), 23)
+        reler("".join("BCDA"["ABCD".index(c)] for c in CERTAS))
+        self.assertEqual(exportadas(), 0)                   # nenhum selo de pé: não volta à regra de antes dos selos
+
     def test_filtros_da_tela(self):
         self.montar(troca={(3, "C"): "D", (3, "D"): "C"}, situacao="preliminar")
         def total(**f):

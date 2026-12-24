@@ -1166,6 +1166,9 @@ Limites: o selo prova que guardamos o que a banca publicou, não que a banca ace
 24 corretas (amostra pequena). Concurso nunca visto pelo código (juiz federal, TRF2 2026): 100 de 100 confirmadas, iguais ao
 gabarito publicado pelo próprio tribunal.
 
+A releitura que muda resposta, texto ou gabarito de uma questão apaga o selo dela na mesma gravação (`Banco._derrubar_selos`). Coleta
+interrompida antes da etapa dos selos não exporta resposta nova com a prova da antiga; rode `confianca` (ou o `autopilot`) para provar.
+
 ### Velocidade
 
 Resultado idêntico linha a linha ao anterior. Banco de teste (13.982 questões), 4 núcleos: disciplina 39,9 s → 10,9 s;

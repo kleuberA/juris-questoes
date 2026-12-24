@@ -1,4 +1,4 @@
-"""Selo de confiança de cada questão (comando `verificar`; roda sozinho depois de cada coleta).
+"""Selo de confiança de cada questão (comando `confianca`; roda sozinho depois de cada coleta).
 
 A coleta lê a prova e o gabarito uma vez. Aqui a resposta guardada é posta à prova por caminhos que não usam o mesmo
 código, e só recebe o selo `confirmada` a questão que passa por todos:
