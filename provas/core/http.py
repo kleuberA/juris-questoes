@@ -19,6 +19,8 @@ USER_AGENT = "Mozilla/5.0 (pesquisa pessoal; coleta de provas e gabaritos)"
 HOSTS_HTTPS = ("oab.org.br", "archive.org")
 CONEXAO = 20                # s para o servidor atender; quem não atende nisso está fora do ar
 INTERVALO_ARQUIVO = 4       # s entre pedidos ao arquivo da web: mais rápido que isso ele passa a recusar conexões
+FORA_DO_AR = 6              # pedidos seguidos sem resposta nenhuma: o site caiu, não adianta insistir em cada página
+PAUSA_SITE = 300            # s sem procurar o site que caiu
 PAUSA_ARQUIVO = 600         # s sem insistir no arquivo da web depois que ele para de responder
 
 
@@ -113,6 +115,7 @@ class Cliente:
         self._trava_robots = threading.Lock()
         self._proxima = {}              # site -> quando pode sair o próximo pedido (relógio monotônico)
         self._lento = {}                # site -> quantas vezes mais devagar, porque ele pediu calma
+        self._mudo = {}                 # site -> (pedidos seguidos sem resposta, até quando não procurar)
         self._robots = {}
         self._ca_completo = None
         self._sessao_sistema = None
@@ -135,9 +138,25 @@ class Cliente:
         self._dormir(max(0, vez - time.monotonic()))
 
     def _mais_devagar(self, url):
-        """O site recusou ou não aguentou: o intervalo dobra (até 16 vezes) até o fim desta coleta."""
+        """O site recusou (429/503) ou não respondeu: o intervalo dobra, até 8 vezes. Volta ao normal com as respostas
+        boas (`_respondeu`): sem isso, meia dúzia de tropeços deixava as centenas de páginas seguintes a 8 s cada."""
         with self._trava:
-            self._lento[site(url)] = min(16, self._lento.get(site(url), 1) * 2)
+            self._lento[site(url)] = min(8, self._lento.get(site(url), 1) * 2)
+
+    def _respondeu(self, url):
+        with self._trava:
+            self._mudo.pop(site(url), None)
+            self._lento[site(url)] = max(1, self._lento.get(site(url), 1) * 0.7)
+
+    def _nao_respondeu(self, url):
+        self._mais_devagar(url)
+        with self._trava:
+            n = self._mudo.get(site(url), (0, 0))[0] + 1
+            self._mudo[site(url)] = (n, time.monotonic() + PAUSA_SITE if n >= FORA_DO_AR else 0)
+
+    def _conferir_no_ar(self, url):
+        if time.monotonic() < self._mudo.get(site(url), (0, 0))[1]:
+            raise requests.ConnectionError(f"{site(url)} parou de responder; deixado para depois: {url}")
 
     def _pedir(self, url, timeout):
         """GET com a verificação do certificado sempre ligada. Se a lista de autoridades do Python não reconhece o
@@ -260,11 +279,14 @@ class Cliente:
             raise Bloqueado(f"robots.txt bloqueia {url}")
         ultimo = None
         for i in range(self.tentativas):
+            self._conferir_no_ar(url)
             if i:
                 self._dormir(self._espera(i - 1, getattr(ultimo, "response", None)))
             self._vez(url)
             try:
                 r = self._pedir(url, (CONEXAO, 60))
+                if r.status_code not in (429, 503):
+                    self._respondeu(url)        # erro de uma página (404, 500) não é o site pedindo calma
                 r.raise_for_status()
                 return r
             except requests.HTTPError as exc:
@@ -272,10 +294,11 @@ class Cliente:
                 codigo = exc.response.status_code if exc.response is not None else 0
                 if 400 <= codigo < 500 and codigo not in (408, 429):
                     raise           # 404/403...: repetir não ajuda, e cada tentativa espera
-                self._mais_devagar(url)
+                if codigo in (429, 503):
+                    self._mais_devagar(url)
             except requests.RequestException as exc:
                 ultimo = exc
-                self._mais_devagar(url)
+                self._nao_respondeu(url)
         raise ultimo
 
     def baixar_pdf(self, url, destino, usar_arquivo=True):

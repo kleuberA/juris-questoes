@@ -9,6 +9,7 @@ isso o resultado é o mesmo da coleta em fila (tests/test_adiantar.py compara os
 - Ler PDF é conta pura: threads não ajudam em Python, processos sim (um por núcleo, menos o que grava o banco).
 """
 import threading
+import time
 from concurrent.futures import CancelledError, Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as Espera
 from concurrent.futures.process import BrokenProcessPool
@@ -20,6 +21,7 @@ from .core.http import site
 from .paralelo import CONTEXTO, ignorar_ctrl_c, nucleos
 
 JANELA = 6
+AVISO = 15              # s esperando sem nada na tela até mostrar o andamento
 
 
 class PaginasGuardadas:
@@ -46,7 +48,8 @@ def _ler_no_processo(banca, doc, caminho, saida):
 
 
 class Adiantador:
-    def __init__(self, cliente, conexoes=4, processos=None):
+    def __init__(self, cliente, conexoes=4, processos=None, log=None):
+        self.log, self.andamento = log, {}      # o que se baixa -> [prontos, total]
         self.cliente, self.conexoes = cliente, max(1, conexoes)
         self.processos = nucleos() if processos is None else processos
         self._sites, self._baixas, self._leituras = {}, {}, {}
@@ -62,22 +65,41 @@ class Adiantador:
         for g in [*self._sites.values(), *([self._grupo] if self._grupo else [])]:
             g.shutdown(wait=tipo is None, cancel_futures=True)
 
-    def na_rede(self, url, f, *args):
+    def na_rede(self, url, f, *args, conta=None):
+        """Futuro de `f(*args)` na fila do site. `conta`: em que linha do andamento entra."""
         s = site(url)
         with self._trava:
             if s not in self._sites:
                 self._sites[s] = ThreadPoolExecutor(1 if s == "archive.org" else self.conexoes, thread_name_prefix=s)
-            return self._sites[s].submit(f, *args)
+            futuro = self._sites[s].submit(f, *args)
+            if conta:
+                self.andamento.setdefault(conta, [0, 0])[1] += 1
+        if conta:
+            futuro.add_done_callback(lambda _: self._contar(conta))
+        return futuro
 
-    @staticmethod
-    def esperar(futuro):
+    def _contar(self, conta):
+        with self._trava:
+            self.andamento[conta][0] += 1
+
+    def _avisar(self):
+        with self._trava:
+            partes = [f"{nome} {a}/{b}" for nome, (a, b) in self.andamento.items() if a < b]
+        if self.log and partes:
+            self.log("  ... " + ", ".join(partes))
+
+    def esperar(self, futuro):
         """O resultado (ou a exceção). Em fatias de 1 s: no Windows, uma espera sem prazo não atende o Ctrl+C."""
+        ultimo = time.monotonic()
         while True:
             try:
                 r = futuro.result(timeout=1)
             except Espera:
                 if futuro.done() and isinstance(futuro.exception(), Espera):
                     raise
+                if time.monotonic() - ultimo >= AVISO:
+                    ultimo = time.monotonic()
+                    self._avisar()
                 continue
             if not isinstance(r, Future):
                 return r
@@ -89,7 +111,7 @@ class Adiantador:
         from .pipeline import destino_pdf
         destino = destino_pdf(pasta, doc.url)
         if destino not in self._baixas:
-            self._baixas[destino] = self.na_rede(doc.url, self._baixar, doc.url, destino)
+            self._baixas[destino] = self.na_rede(doc.url, self._baixar, doc.url, destino, conta="PDFs")
         return self._baixas[destino]
 
     def _baixar(self, url, destino):
@@ -100,7 +122,8 @@ class Adiantador:
                 raise
             erro = exc
         # outra fila: o arquivo da web é lento e não pode segurar os downloads do site da banca
-        return self.na_rede("https://archive.org", lambda: (destino, self.cliente.baixar_do_arquivo(url, destino, erro)))
+        return self.na_rede("https://archive.org", lambda: (destino, self.cliente.baixar_do_arquivo(url, destino, erro)),
+                            conta="PDFs do arquivo da web")
 
     # ---------------------------------------------------------- leitura ---
     def ler_depois(self, adapter, doc, pasta, saida):
