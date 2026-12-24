@@ -1224,3 +1224,14 @@ Trava: gabarito que concorda com menos de 80% das justificativas impressas na pr
 Medido com os PDFs em cache: SEPLAD-DF de 0 para 236 confirmadas (280 questões, 33 anuladas, 11 a conferir); PC-PE de 0 para 199 (220
 questões, 15 anuladas, 6 a conferir). Das 247 respostas da SEPLAD que dá para comparar, a justificativa e o definitivo coincidem em
 241; nas outras 6 vale o definitivo. Nos demais 16 concursos do Cebraspe em cache, só o texto-base mudou. `VERSAO_EXTRATOR` = `v3`.
+
+### Provas que só existem no arquivo da web (2026-12-24)
+
+A FGV tirou do ar provas antigas (`netstorage.fgv.br`); o coletor busca a cópia no web.archive.org.
+
+- O arquivo da web devolve o endereço em `http://`, e a porta 80 não respondia: agora é sempre `https://` (`HOSTS_HTTPS`).
+- Fora do ar, custava minutos por prova (60 s × 3). Agora espera 20 s para conectar e, depois da primeira falha, fica 10 minutos sem
+  procurá-lo (`PAUSA_ARQUIVO`). "Não respondeu" (`ArquivoForaDoAr`) deixou de ser confundido com "não tem cópia".
+- **Cargo que falhava era esquecido**: bastava outro cargo do concurso dar certo para ele contar como completo. `coleta_cargo` guarda como
+  terminou cada tentativa e `busca.faltam_cargos` volta ao concurso quando a falha foi temporária, ou quando a prova publicada não está no
+  banco e nunca foi anotada (coletas de versões anteriores). Falha definitiva (404 sem cópia) só com `--refazer`.

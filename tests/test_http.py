@@ -68,6 +68,25 @@ class Arquivo(unittest.TestCase):
             self.assertTrue(destino.read_bytes().startswith(b"%PDF"))
             self.assertIn("web.archive.org", destino.with_name("a.pdf.arquivado").read_text())
 
+    def test_arquivo_da_web_vai_por_https(self):
+        # regressão: a API devolve http:// e a porta 80 do arquivo da web não respondia (ConnectTimeout em cada prova)
+        pedidos = []
+        with mock.patch.object(self.c, "_pedir", side_effect=lambda u, t: pedidos.append(u) or _resposta(200, b"%PDF")):
+            self.c.get("http://web.archive.org/web/1id_/http://x/a.pdf")
+        self.assertEqual(pedidos[-1], "https://web.archive.org/web/1id_/http://x/a.pdf")
+
+    def test_arquivo_fora_do_ar_e_temporario_e_nao_e_procurado_de_novo_em_seguida(self):
+        from provas.core.http import ArquivoForaDoAr, temporario
+        sumiu = requests.HTTPError(response=_resposta(404))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(self.c, "get", side_effect=sumiu), \
+                mock.patch.object(self.c, "_pedir", side_effect=requests.ConnectTimeout()) as rede:
+            for _ in range(3):
+                with self.assertRaises(ArquivoForaDoAr) as e:
+                    self.c.baixar_pdf("http://x/a.pdf", Path(d) / "a.pdf")
+            self.assertTrue(temporario(e.exception))
+            self.assertEqual(rede.call_count, 2)        # só a primeira prova perguntou (API e índice)
+        self.assertFalse(temporario(sumiu))
+
     def test_baixar_pdf_404_sem_copia_continua_falhando(self):
         erro = requests.HTTPError(response=_resposta(404))
         with tempfile.TemporaryDirectory() as d, mock.patch.object(self.c, "get", side_effect=erro), \

@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlparse
 
 from .bancas.base import BancaAdapter
 from .core.db import Banco
-from .core.http import Cliente
+from .core.http import Cliente, temporario
 from .core.models import CARGO_UNICO, Caderno, GabaritoItem, Relatorio
 from .core.normalize import normalizar, slug
 
@@ -365,9 +365,13 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                 log(f"  [{rel.status:7}] {cargo} tipo {doc.caderno_tipo}: {rel.lidas} questões "
                     f"({rel.novas} novas, {rel.reaproveitadas} já existiam, {rel.fundidas} por similaridade), "
                     f"gabarito {situacao or 'AUSENTE'}{secao}{alerta}")
+            db.anotar_coleta(concurso.id, cargo, fase, "ok")
         except Exception as exc:    # um cargo ruim não derruba o concurso inteiro
+            depois = temporario(exc)
+            db.anotar_coleta(concurso.id, cargo, fase, "temporaria" if depois else "definitiva")
             resultados.append(Resultado(cargo, None, erro=f"{type(exc).__name__}: {exc}"))
-            log(f"  [erro   ] {cargo}: {type(exc).__name__}: {exc}")
+            log(f"  [{'depois ' if depois else 'erro   '}] {cargo}: "
+                + (f"{exc} (a próxima coleta tenta de novo)" if depois else f"{type(exc).__name__}: {exc}"))
 
     if anos and concurso.ano is None:
         concurso.ano = min(anos)

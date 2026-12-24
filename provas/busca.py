@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from .core.http import Cliente
 from .lote import ResumoConcurso, ano_do_concurso, coletar_e_resumir
-from .pipeline import VERSAO_EXTRATOR, Politica
+from .pipeline import VERSAO_EXTRATOR, Politica, selecionar
 
 # um concurso costuma aplicar a prova até ~3 anos depois do ano do slug ('dnit23' -> 2026),
 # e processos seletivos usam o ano de ingresso ('fempar27' faz prova em 2026)
@@ -59,6 +59,17 @@ def pendente(db, concurso_id, ano):
                              or not (r["extrator_versao"] or "").startswith(f"{VERSAO_EXTRATOR}-") for r in linhas)
 
 
+def faltam_cargos(db, concurso_id, docs, politica):
+    """Algum cargo publicado na página não entrou no banco e vale tentar de novo? Sem isto, bastava um cargo dar certo
+    para o concurso contar como completo, e o que falhou por rede nunca mais era tentado. Falha definitiva (o arquivo
+    não existe mais) não conta; cargo sem anotação (coleta de versão anterior) conta se a prova dele não está no banco."""
+    anotado = {(r[0], r[1]): r[2] for r in db.con.execute(
+        "SELECT cargo, fase, situacao FROM coleta_cargo WHERE concurso_id=?", (concurso_id,))}
+    lidas = {r[0] for r in db.con.execute("SELECT url_prova FROM caderno WHERE concurso_id=?", (concurso_id,))}
+    return any(anotado.get(chave) == "temporaria" or (chave not in anotado and not any(d.url in lidas for d in candidatos))
+               for chave, candidatos in selecionar(docs, politica).items())
+
+
 def buscar_ano(adapter, db, data_dir, ano, politica=None, cliente=None, refazer=False,
                so_listar=False, log=print):
     """Descobre e coleta os concursos com prova aplicada em `ano`. Devolve os resumos."""
@@ -94,7 +105,8 @@ def buscar_periodo(adapter, db, data_dir, anos, politica=None, cliente=None, ref
         if situacao in ("sim", "sem_data"):
             log(f"  ({i}/{len(candidatos)}) {ref.slug}: {detalhe}")
             achados.append((ref, detalhe if situacao == "sem_data" else "",
-                            anos_das_provas(docs) & anos or anos))
+                            anos_das_provas(docs) & anos or anos,
+                            not so_listar and faltam_cargos(db, f"{adapter.id}:{ref.slug}", docs, politica)))
         elif situacao == "sem_prova" and ano_do_concurso(ref) in anos:
             # concurso do período cuja prova ainda não saiu: entra no relatório para não sumir em silêncio
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "vazio", detalhe=detalhe))
@@ -102,12 +114,12 @@ def buscar_periodo(adapter, db, data_dir, anos, politica=None, cliente=None, ref
     log(f"[{adapter.id}] {len(achados)} concurso(s) com prova em {periodo}: "
         f"{', '.join(r.slug for r, *_ in achados) or 'nenhum'}")
     if so_listar:
-        return [ResumoConcurso(adapter.id, r.slug, r.nome, "listado", detalhe=d) for r, d, _ in achados] + resumos
+        return [ResumoConcurso(adapter.id, r.slug, r.nome, "listado", detalhe=d) for r, d, *_ in achados] + resumos
 
-    for i, (ref, aviso, anos_ref) in enumerate(achados, 1):
+    for i, (ref, aviso, anos_ref, incompleto) in enumerate(achados, 1):
         cid = f"{adapter.id}:{ref.slug}"
         # sem data na página não dá para saber de que ano são os cadernos: basta um ano resolvido
-        falta = (all if aviso else any)(pendente(db, cid, a) for a in anos_ref)
+        falta = incompleto or (all if aviso else any)(pendente(db, cid, a) for a in anos_ref)
         if not refazer and not falta:
             log(f"\n[{adapter.id}] ({i}/{len(achados)}) {ref.slug}: já no banco, com gabarito definitivo")
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "pulado", detalhe="já coletado"))

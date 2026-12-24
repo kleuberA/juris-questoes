@@ -6,7 +6,7 @@ from pathlib import Path
 from provas.bancas.base import BancaAdapter, ConcursoRef, Documento
 from provas.bancas.fgv import slug_da_url, url_do_slug
 from provas.bancas.oab import Oab
-from provas.busca import buscar_ano, candidato, classificar_concurso, pendente
+from provas.busca import buscar_ano, candidato, classificar_concurso, faltam_cargos, pendente
 from provas.core.db import Banco
 from provas.core.models import Caderno, Concurso
 from provas.pipeline import VERSAO_EXTRATOR, Politica, selecionar
@@ -108,6 +108,21 @@ class TestBuscar(unittest.TestCase):
         self.assertFalse(pendente(self.db, "falsa:a26", 2026))
         self.db.con.execute("UPDATE caderno SET extrator_versao='v1-antigo'")      # lido antes das correções da 2.0
         self.assertTrue(pendente(self.db, "falsa:a26", 2026))
+
+    def test_cargo_que_falhou_por_rede_e_tentado_de_novo(self):
+        import requests
+        from unittest import mock
+        from provas import pipeline
+        docs = [prova("A", date(2026, 5, 1)), prova("B", date(2026, 5, 1))]
+        docs[0].url, docs[1].url = "http://x/a.pdf", "http://x/b.pdf"
+        sumiu = requests.HTTPError("404", response=requests.Response())
+        sumiu.response.status_code = 404
+        for erro, tenta in ((requests.ConnectTimeout("fora do ar"), True), (sumiu, False)):
+            with mock.patch.object(pipeline, "_baixar", side_effect=erro):
+                pipeline.coletar(Falso({"a26": docs}), "a26", self.db, self.tmp.name, cliente=mock.Mock(), log=lambda *_: None)
+            self.assertEqual(faltam_cargos(self.db, "falsa:a26", docs, Politica()), tenta)
+        self.db.con.execute("DELETE FROM coleta_cargo")         # banco de versão anterior, sem anotação
+        self.assertTrue(faltam_cargos(self.db, "falsa:a26", docs, Politica()))
 
 
 if __name__ == "__main__":

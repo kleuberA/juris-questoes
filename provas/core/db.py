@@ -110,6 +110,11 @@ CREATE TABLE IF NOT EXISTS conferencia (          -- conferência humana (provas
   estado TEXT NOT NULL, tipo TEXT NOT NULL DEFAULT '', nota TEXT NOT NULL DEFAULT '',
   conferida_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS coleta_cargo (         -- como terminou a última tentativa de cada cargo (ver busca.faltam_cargos)
+  concurso_id TEXT NOT NULL, cargo TEXT NOT NULL, fase TEXT NOT NULL,
+  situacao TEXT NOT NULL,                         -- ok | temporaria (tentar de novo) | definitiva (404, PDF inválido)
+  PRIMARY KEY (concurso_id, cargo, fase)
+);
 """
 # remoções que o sistema refaz sozinho (exclusoes.PREFIXO, areas.MOTIVO, limpeza.MOTIVO_AUTO): não são decisão sobre a questão
 MOTIVOS_AUTOMATICOS = ("disciplina: ", "fora das áreas de interesse", "automática: ")
@@ -621,6 +626,10 @@ class Banco:
         conjunto |= set(motivos)
         self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
                          (",".join(sorted(conjunto)), "revisar" if conjunto else "ok", qid))
+
+    def anotar_coleta(self, concurso_id, cargo, fase, situacao):
+        with self.con:
+            self.con.execute("INSERT OR REPLACE INTO coleta_cargo VALUES (?,?,?,?)", (concurso_id, cargo, fase, situacao))
 
     def limpar_orfas(self):
         """Apaga questão que nenhum caderno usa mais (leitura antiga que uma recoleta substituiu).
