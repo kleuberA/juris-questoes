@@ -207,7 +207,9 @@ def main(argv=None):
     s.add_argument("--cargo", action="append", default=[], help="filtra por trecho do nome (repetível)")
     s.add_argument("--todos-tipos", action="store_true")
     s.add_argument("--gabarito", choices=["definitivo", "preliminar"], default="definitivo")
-    s.add_argument("--delay", type=float, default=1.5)
+    s.add_argument("--delay", type=float, default=0.5, help="segundos entre pedidos ao mesmo site (aumente se ele recusar)")
+    s.add_argument("--conexoes", type=int, default=4, help="downloads ao mesmo tempo em cada site")
+    s.add_argument("--processos", type=int, default=None, help="PDFs lidos ao mesmo tempo (padrão: núcleos menos um; 0 = nenhum extra)")
 
     sub.add_parser("verificar")
 
@@ -240,7 +242,9 @@ def main(argv=None):
     s.add_argument("--anos", default=anos_padrao(), help="2026, 2024-2026, 2024,2026 ou 2019- (padrão: 2019 até hoje)")
     s.add_argument("--refazer", action="store_true", help="recoleta também concursos já no banco")
     s.add_argument("--sem-leis", action="store_true", help="não baixa texto de lei do Planalto")
-    s.add_argument("--delay", type=float, default=1.5)
+    s.add_argument("--delay", type=float, default=0.5, help="segundos entre pedidos ao mesmo site (aumente se ele recusar)")
+    s.add_argument("--conexoes", type=int, default=4, help="downloads ao mesmo tempo em cada site")
+    s.add_argument("--processos", type=int, default=None, help="PDFs lidos ao mesmo tempo (padrão: núcleos menos um; 0 = nenhum extra)")
 
 
 
@@ -371,12 +375,11 @@ def main(argv=None):
             db.con.commit()
             _enriquecer(data / "provas.db")
         elif args.cmd == "buscar":
-            from .busca import buscar_periodo
+            from .busca import buscar_bancas
             bancas, anos = [obter_adapter(b) for b in args.bancas], parse_anos(args.ano)
             pol = Politica(todos_tipos=args.todos_tipos, cargos=tuple(args.cargo), gabarito=args.gabarito)
-            cliente, resumos = Cliente(delay=args.delay), []
-            for b in bancas:
-                resumos += buscar_periodo(b, db, data, anos, pol, cliente, args.refazer, args.listar)
+            resumos = buscar_bancas(bancas, db, data, anos, pol, Cliente(delay=args.delay), args.refazer, args.listar,
+                                    conexoes=args.conexoes, processos=args.processos)
             imprimir_relatorio(resumos)
             if not args.listar:
                 db.con.commit()
@@ -441,7 +444,7 @@ def main(argv=None):
         elif args.cmd == "autopilot":
             from .autopilot import executar as autopilot
             return autopilot(db, data, args.bancas or sorted(ADAPTERS), parse_anos(args.anos), args.refazer, not args.sem_leis,
-                             Cliente(delay=args.delay))
+                             Cliente(delay=args.delay), args.conexoes, args.processos)
         elif args.cmd == "app":
             import sqlite3
             from .servidor import garantir_tabela

@@ -5,6 +5,7 @@ import os
 import random
 import re
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib import robotparser
@@ -17,6 +18,7 @@ USER_AGENT = "Mozilla/5.0 (pesquisa pessoal; coleta de provas e gabaritos)"
 # O arquivo da web devolve o endereço das cópias em http://, e a porta 80 dele costuma não responder.
 HOSTS_HTTPS = ("oab.org.br", "archive.org")
 CONEXAO = 20                # s para o servidor atender; quem não atende nisso está fora do ar
+INTERVALO_ARQUIVO = 4       # s entre pedidos ao arquivo da web: mais rápido que isso ele passa a recusar conexões
 PAUSA_ARQUIVO = 600         # s sem insistir no arquivo da web depois que ele para de responder
 
 
@@ -25,6 +27,12 @@ def _normalizar_url(url):
     if p.scheme == "http" and any(p.netloc == h or p.netloc.endswith("." + h) for h in HOSTS_HTTPS):
         return url.replace("http://", "https://", 1)
     return url
+
+
+def site(url):
+    """O servidor, para o ritmo dos pedidos. O arquivo da web tem dois endereços e um limite só."""
+    host = urlparse(url).netloc
+    return "archive.org" if host.endswith("archive.org") else host
 
 
 PASTA_CERTS = Path(__file__).with_name("certs")
@@ -73,6 +81,10 @@ def _sessao_do_sistema(modelo):
     return s
 
 
+class Interrompido(RuntimeError):
+    """A pessoa mandou parar."""
+
+
 class Bloqueado(RuntimeError):
     """robots.txt proíbe o acesso."""
 
@@ -96,31 +108,59 @@ class Cliente:
         self.tentativas = tentativas
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": user_agent})
+        self.parar = threading.Event()  # ligado no Ctrl+C: ninguém espera a vez nem tenta de novo
+        self._trava = threading.Lock()
+        self._trava_robots = threading.Lock()
+        self._proxima = {}              # site -> quando pode sair o próximo pedido (relógio monotônico)
+        self._lento = {}                # site -> quantas vezes mais devagar, porque ele pediu calma
         self._robots = {}
         self._ca_completo = None
         self._sessao_sistema = None
         self._arquivo_volta = 0         # até quando não procurar o arquivo da web (relógio monotônico)
         self._modo = {}         # servidor -> lista de autoridades que o reconheceu
 
+    def _dormir(self, segundos):
+        if self.parar.wait(segundos):
+            raise Interrompido("coleta interrompida")
+
+    def _vez(self, url):
+        """Espera a vez de pedir ao site: os pedidos saem com `delay` de intervalo, mesmo com várias conexões."""
+        s = site(url)
+        with self._trava:
+            passo = self.delay * self._lento.get(s, 1)
+            if s == "archive.org" and self.delay:
+                passo = max(passo, INTERVALO_ARQUIVO)
+            vez = max(time.monotonic(), self._proxima.get(s, 0))
+            self._proxima[s] = vez + passo
+        self._dormir(max(0, vez - time.monotonic()))
+
+    def _mais_devagar(self, url):
+        """O site recusou ou não aguentou: o intervalo dobra (até 16 vezes) até o fim desta coleta."""
+        with self._trava:
+            self._lento[site(url)] = min(16, self._lento.get(site(url), 1) * 2)
+
     def _pedir(self, url, timeout):
         """GET com a verificação do certificado sempre ligada. Se a lista de autoridades do Python não reconhece o
         servidor, tenta a lista com os intermediários e depois a do sistema operacional; o que serviu fica
         guardado para os próximos pedidos ao mesmo servidor."""
         host = urlparse(url).netloc
-        modos = [self._modo[host]] if host in self._modo else ["normal", "intermediarios", "sistema"]
+        sabido = self._modo.get(host)
+        modos = [sabido] if sabido else ["normal", "intermediarios", "sistema"]
         erro = None
         for modo in modos:
             try:
                 if modo == "normal":
                     r = self.session.get(url, timeout=timeout)
                 elif modo == "intermediarios":
-                    if self._ca_completo is None:
-                        self._ca_completo = _pacote_completo()
-                        atexit.register(Path(self._ca_completo).unlink, missing_ok=True)
+                    with self._trava:
+                        if self._ca_completo is None:
+                            self._ca_completo = _pacote_completo()
+                            atexit.register(Path(self._ca_completo).unlink, missing_ok=True)
                     r = self.session.get(url, timeout=timeout, verify=self._ca_completo)
                 else:
-                    if self._sessao_sistema is None:
-                        self._sessao_sistema = _sessao_do_sistema(self.session)
+                    with self._trava:
+                        if self._sessao_sistema is None:
+                            self._sessao_sistema = _sessao_do_sistema(self.session)
                     r = self._sessao_sistema.get(url, timeout=timeout)
             except requests.exceptions.SSLError as exc:
                 erro = exc
@@ -135,6 +175,12 @@ class Cliente:
     def permitido(self, url):
         p = urlparse(url)
         raiz = f"{p.scheme}://{p.netloc}"
+        with self._trava_robots:
+            self._ler_robots(raiz)
+        rp = self._robots[raiz]
+        return rp is None or rp.can_fetch(self.user_agent, url)
+
+    def _ler_robots(self, raiz):
         if raiz not in self._robots:
             rp = None  # sem robots.txt legível: segue
             try:
@@ -151,8 +197,6 @@ class Cliente:
             except requests.RequestException:
                 rp = None
             self._robots[raiz] = rp
-        rp = self._robots[raiz]
-        return rp is None or rp.can_fetch(self.user_agent, url)
 
     def _espera(self, tentativa, resposta=None):
         """Recuo exponencial com jitter; respeita Retry-After quando o servidor manda."""
@@ -171,6 +215,7 @@ class Cliente:
         O sufixo `id_` no carimbo de tempo devolve os bytes originais, sem a barra do Wayback."""
         alvo = quote(url, safe="")
         respondeu = False
+        self._vez("https://archive.org")
         try:
             r = self._pedir(f"https://archive.org/wayback/available?url={alvo}", (CONEXAO, 30))
             if r.status_code == 200:
@@ -179,7 +224,7 @@ class Cliente:
                     return re.sub(r"/web/(\d+)/", r"/web/\1id_/", snap["url"], count=1)
         except (requests.RequestException, ValueError):
             pass
-        time.sleep(self.delay)
+        self._vez("https://archive.org")
         try:
             r = self._pedir("https://web.archive.org/cdx/search/cdx?output=json&limit=1&fl=timestamp"
                             f"&filter=statuscode:200&filter=mimetype:application/pdf&url={alvo}", (CONEXAO, 30))
@@ -215,7 +260,9 @@ class Cliente:
             raise Bloqueado(f"robots.txt bloqueia {url}")
         ultimo = None
         for i in range(self.tentativas):
-            time.sleep(self.delay if i == 0 else self._espera(i - 1, getattr(ultimo, "response", None)))
+            if i:
+                self._dormir(self._espera(i - 1, getattr(ultimo, "response", None)))
+            self._vez(url)
             try:
                 r = self._pedir(url, (CONEXAO, 60))
                 r.raise_for_status()
@@ -225,35 +272,46 @@ class Cliente:
                 codigo = exc.response.status_code if exc.response is not None else 0
                 if 400 <= codigo < 500 and codigo not in (408, 429):
                     raise           # 404/403...: repetir não ajuda, e cada tentativa espera
+                self._mais_devagar(url)
             except requests.RequestException as exc:
                 ultimo = exc
+                self._mais_devagar(url)
         raise ultimo
 
     def baixar_pdf(self, url, destino, usar_arquivo=True):
         """Baixa (ou reaproveita) o PDF e devolve o sha256. Valida a assinatura %PDF.
 
-        Se o original der 404/410, tenta o Internet Archive e deixa ao lado do PDF um arquivo
-        `.arquivado` com a URL usada (proveniência: o conteúdo não veio do site da banca)."""
+        Se o original der 404/410, tenta o Internet Archive (`baixar_do_arquivo`)."""
         destino = Path(destino)
         if not (destino.exists() and destino.stat().st_size):
-            origem = None
             try:
-                conteudo = self.get(url).content
+                self._salvar(url, destino, self.get(url).content)
             except requests.HTTPError as exc:
                 codigo = exc.response.status_code if exc.response is not None else 0
-                copia = self._do_arquivo(url) if usar_arquivo and codigo in (404, 410) else None
-                if copia is None:
+                if not usar_arquivo or codigo not in (404, 410):
                     raise
-                conteudo, origem = copia
-            if not conteudo.startswith(b"%PDF"):
-                raise RuntimeError(f"{url} não devolveu um PDF")
-            destino.parent.mkdir(parents=True, exist_ok=True)
-            parcial = destino.with_name(destino.name + ".parcial")
-            parcial.write_bytes(conteudo)           # grava e renomeia: queda no meio não deixa PDF truncado
-            parcial.replace(destino)
-            if origem:
-                destino.with_name(destino.name + ".arquivado").write_text(origem, encoding="utf-8")
+                return self.baixar_do_arquivo(url, destino, exc)
         return sha256_arquivo(destino)
+
+    def baixar_do_arquivo(self, url, destino, erro):
+        """O PDF pela cópia do arquivo da web; sem cópia, levanta `erro` (o 404 do original). Deixa ao lado do PDF um
+        `.arquivado` com a URL usada (proveniência: o conteúdo não veio do site da banca)."""
+        copia = self._do_arquivo(url)
+        if copia is None:
+            raise erro
+        conteudo, origem = copia
+        self._salvar(url, destino, conteudo)
+        destino.with_name(destino.name + ".arquivado").write_text(origem, encoding="utf-8")
+        return sha256_arquivo(destino)
+
+    @staticmethod
+    def _salvar(url, destino, conteudo):
+        if not conteudo.startswith(b"%PDF"):
+            raise RuntimeError(f"{url} não devolveu um PDF")
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        parcial = destino.with_name(destino.name + ".parcial")
+        parcial.write_bytes(conteudo)           # grava e renomeia: queda no meio não deixa PDF truncado
+        parcial.replace(destino)
 
 
 def sha256_arquivo(caminho):

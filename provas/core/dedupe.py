@@ -61,11 +61,17 @@ def mapear_alternativas(novas, guardadas):
     letras = sorted(novas)
     n_novas = {l: normalizar(novas[l]) for l in letras}
     n_guard = [normalizar(t) for t in guardadas]
-    pares = sorted(((SequenceMatcher(None, n_novas[l], g, autojunk=False).ratio(), l, o)
-                    for l in letras for o, g in enumerate(n_guard)
-                    if n_novas[l] and g and numeros(n_novas[l]) == numeros(g)),
-                   reverse=True)
     mapa, usadas = {}, set()
+    # textos idênticos primeiro (semelhança 1, sempre no topo da ordem): quase todas as alternativas acabam aqui, e a
+    # comparação letra a letra, que tomava mais da metade do tempo de gravação, fica só para o resto
+    for l, o in sorted(((l, o) for l in letras for o, g in enumerate(n_guard) if g and n_novas[l] == g), reverse=True):
+        if l not in mapa and o not in usadas:
+            mapa[l] = o
+            usadas.add(o)
+    pares = sorted(((SequenceMatcher(None, n_novas[l], g, autojunk=False).ratio(), l, o)
+                    for l in letras if l not in mapa for o, g in enumerate(n_guard)
+                    if o not in usadas and n_novas[l] and g and numeros(n_novas[l]) == numeros(g)),
+                   reverse=True)
     for score, l, o in pares:
         if l not in mapa and o not in usadas and score >= 0.7:
             mapa[l] = o

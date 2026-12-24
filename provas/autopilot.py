@@ -20,8 +20,8 @@ def _etapa(nome):
     print(f"\n{'=' * 70}\n{nome}\n{'=' * 70}")
 
 
-def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None):
-    from .busca import buscar_periodo
+def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None, conexoes=4, processos=None):
+    from .busca import buscar_bancas
     from .cli import _enriquecer, conferir_confianca, _imprimir_mapa, _inferir_e_aprender
     from .enrich.leis import coletar as coletar_leis
     from .enrich.mapa import ranking
@@ -30,14 +30,9 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None)
 
     caminho = data / "provas.db"
     _etapa(f"1. coleta: {', '.join(bancas)} | anos {min(anos)}-{max(anos)}")
-    resumos = []
-    for b in bancas:
-        banca = obter_adapter(b)
-        try:
-            resumos += buscar_periodo(banca, db, data, anos, Politica(), cliente, refazer, False)
-        except Exception as exc:    # uma banca fora do ar não impede as outras nem o enriquecimento
-            print(f"[{b}] coleta interrompida: {type(exc).__name__}: {exc}")
-        db.con.commit()
+    resumos = buscar_bancas([obter_adapter(b) for b in bancas], db, data, anos, Politica(), cliente, refazer,
+                            conexoes=conexoes, processos=processos)
+    db.con.commit()
     imprimir_relatorio(resumos)
 
     _etapa("2. enriquecimento: disciplina, jurídica, normas, artigos, mapa")
