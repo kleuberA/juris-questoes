@@ -136,6 +136,39 @@ class TestRede(unittest.TestCase):
         c._mais_devagar("https://a/1")
         self.assertEqual((c._lento["a"], c._lento.get("b")), (2, None))
 
+    def test_pagina_quebrada_nao_freia_o_site_e_o_freio_solta(self):
+        # regressão: a Cebraspe tem 492 páginas e algumas dão sempre erro 500; cada uma dobrava a espera de todas as
+        # outras, para sempre, e o autopilot ficou horas em "abrindo as páginas"
+        c, r = Cliente(delay=0), lambda s: mock.Mock(status_code=s, headers={}, raise_for_status=lambda: None)
+        ruim = requests.Response()
+        ruim.status_code = 500
+        c._robots["https://a"] = None
+        with mock.patch.object(c, "_pedir", return_value=ruim), self.assertRaises(requests.HTTPError):
+            c.get("https://a/quebrada")
+        self.assertEqual(c._lento["a"], 1)
+        for _ in range(9):
+            c._mais_devagar("https://a/1")
+        self.assertEqual(c._lento["a"], 8)
+        with mock.patch.object(c, "_pedir", return_value=r(200)):
+            for _ in range(6):
+                c.get("https://a/boa")
+        self.assertEqual(c._lento["a"], 1)
+
+    def test_site_que_caiu_nao_e_procurado_pagina_por_pagina(self):
+        c = Cliente(delay=0)
+        c._robots["https://a"] = None
+        with mock.patch.object(c, "_pedir", side_effect=requests.ConnectTimeout()) as rede:
+            for i in range(50):
+                with self.assertRaises(requests.ConnectionError):
+                    c.get(f"https://a/{i}")
+        self.assertEqual(rede.call_count, 6)
+
+    def test_espera_longa_mostra_o_andamento(self):
+        linhas = []
+        with Adiantador(ClienteFalso(), log=linhas.append) as adi, mock.patch("provas.adiantar.AVISO", 0):
+            adi.esperar(adi.na_rede("https://a", time.sleep, 1.3, conta="páginas a"))
+        self.assertEqual(linhas, ["  ... páginas a 0/1"])
+
     def test_ctrl_c_solta_quem_espera_a_vez(self):
         c = Cliente(delay=60)
         c._vez("https://a/1")

@@ -1244,7 +1244,9 @@ Com 271 concursos só da FGV, o `autopilot` passava de 5 horas: um pedido por ve
   (núcleos menos um, no máximo 8). O banco recebe os cadernos na mesma ordem da fila, então o resultado é o mesmo. Conferido contra a versão
   anterior: 9 concursos, 110 cadernos, 4 bancas, todas as tabelas e imagens idênticas.
 - **Ritmo por site** (`Cliente._vez`): os pedidos a um site saem com 0,5 s de intervalo (`--delay`), seja qual for o número de conexões. Se
-  ele recusar ou falhar, o intervalo dobra (até 16x). O arquivo da web tem fila própria: uma conexão, 4 s.
+  ele recusar (429/503) ou não responder, o intervalo dobra (até 8x) e volta ao normal com as respostas boas. Erro de uma página (404, 500)
+  não conta: a Cebraspe tem 492 páginas, algumas sempre em erro 500, e contá-las deixou o autopilot horas parado na abertura. Seis pedidos
+  seguidos sem resposta: o site caiu, e fica 5 minutos sem ser procurado. Espera longa mostra o andamento a cada 15 s. O arquivo da web tem fila própria: uma conexão, 4 s.
 - **Falha guardada**: um PDF que não veio é pedido uma vez por concurso, não uma vez por cargo.
 - **Contas**: alternativas idênticas não passam pela comparação letra a letra; o BM25 por lei só visita artigos que têm a palavra; lei
   provável e questões parecidas usam até 4 processos (`provas/paralelo.py`) a partir de 3.000 questões.

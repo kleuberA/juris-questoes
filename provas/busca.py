@@ -92,7 +92,7 @@ def buscar_bancas(adapters, db, data_dir, anos, politica=None, cliente=None, ref
                   log=print, conexoes=4, processos=None):
     """`buscar_periodo` de várias bancas com o trabalho adiantado em paralelo (provas/adiantar.py). Mesmo resultado."""
     cliente = cliente or Cliente()
-    with Adiantador(cliente, conexoes, processos) as adi:
+    with Adiantador(cliente, conexoes, processos, log) as adi:
         bancas = [(a, adi.na_rede(f"//lista-{a.id}", descobrir, a, cliente, _conjunto(anos), adi)) for a in adapters]
         return coletar_achados((_esperar_banca(adi, a, f, log) for a, f in bancas), db, data_dir, anos, politica,
                                cliente, refazer, so_listar, log, adi)
@@ -121,7 +121,7 @@ def descobrir(adapter, cliente, anos, adiantador=None):
             return ref, exc, paginas
     if adiantador is None:
         return adapter, refs, [abrir(r) for r in candidatos]
-    return adapter, refs, [f.result() for f in [adiantador.na_rede(r.url, abrir, r) for r in candidatos]]
+    return adapter, refs, [f.result() for f in [adiantador.na_rede(r.url, abrir, r, conta=f"páginas {adapter.id}") for r in candidatos]]
 
 
 def coletar_achados(descobertas, db, data_dir, anos, politica=None, cliente=None, refazer=False, so_listar=False,
