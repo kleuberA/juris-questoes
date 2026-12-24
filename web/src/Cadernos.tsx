@@ -48,7 +48,7 @@ export function Cadernos({ params }: { params: Params }) {
       {lista.erro && <FaixaErro aoTentar={lista.recarregar}>Não consegui carregar os cadernos: {lista.erro}</FaixaErro>}
       <div className="moldura">
         <div className="moldura-rolagem">
-          <table className="tabela">
+          <table className="tabela tabela-cartoes">
             <thead><tr>
               <th scope="col">Concurso e cargo</th><th scope="col">Banca</th><th scope="col">Leitura</th>
               <th scope="col" className="dir">Questões</th><th scope="col" className="dir">Sem gabarito</th><th scope="col">Vínculo do gabarito</th>
@@ -58,11 +58,11 @@ export function Cadernos({ params }: { params: Params }) {
               {d?.cadernos.map((c) => (
                 <tr key={c.id} tabIndex={0} onClick={() => setAberto(c)} onKeyDown={(e) => { if (e.key === 'Enter') setAberto(c) }}>
                   <td><div className="celula-dupla"><b>{comAno(c.concurso_nome, c.ano)}</b><span>{c.cargo}{c.tipo ? ` · tipo ${c.tipo}` : ''}</span></div></td>
-                  <td>{NOMES_BANCA[c.banca] ?? c.banca}</td>
-                  <td><Chip tom={STATUS[c.status]?.tom}>{STATUS[c.status]?.rotulo ?? c.status}</Chip>{c.alertas.length > 0 && <span className="meta"> {c.alertas.length} alerta{c.alertas.length > 1 ? 's' : ''}</span>}</td>
-                  <td className="dir">{fmt(c.lidas)}{c.esperado ? <span className="meta"> / {fmt(c.esperado)}</span> : null}</td>
-                  <td className="dir">{c.sem_gabarito ? <Chip tom="erro">{fmt(c.sem_gabarito)}</Chip> : '–'}</td>
-                  <td>{c.vinculo ? <Chip tom={c.vinculo === 'alta' ? 'ok' : 'aviso'}>{c.vinculo}</Chip> : '–'}</td>
+                  <td data-rot="Banca">{NOMES_BANCA[c.banca] ?? c.banca}</td>
+                  <td data-rot="Leitura"><Chip tom={STATUS[c.status]?.tom}>{STATUS[c.status]?.rotulo ?? c.status}</Chip>{c.alertas.length > 0 && <span className="meta"> {c.alertas.length} alerta{c.alertas.length > 1 ? 's' : ''}</span>}</td>
+                  <td className="dir" data-rot="Questões">{fmt(c.lidas)}{c.esperado ? <span className="meta"> / {fmt(c.esperado)}</span> : null}</td>
+                  <td className="dir" data-rot="Sem gabarito">{c.sem_gabarito ? <Chip tom="erro">{fmt(c.sem_gabarito)}</Chip> : '–'}</td>
+                  <td data-rot="Vínculo">{c.vinculo ? <Chip tom={c.vinculo === 'alta' ? 'ok' : 'aviso'}>{c.vinculo}</Chip> : '–'}</td>
                 </tr>
               ))}
             </tbody>

@@ -22,8 +22,10 @@ import sqlite3
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
+from ..core.normalize import _SemMarcas
 from .normas import REGEX_ARTIGO, mencoes_de_normas
 
 VERSAO = 1
@@ -57,8 +59,11 @@ considerando caso situação hipotética respeito analise certo errado julgue it
 subsequentes próximos""".split()
 
 
+_ACENTOS = _SemMarcas(lambda c: unicodedata.category(c) == "Mn")
+
+
 def _sem_acento(s):
-    return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")
+    return unicodedata.normalize("NFD", s.lower()).translate(_ACENTOS)
 
 
 VAZIAS = {_sem_acento(w) for w in _VAZIAS}
@@ -73,6 +78,7 @@ def trincas(ws):
     return {tuple(ws[i:i + 3]) for i in range(len(ws) - 2)}
 
 
+@lru_cache(maxsize=100_000)       # as etapas de lei e de artigo perguntam a mesma questão várias vezes
 def esconder_citacoes(texto):
     """Apaga "art. 5º" e os nomes de normas (para avaliar sem dar a resposta ao método)."""
     t = REGEX_ARTIGO.sub(" ", texto or "")

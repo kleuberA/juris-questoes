@@ -6,8 +6,6 @@ from pathlib import Path
 from provas.core import dedupe
 from provas.core.db import Banco
 from provas.core.models import Caderno, Concurso, GabaritoItem, QuestaoLida
-from provas.legado import semear_cache
-from provas.pipeline import destino_pdf
 
 ENUN = ("Em 2019 a empresa Alfa celebrou contrato de prestação de serviços com a empresa Beta, "
         "prevendo multa de dez por cento sobre o valor total em caso de rescisão imotivada. "
@@ -162,28 +160,6 @@ class TestMigracao(unittest.TestCase):
             self.assertEqual(novo.con.execute("SELECT COUNT(*) FROM questao_alias").fetchone()[0], 1)
             novo.fechar()
 
-
-class TestLegado(unittest.TestCase):
-    def test_semeia_cache_com_o_mesmo_nome_do_pipeline(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            raiz, data = Path(tmp) / "proj", Path(tmp) / "data"
-            pasta = raiz / "fgv_dados" / "abc23_tipo_1"
-            pasta.mkdir(parents=True)
-            (pasta / "prova.pdf").write_bytes(b"%PDF-p")
-            (pasta / "edital.pdf").write_bytes(b"%PDF-e")
-            meta = {"prova_objetiva": {"url_oficial": "http://h/a/prova-tipo-1.pdf"},
-                    "gabarito_definitivo": {"url_oficial": "http://h/a/edital-gab.pdf"}}
-            (raiz / "fgv_dados" / "abc23_tipo_1_links.json").write_text(json.dumps(meta), encoding="utf-8")
-            oab = raiz / "oab_dados" / "99_Exame"
-            (oab / "pdfs").mkdir(parents=True)
-            (oab / "pdfs" / "x.pdf").write_bytes(b"%PDF-o")
-            (oab / "indice.json").write_text(json.dumps([{"url": "http://o/c.pdf", "arquivo": "x.pdf"}]),
-                                             encoding="utf-8")
-            achados = semear_cache(raiz, data)
-            self.assertEqual(sorted(achados), [("fgv", "abc23", 2), ("oab", "99", 1)])
-            self.assertEqual(destino_pdf(data / "raw/fgv/abc23/pdfs", "http://h/a/prova-tipo-1.pdf").read_bytes(), b"%PDF-p")
-            self.assertEqual(destino_pdf(data / "raw/fgv/abc23/pdfs", "http://h/a/edital-gab.pdf").read_bytes(), b"%PDF-e")
-            self.assertEqual(semear_cache(raiz, data)[0][2], 0)     # segunda vez: nada a copiar
 
 
 if __name__ == "__main__":

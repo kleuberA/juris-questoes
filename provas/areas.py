@@ -4,7 +4,7 @@ A coleta traz a prova inteira (português, medicina, informática...). Este filt
 das áreas escolhidas e é reaplicado a cada coleta. Padrão: todo o Direito e a legislação.
 
 Nada é apagado: a questão vai para `questao_removida` com o motivo "fora das áreas de interesse" (o mesmo mecanismo
-de remover no visualizador), some do app, do mapa, da revisão e do `exportar`, e volta se você mudar as áreas.
+de remover no app), some do app, do mapa, da revisão e do `exportar`, e volta se você mudar as áreas.
 
 Quando a questão sai (na dúvida ela FICA, para você revisar):
   - a classificação jurídica diz "nao" (só diz isso com evidência de outro assunto) e a disciplina não é escolhida;

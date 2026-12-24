@@ -1,43 +1,11 @@
-#!/usr/bin/env python3
-"""Extrai as questões de UMA prova objetiva da FGV, cruza com o gabarito e
-identifica quais tratam de leis (qual lei, quais artigos, qual disciplina).
-
-Entrada: fgv_dados/<concurso>_tipo_<N>_links.json (gerado por scrape_fgv.py)
-         fgv_dados/<concurso>_tipo_<N>_respostas.json (opcional; se não existir,
-         o gabarito é lido do PDF do gabarito definitivo)
-Saída:   fgv_dados/<concurso>_tipo_<N>/questoes.json  (SÓ as questões de lei; as
-         demais aparecem apenas em "descartadas", sem texto)
-         fgv_dados/<concurso>_tipo_<N>/imagens/*.png  (figuras só das questões mantidas)
-
-Imagens: cada questão lista as suas em "imagens"; no texto, o ponto da figura
-é marcado com "[[IMG:arquivo]]".
-
-Classificação (100% determinística, sem IA), em camadas de evidência:
-  1. disciplina lida do cabeçalho da prova ("Língua Portuguesa", "Direito Penal"...)
-  2. normas citadas no texto da própria questão (por número ou por nome/sigla)
-  3. artigos, súmulas e expressões de lei ("nos termos da lei", "caput"...)
-  4. vocabulário por área do direito (só decide quando 1 e 2 não decidem)
-
-Uso:
-    python scrape_fgv_questoes.py
-    python scrape_fgv_questoes.py --concurso pmespcabo22 --tipo 1
-"""
-import argparse
-import json
+"""Lê o PDF de uma prova da FGV: questões, alternativas, textos de apoio e figuras; e reconhece normas, artigos,
+súmulas e vocabulário de lei no texto (reuso em enrich/). Usado por bancas/fgv.py, bancas/oficiais.py e core/leitor.py."""
 import re
-import shutil
-import sys
-import time
-import unicodedata
-from collections import Counter
-from pathlib import Path
 
 import pymupdf
 
 from provas.core import ocr
-import requests
 
-USER_AGENT = "Mozilla/5.0 (pesquisa pessoal; localizador de provas FGV)"
 # aceita anotação solta depois do número ("34 (reescrever opções)"), mas não o marcador "(A)"
 REGEX_NUMERO = re.compile(r"^\s*(\d{1,3})\s*(?:\((?![A-Ea-e]\))[^)]{1,40}\))?\s*$")
 REGEX_ALTERNATIVA = re.compile(r"^\s*\(([A-E])\)\s*(.*)$")
@@ -60,63 +28,6 @@ NUMEROS_POR_EXTENSO = {"uma": 1, "duas": 2, "dois": 2, "três": 3, "tres": 3, "q
                        "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10,
                        "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
                        "nine": 9, "ten": 10}
-
-
-# ------------------------------------------------------------- download -----
-def baixar(url, destino):
-    if destino.exists() and destino.stat().st_size:
-        return
-    time.sleep(1)
-    r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=60)
-    r.raise_for_status()
-    if not r.content.startswith(b"%PDF"):
-        raise RuntimeError(f"{url} não devolveu um PDF")
-    destino.write_bytes(r.content)
-
-
-# -------------------------------------------------------------- gabarito ----
-def _sem_acento(texto):
-    return "".join(c for c in unicodedata.normalize("NFD", texto.lower())
-                   if not unicodedata.combining(c))
-
-
-def _ler_respostas(corpo):
-    """Números (1, 2, 3...) e letras saem em ordem, em blocos; casa um com o outro."""
-    tokens = corpo.split()
-    numeros, esperado = [], 1
-    for t in tokens:
-        if t.isdigit() and int(t) == esperado:
-            numeros.append(esperado)
-            esperado += 1
-    # "B**" = gabarito alterado; "*" sozinho = questão anulada; "(**)" é legenda
-    letras = ["ANULADA" if t == "*" else t[0].upper()
-              for t in tokens if re.fullmatch(r"[A-E]\*{0,2}|\*", t)]
-    if numeros and len(numeros) == len(letras):
-        return dict(zip(map(str, numeros), letras))
-    return None
-
-
-def gabarito_do_pdf(caminho, tipo, dica=""):
-    """Gabarito do caderno `tipo`. Quando o PDF traz vários cargos com o mesmo tipo
-    ("Contador – TIPO 1", "Técnico – TIPO 1"), escolhe o cargo cujo nome aparece
-    na `dica` (nome do arquivo da prova)."""
-    with pymupdf.open(str(caminho)) as doc:
-        texto = "\n".join(p.get_text() for p in doc)
-    marcas = list(re.finditer(r"(?i)\btipo\s*(\d+)\b", texto))
-    dica = _sem_acento(dica)
-    candidatos = []
-    for k, m in enumerate(marcas):
-        if m.group(1) != str(tipo):
-            continue
-        fim = marcas[k + 1].start() if k + 1 < len(marcas) else len(texto)
-        respostas = _ler_respostas(texto[m.end():fim])
-        if respostas:
-            cabecalho = _sem_acento(texto[max(0, m.start() - 80):m.start()])
-            pontos = sum(1 for w in re.findall(r"[a-z]{5,}", cabecalho) if w in dica)
-            candidatos.append((pontos, -k, respostas))
-    if not candidatos:
-        raise RuntimeError(f"Gabarito do Tipo {tipo} não encontrado ou ilegível.")
-    return max(candidatos, key=lambda c: c[:2])[2]
 
 
 # ---------------------------------------------------------- leitura do PDF --
@@ -512,67 +423,6 @@ def classificar_lei(q):
               "relacao_lei": relacao, "pontuacao_lei": pontos, "motivos_lei": motivos})
 
 
-def _melhor_trecho(fortes, do_fim):
-    """Índices do trecho contínuo (colado no fim ou no começo) com mais questões fortes
-    que fracas: fortes valem +1, fracas -1."""
-    ordem = range(len(fortes) - 1, -1, -1) if do_fim else range(len(fortes))
-    melhor, soma, corte = 0, 0, None
-    for idx in ordem:
-        soma += fortes[idx]
-        if soma > melhor:
-            melhor, corte = soma, idx
-    if corte is None:
-        return set()
-    return set(range(corte, len(fortes))) if do_fim else set(range(0, corte + 1))
-
-
-def ajustar_por_contexto(questoes):
-    """Segunda passada, para seções sem cabeçalho de disciplina por questão.
-
-    - Seção majoritariamente com norma explícita: é de direito; uma evidência de
-      vocabulário já basta (limiar 1 em vez de 3).
-    - Bloco de várias disciplinas ("Português, Matemática e Direito X"): as questões
-      de cada disciplina são contíguas e na ordem listada. Acha-se o trecho jurídico
-      (no fim ou no começo, conforme a ordem da lista) onde as evidências fortes
-      superam as fracas; fora dele, só ficam as que citam norma/artigo.
-    """
-    grupos = {}
-    for q in questoes:
-        if q["disciplina_juridica"] is None:
-            grupos.setdefault(q["disciplina"], []).append(q)
-    for grupo in grupos.values():
-        grupo.sort(key=lambda q: q["numero"])
-        lista = grupo[0].get("disciplinas_secao") or []
-        ordem_jur = [any(rx.fullmatch(d) for rx, jur in DISCIPLINAS if jur) for d in lista]
-        taxa = sum(1 for q in grupo if q["relacao_lei"] == "explicita") / len(grupo)
-        if any(ordem_jur) and not all(ordem_jur):
-            fortes = [1 if q["relacao_lei"] != "nenhuma" else -1 for q in grupo]
-            if ordem_jur == sorted(ordem_jur):                    # jurídicas por último
-                dentro = _melhor_trecho(fortes, do_fim=True)
-            elif ordem_jur == sorted(ordem_jur, reverse=True):    # jurídicas primeiro
-                dentro = _melhor_trecho(fortes, do_fim=False)
-            else:
-                dentro = {i for i, f in enumerate(fortes) if f > 0}
-            for i, q in enumerate(grupo):
-                if i in dentro and q["relacao_lei"] == "nenhuma":
-                    q["_limiar"] = 0
-                    classificar_lei(q)
-                    q["relacao_lei"] = "provavel"
-                    q["motivos_lei"].append("bloco jurídico da seção")
-                elif i not in dentro and q["relacao_lei"] == "provavel" and not (q["leis"] or q["artigos"]):
-                    q["relacao_lei"] = "nenhuma"
-                    q["areas_direito"] = []
-                    q["motivos_lei"] = ["fora do bloco jurídico da seção"]
-        elif taxa >= 0.3:
-            for q in grupo:
-                if q["relacao_lei"] == "nenhuma":
-                    q["_limiar"] = 1
-                    classificar_lei(q)
-                    q["motivos_lei"].append("seção majoritariamente jurídica")
-    for q in questoes:
-        q.pop("_limiar", None)
-
-
 # -------------------------------------------------------------- questões ----
 def _quantas_questoes(linhas_apoio):
     m = re.search(r"(?i)questions?\s+(\d+)\s+(?:to|through|-)\s+(\d+)", " ".join(linhas_apoio[:4]))
@@ -619,7 +469,6 @@ def _parece_inicio(linhas, j):
     return True
 
 
-REGEX_MARCADOR_SOLO = re.compile(r"^\s*\(([A-E])\)\s*$")
 REGEX_NUMERADOR = re.compile(r"^[-−+]?\d{1,4}(?:[.,]\d+)?$")
 
 
@@ -873,71 +722,3 @@ def parse_questoes(linhas):
     return questoes
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Extrai questões de uma prova FGV.")
-    ap.add_argument("--concurso", default="tjmsjuiz23")
-    ap.add_argument("--tipo", default="1")
-    ap.add_argument("--out", default="fgv_dados")
-    args = ap.parse_args()
-
-    base = Path(args.out)
-    prefixo = f"{args.concurso}_tipo_{args.tipo}"
-    links = json.loads((base / f"{prefixo}_links.json").read_text(encoding="utf-8"))
-    pasta = base / prefixo
-    pasta.mkdir(parents=True, exist_ok=True)
-
-    arq_resp = base / f"{prefixo}_respostas.json"
-    if arq_resp.exists():
-        gabarito = json.loads(arq_resp.read_text(encoding="utf-8"))["gabarito"]
-    else:
-        pdf_gab = pasta / "gabarito.pdf"
-        baixar(links["gabarito_definitivo"]["url_oficial"], pdf_gab)
-        gabarito = gabarito_do_pdf(pdf_gab, args.tipo,
-                                   Path(links["prova_objetiva"]["url_oficial"]).name)
-
-    pdf = pasta / "prova.pdf"
-    baixar(links["prova_objetiva"]["url_oficial"], pdf)
-    with pymupdf.open(str(pdf)) as doc:
-        linhas, figuras = fluxo_de_linhas(doc)
-        todas = parse_questoes(linhas)
-        for q in todas:
-            q["resposta_correta"] = gabarito.get(str(q["numero"]))
-            classificar_lei(q)
-        ajustar_por_contexto(todas)
-
-        # fica só o que é de lei; as demais (e as imagens delas) são descartadas
-        questoes = [q for q in todas if q["relacao_lei"] != "nenhuma"]
-        descartadas = [
-            {"numero": q["numero"], "disciplina": q["disciplina"],
-             "motivo": q["motivos_lei"][0] if q["motivos_lei"] else "sem evidência de lei"}
-            for q in todas if q["relacao_lei"] == "nenhuma"]
-        usadas = [Path(i).name for q in questoes for i in q["imagens"]]
-        shutil.rmtree(pasta / "imagens", ignore_errors=True)  # sem sobras de execuções antigas
-        salvar_imagens(doc, figuras, usadas, pasta / "imagens")
-
-    saida = {
-        "concurso": links["concurso"],
-        "tipo": args.tipo,
-        "fonte_prova": links["prova_objetiva"]["url_oficial"],
-        "fonte_gabarito": links["gabarito_definitivo"]["url_oficial"],
-        "total_lidas": len(todas),
-        "total_questoes": len(questoes),
-        "descartadas": descartadas,
-        "questoes": questoes,
-    }
-    arquivo = pasta / "questoes.json"
-    arquivo.write_text(json.dumps(saida, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    print(f"{len(todas)} lidas, {len(questoes)} de lei, {len(descartadas)} descartadas "
-          f"(gabarito: {len(gabarito)}) -> {arquivo.resolve()}")
-    print("relação com lei:", dict(Counter(q["relacao_lei"] for q in questoes)))
-    print("descartadas por disciplina:", dict(Counter(d["disciplina"] for d in descartadas)))
-    print("leis mais citadas:",
-          Counter(l["identificacao"] for q in questoes for l in q["leis"]).most_common(12))
-    print(f"sem 4-5 alternativas: {[q['numero'] for q in todas if len(q['alternativas']) not in (4, 5)]}")
-    print(f"sem gabarito: {[q['numero'] for q in todas if not q['resposta_correta']]}")
-    print(f"com imagem: {[q['numero'] for q in questoes if q['imagens']]}")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

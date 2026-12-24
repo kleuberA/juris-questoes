@@ -24,6 +24,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from ..core.normalize import normalizar
+from ..core.paralelo import mapear
 
 VERSAO = 1
 
@@ -563,7 +564,7 @@ def pontuar(enunciado, alternativas, texto_apoio=None, normas=()):
 
 
 def _normas_citadas(enunciado, alternativas):
-    import scrape_fgv_questoes as _fgv     # detector de normas do projeto (reuso)
+    from ..core import extrator_fgv as _fgv     # detector de normas do projeto (reuso)
     texto = " ".join([enunciado or "", *(alternativas or {}).values()])
     return [n["identificacao"] for n in _fgv.identificar_leis(texto)]
 
@@ -735,6 +736,11 @@ def garantir_tabela(con):
                     [(d.id, d.nome, d.grupo, int(d.juridica)) for d in DISCIPLINAS])
 
 
+def _pontos_da_questao(item):
+    enunciado, alternativas, apoio = item
+    return pontuar(enunciado, alternativas, apoio, _normas_citadas(enunciado, alternativas))
+
+
 def classificar_banco(caminho_db, refazer=True, log=print):
     """Classifica as questões caderno a caderno (para usar a ordem e o cargo). Devolve contagens."""
     con = sqlite3.connect(str(caminho_db))
@@ -752,16 +758,17 @@ def classificar_banco(caminho_db, refazer=True, log=print):
                             ORDER BY a.caderno_id, a.numero"""):
         cadernos.setdefault(r["caderno_id"], []).append(r)
 
-    cache_pontos, melhor = {}, {}
+    melhor = {}
+    pendentes = list(dict.fromkeys(r["questao_id"] for linhas in cadernos.values()
+                                   if not all(x["questao_id"] in ja for x in linhas) for r in linhas))
+    cache_pontos = dict(zip(pendentes, mapear(_pontos_da_questao, [
+        (questoes[i]["enunciado"], alts.get(i, {}), questoes[i]["texto_apoio"]) for i in pendentes])))
     for linhas in cadernos.values():
         if all(r["questao_id"] in ja for r in linhas):
             continue
         pts, decs = [], []
         for r in linhas:
             q = questoes[r["questao_id"]]
-            if q["id"] not in cache_pontos:
-                a = alts.get(q["id"], {})
-                cache_pontos[q["id"]] = pontuar(q["enunciado"], a, q["texto_apoio"], _normas_citadas(q["enunciado"], a))
             pts.append(cache_pontos[q["id"]])
             cargo = r["cargo"] if r["cargo"] and r["cargo"] != "Único" else ""
             decs.append(decidir(q["disciplina_raw"], [cargo] if cargo else [], pts[-1]))

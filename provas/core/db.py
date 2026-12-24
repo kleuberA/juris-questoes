@@ -136,6 +136,10 @@ class Banco:
         from .. import correcao                 # tabelas que não dependem da versão do esquema
         correcao.garantir_tabela(self.con)
         self.con.executescript(ESQUEMA_REMOVIDAS)
+        colunas = {r[1] for r in self.con.execute("PRAGMA table_info(caderno)")}
+        for coluna in ("gabarito_urls TEXT", "gabarito_origem TEXT"):     # opcionais: a versão do esquema não muda
+            if coluna.split()[0] not in colunas:
+                self.con.execute(f"ALTER TABLE caderno ADD COLUMN {coluna}")
 
     def _migrar_1_para_2(self):
         c = self.con
@@ -252,8 +256,10 @@ class Banco:
                    cad.gabarito_situacao, cad.pdf_sha256, cad.extrator_versao, cad.gabarito_secao,
                    cad.gabarito_nota, cad.gabarito_vinculo, (cad.capa or "")[:1500] or None)
         decididas = self._decididas(cad.concurso_id)      # antes de apagar as aplicações antigas
+        antes = {}
         if achado:
             caderno_id = achado[0]
+            antes = self._provado(caderno_id)
             self.con.execute(
                 """UPDATE caderno SET data_aplicacao=?, n_questoes_esperado=?, url_prova=?,
                    url_gabarito=?, gabarito_situacao=?, pdf_sha256=?, extrator_versao=?,
@@ -286,6 +292,9 @@ class Banco:
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (cad.concurso_id, cargo_id, cad.fase, cad.tipo, *valores)).lastrowid
 
+        self.con.execute("UPDATE caderno SET gabarito_urls=?, gabarito_origem=? WHERE id=?",
+                         (json.dumps(cad.gabarito_urls or [u for u in (cad.url_gabarito,) if u]),
+                          cad.gabarito_origem, caderno_id))
         rel = Relatorio(caderno_id=caderno_id, lidas=len(questoes))
         alerta = rel.alertas.append
         for a in alertas_extra:
@@ -436,7 +445,26 @@ class Banco:
             rel.status = "falha"
         self.con.execute("UPDATE caderno SET qa_status=?, qa_alertas=? WHERE id=?",
                          (rel.status, json.dumps(rel.alertas, ensure_ascii=False), caderno_id))
+        self._derrubar_selos(antes, self._provado(caderno_id))
         return rel
+
+    def _provado(self, caderno_id):
+        """{questão: tudo que o selo de confiança provou sobre ela neste caderno}."""
+        saida = {}
+        for r in self.con.execute(
+                """SELECT a.questao_id, a.numero, a.letra, a.gabarito_status, a.letras_json, q.enunciado, q.alt_correta_ordem,
+                          q.alt_correta_texto, k.gabarito_situacao, k.gabarito_urls, k.url_prova
+                   FROM aplicacao a JOIN questao q ON q.id = a.questao_id JOIN caderno k ON k.id = a.caderno_id
+                   WHERE a.caderno_id = ?""", (caderno_id,)):
+            saida.setdefault(r[0], set()).add(tuple(r)[1:])
+        return saida
+
+    def _derrubar_selos(self, antes, depois):
+        """O selo vale para a resposta que foi provada. Se esta leitura mudou algo, ele sai até o `confianca` rodar de
+        novo: coleta interrompida no meio não pode exportar resposta nova com a prova da antiga."""
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_confianca'").fetchone():
+            mudou = [(q,) for q in antes.keys() | depois.keys() if antes.get(q) != depois.get(q)]
+            self.con.executemany("DELETE FROM questao_confianca WHERE questao_id=?", mudou)
 
     def respostas_conhecidas(self, questoes, url_prova):
         """{número: texto normalizado da alternativa certa} das questões deste caderno que já estão no banco
@@ -602,9 +630,10 @@ class Banco:
                WHERE NOT EXISTS (SELECT 1 FROM aplicacao a WHERE a.questao_id = q.id)
                AND NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = q.id)
                AND NOT EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = q.id)""")]
-        for tabela in ("questao_alias", "alternativa", "imagem", "questao_norma"):
-            self.con.executemany(f"DELETE FROM {tabela} WHERE questao_id=?", [(i,) for i in ids])
-        self.con.executemany("DELETE FROM questao WHERE id=?", [(i,) for i in ids])
+        with self.con:      # grava já: sem isto, a limpeza do último concurso da coleta se perdia ao fechar o banco
+            for tabela in ("questao_alias", "alternativa", "imagem", "questao_norma"):
+                self.con.executemany(f"DELETE FROM {tabela} WHERE questao_id=?", [(i,) for i in ids])
+            self.con.executemany("DELETE FROM questao WHERE id=?", [(i,) for i in ids])
         return len(ids)
 
     def curar_gabaritos(self, concurso_id=None):
@@ -710,10 +739,13 @@ class Banco:
         return resumo
 
     # ------------------------------------------------------------- export ---
-    def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False, ano=None):
+    def exportar_jsonl(self, destino, incluir_revisar=False, juridica=None, incluir_removidas=False, ano=None,
+                       incluir_preliminares=False):
         """Um registro por questão, no mesmo formato para qualquer banca.
-        Por padrão só questões ok, de cadernos sem alertas, mais as que você conferiu como certas; as marcadas
-        com erro ficam de fora; devolve quantas gravou.
+        Por padrão só as de selo `confirmada` (ver provas/confianca.py): anulada, preliminar e a conferir ficam de fora.
+        `incluir_preliminares`: também as que só têm gabarito preliminar. `incluir_revisar`: tudo.
+        Banco sem selo (nunca rodou `confianca`): só questões ok, de cadernos sem alertas, mais as que você conferiu
+        como certas; as marcadas com erro ficam de fora; devolve quantas gravou.
         `juridica`: None = todas; "sim" = só as de legislação; "sim+revisar" = também as duvidosas
         (classificação em `questao_juridica`, ver provas/enrich/juridica.py).
         `ano`: só questões aplicadas nesse ano (data do caderno; sem data, o ano do concurso)."""
@@ -753,8 +785,14 @@ class Banco:
         conferidas = {}          # conferência humana (provas/conferencia.py): ok libera a questão, erro a segura
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='conferencia'").fetchone():
             conferidas = {r[0]: r[1] for r in self.con.execute("SELECT questao_id, estado FROM conferencia")}
+        selos, selado = {}, False       # `selado`: o banco já passou pelo `confianca`; daí em diante sem selo não sai
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_confianca'").fetchone():
+            selos = {r[0]: (r[1], json.loads(r[2])) for r in
+                     self.con.execute("SELECT questao_id, selo, motivos FROM questao_confianca")}
+            selado = bool(selos) or self.con.execute("SELECT 1 FROM caderno_conferencia LIMIT 1").fetchone() is not None
+        selos_aceitos = {"confirmada", "preliminar"} if incluir_preliminares else {"confirmada"}
         aceitos = {"sim": {"sim"}, "sim+revisar": {"sim", "revisar"}}.get(juridica)
-        if incluir_revisar:
+        if incluir_revisar or selado:
             filtro_q = ""
         elif conferidas:
             filtro_q = "WHERE q.qa_status = 'ok' OR q.id IN (SELECT questao_id FROM conferencia WHERE estado = 'ok')"
@@ -794,17 +832,21 @@ class Banco:
                 nivel, regra = niveis.get(q["id"], (None, None))
                 if aceitos is not None and nivel not in aceitos:
                     continue
-                if not incluir_revisar and humano != "ok" and any(a["cad_status"] != "ok" for a in aps):
+                selo, motivos_selo = selos.get(q["id"], (None, []))
+                if selado and not incluir_revisar and selo not in selos_aceitos:
+                    continue
+                if not selado and not incluir_revisar and humano != "ok" and any(a["cad_status"] != "ok" for a in aps):
                     continue
                 if ano and not any(int((a["data_aplicacao"] or "")[:4] or a["ano"] or 0) == ano for a in aps):
                     continue
                 dsc = disciplinas.get(q["id"])
+                anulada = any(a["gabarito_status"] == "anulada" for a in aps)     # basta um caderno: a banca não a manteve
                 primeira = aps[0]
                 ordens = json.loads(primeira["letras_json"])
                 alternativas = {chr(65 + i): textos[q["id"]][o] for i, o in enumerate(ordens)}
                 ordem_certa = q["alt_correta_ordem"]
                 resposta = (chr(65 + ordens.index(ordem_certa))
-                            if ordem_certa in ordens and primeira["gabarito_status"] != "anulada" else None)
+                            if ordem_certa in ordens and not anulada else None)
                 registro = {
                     "id": q["id"],
                     "formato": "certo_errado" if len(alternativas) == 2 else "multipla_escolha",
@@ -844,8 +886,10 @@ class Banco:
                     "texto_apoio": q["texto_apoio"],
                     "alternativas": alternativas,
                     "resposta_correta": resposta,       # letra, na mesma ordem de "alternativas"
-                    "resposta_status": primeira["gabarito_status"],
-                    "alt_correta_texto": q["alt_correta_texto"],
+                    "resposta_status": "anulada" if anulada else primeira["gabarito_status"],
+                    "alt_correta_texto": None if anulada else q["alt_correta_texto"],
+                    "confianca": selo,          # confirmada | preliminar | conferir | anulada | sem_gabarito | None
+                    "confianca_motivos": motivos_selo,
                     "imagens": imagens.get(q["id"], []),
                     "normas": normas.get(q["id"], []),
                     "dispositivos": [

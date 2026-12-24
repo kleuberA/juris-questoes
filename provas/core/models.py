@@ -66,6 +66,8 @@ class Caderno:
     gabarito_secao: str | None = None     # título da seção do gabarito usada ("Professor de Física – Tipo 1")
     gabarito_nota: float | None = None    # nota do vínculo seção x cargo (ver bancas/fgv.vincular_gabarito)
     gabarito_vinculo: str | None = None   # alta | media | baixa; None = sem gabarito
+    gabarito_urls: list = field(default_factory=list)     # todos os PDFs lidos (Cebraspe: básicos + específicos)
+    gabarito_origem: str | None = None    # 'preliminar': a seção do definitivo foi achada pelas respostas do preliminar
     cargo_oficial: str | None = None      # nome do cargo como no gabarito, quando o vínculo é seguro
     capa: str | None = None               # topo da capa da prova (traz o cargo): auditoria do vínculo
 
@@ -116,6 +118,7 @@ class VinculoGabarito:
     n_cargos: int = 1            # quantos cargos (títulos distintos) o gabarito tem para este tipo
     conflito: bool = False
     motivo: str = ""
+    urls: list = field(default_factory=list)     # PDFs de onde as respostas saíram
 
     def __post_init__(self):
         _checar(self.confianca, VINCULO_CONFIANCA, "confianca")

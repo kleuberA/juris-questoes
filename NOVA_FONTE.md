@@ -40,7 +40,7 @@ Lista defeitos por banca (texto cortado, rodapé vazado, alternativa gigante/rep
 gabarito sem letra). A coluna **no export** tem que ser **0**: defeito só é aceitável se a questão está
 marcada `revisar`. O comando sai com código 1 se não for.
 
-Depois **leia 30–50 questões** no visualizador (`python -m provas visualizar`) comparando com o PDF
+Depois **leia 30–50 questões** no app (`python -m provas app`) comparando com o PDF
 (link no metadado). Contagem e testes automáticos pegam erro grosseiro, não texto sutilmente errado.
 
 ## 3b. Teste de regressão ao mexer em leitor/parser

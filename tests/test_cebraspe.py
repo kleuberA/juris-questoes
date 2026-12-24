@@ -161,6 +161,74 @@ class Caderno(unittest.TestCase):
         self.assertEqual(questoes[1]["enunciado"], "Segunda questão?")
         self.assertEqual(sorted(questoes[2]["alternativas"]), list("ABCDE"))
 
+    def _prova_justificada(self, titulo="JUSTIFICATIVAS"):
+        """Três questões no formato da SEPLAD-DF 2022: a justificativa vem logo depois da última alternativa."""
+        linhas, y = [], 60
+        def por(x, texto):
+            nonlocal y
+            linhas.append((x, y, texto, 10))
+            y += 12
+        por(28, "Texto CB1A1-I")
+        por(28, "O federalismo é um contrato entre os entes.")
+        for n, rotulo, enunciado, certa in ((1, 1, "Conforme o texto CB1A1-I, o federalismo é", "C"),
+                                            (2, 22, "A competência para legislar sobre direito penal é", "A"),
+                                            (3, 3, "Assinale a opção correta acerca do habeas corpus.", "D")):
+            por(51, f"Questão {rotulo}")
+            por(28, enunciado)
+            for letra in "ABCD":
+                por(28, f"{letra} opção {letra} da questão {n}.")
+            por(28, titulo if n != 3 else "Espaço livreA - 1 Remédios.Errado. Não cabe.*/")
+            for letra in "ABCD" if n != 3 else "BCD":
+                v = ("2.2_CERTO, pois" if letra == certa else "2.2Errado, pois") if n == 2 else \
+                    f"4 Tópico do edital._Item {'correto' if letra == certa else 'incorreto'}. O texto"
+                por(28, f"{letra} - {v} o item certo é outro.*/")
+        return pdf([linhas])
+
+    def test_justificativas_da_banca_ficam_fora_da_alternativa(self):
+        # regressão (SEPLAD-DF 2022): a justificativa entrava na última alternativa, letras soltas da prova passavam
+        # por gabarito e "Questão 344" no lugar de 34 perdia o resto do caderno
+        caminho = self._prova_justificada()
+        questoes = C.ler_caderno_pdf(caminho)[1]
+        self.assertEqual([q["numero"] for q in questoes], [1, 2, 3])
+        for q in questoes:
+            self.assertEqual(q["alternativas"], {x: f"opção {x} da questão {q['numero']}." for x in "ABCD"})
+        self.assertEqual([q["resposta"] for q in questoes], ["C", "A", "D"])
+        self.assertIn("federalismo", questoes[0]["apoio"])
+        self.assertIsNone(questoes[1]["apoio"])             # direito penal não usa o texto de português
+
+    def test_resposta_da_justificativa_so_quando_e_inequivoca(self):
+        r = C.resposta_das_justificativas
+        self.assertEqual(r(["A - Errado. x*/", "B - CERTO Segundo a lei*/"], "AB"), "B")
+        self.assertEqual(r(["||A|| - INCORRETA. x*/ ||B|| CORRETA. y*/"], "AB"), "B")
+        self.assertEqual(r(["QUESTÃO ANULADA"], "AB"), "X")
+        self.assertIsNone(r(["A - CERTO. x*/", "B - CERTO. y*/"], "AB"))         # duas certas
+        self.assertIsNone(r(["A - Errado. x*/", "B - CERTO. y*/"], "ABC"))       # falta a C
+        self.assertIsNone(r(["A - Errado. x*/", "B - a tese vence*/"], "AB"))    # sem veredito
+
+    def test_definitivo_publicado_por_partes(self):
+        arq = lambda d, n: {"nomeArquivo": n, "descricaoArquivo": d, "tipoExtensaoArquivo": "_.pdf",
+                            "dataArquivo": "01/05/2023"}
+        prova = arq("PROVA OBJETIVA (P1 E P2) E GABARITO PRELIMINAR COM JUSTIFICATIVAS - CARGO 2", "p.pdf")
+        p1 = arq("GABARITO DEFINITIVO - CONHECIMENTOS BÁSICOS (PROVA OBJETIVA P1) - CARGO 2", "g1.pdf")
+        p2 = arq("GABARITO DEFINITIVO - CONHECIMENTOS ESPECÍFICOS (PROVA OBJETIVA P2) - CARGO 2", "g2.pdf")
+        outro = arq("GABARITO DEFINITIVO - CONHECIMENTOS ESPECÍFICOS (PROVA OBJETIVA P2) - CARGO 1", "g3.pdf")
+
+        def definitivos(*arquivos):
+            docs = C.documentos_do_evento({"eventoURL": "X", "arquivosGabarito": list(arquivos)})
+            return sorted(d.url[-6:] for d in docs if d.tipo_doc == "gabarito_def" and getattr(d, "donos", None))
+        self.assertEqual(definitivos(prova, p1, p2, outro), ["g1.pdf", "g2.pdf"])
+        self.assertEqual(definitivos(prova, p1, outro), [])          # falta a P2 deste cargo: fica o preliminar
+
+    def test_definitivo_que_contradiz_as_justificativas_e_recusado(self):
+        from unittest import mock
+        banca, doc = C.Cebraspe(), C.Documento(tipo_doc="prova_objetiva", url="u", rotulo="r", cargo="c", capa="k")
+        gab = C.Documento(tipo_doc="gabarito_def", url="g", rotulo="g")
+        gab.donos = {("c", "k")}
+        banca._justificadas["u"] = {n: "A" for n in range(1, 21)}
+        for letra, aceito in (("A", True), ("B", False)):
+            with mock.patch.object(C, "ler_respostas_pdf", return_value={n: letra for n in range(1, 21)}):
+                self.assertEqual(bool(banca.vincular_gabarito(doc, "c", [(gab, "x")]).respostas), aceito)
+
 
 if __name__ == "__main__":
     unittest.main()

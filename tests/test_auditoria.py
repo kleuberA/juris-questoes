@@ -6,7 +6,7 @@ from unittest import mock
 
 import requests
 
-import scrape_oab as oab
+from provas.core import extrator_oab as oab
 from provas.core import pdf as pdfmod
 from provas.core.db import Banco
 from provas.core.http import Cliente, _normalizar_url

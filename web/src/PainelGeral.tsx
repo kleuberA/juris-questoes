@@ -1,12 +1,13 @@
-import { type ResumoConf, NOMES_MOTIVO, NOMES_ERRO } from './api'
+import { type ResumoConf, type Selo, NOMES_MOTIVO, NOMES_ERRO, NOMES_SELO } from './api'
 import type { Estado } from './hooks'
 import { link } from './rota'
+import { AcoesPainel, Andamento, type Atualizacao } from './Tarefas'
 import { comAno, Esqueletos, FaixaErro, fmt, NOMES_BANCA, pct } from './ui'
 
 // Painel — pattern "Dashboard": um olhar para saber quanto falta e por onde continuar. Tudo leva a um recorte filtrado.
-type Props = { resumo: Estado<ResumoConf> & { recarregar: () => void } }
+type Props = { resumo: Estado<ResumoConf> & { recarregar: () => void }; atualizacao: Atualizacao }
 
-export function PainelGeral({ resumo }: Props) {
+export function PainelGeral({ resumo, atualizacao }: Props) {
   const r = resumo.dados
   return (
     <div className="pagina">
@@ -15,7 +16,9 @@ export function PainelGeral({ resumo }: Props) {
           <h1>Painel</h1>
           <p>Quanto da base já foi conferida contra os PDFs e onde ainda há dúvida.</p>
         </div>
+        <AcoesPainel atualizacao={atualizacao} />
       </div>
+      <Andamento atualizacao={atualizacao} />
       {resumo.erro && <FaixaErro aoTentar={resumo.recarregar}>Não consegui carregar o painel: {resumo.erro}. O servidor está rodando (python -m provas app)?</FaixaErro>}
       {!r && !resumo.erro && <Esqueletos n={4} altura={110} />}
       {r && <Conteudo r={r} />}
@@ -31,6 +34,7 @@ function Conteudo({ r }: { r: ResumoConf }) {
   const maiorAtencao = Math.max(1, ...r.atencao.map((a) => a.revisar))
   return (
     <>
+      {r.selos && <Confianca selos={r.selos} motivos={r.selo_motivos} />}
       <section className="painel fila" aria-label="Fila de conferência">
         <div className="fila-topo">
           <div>
@@ -44,8 +48,8 @@ function Conteudo({ r }: { r: ResumoConf }) {
           <span className="b-erro" style={{ width: pct(r.com_erro, r.revisar) }} />
         </div>
         <div className="legenda">
-          <span><i style={{ background: 'var(--ok)' }} />{fmt(Math.max(r.conferidas - r.com_erro, 0))} certas (entram na exportação)</span>
-          <span><i style={{ background: 'var(--erro)' }} />{fmt(r.com_erro)} com erro marcado (ficam de fora)</span>
+          <span><i style={{ background: 'var(--ok)' }} />{fmt(Math.max(r.conferidas - r.com_erro, 0))} certas</span>
+          <span><i style={{ background: 'var(--erro)' }} />{fmt(r.com_erro)} com erro marcado</span>
           <span><i style={{ background: 'var(--inset)', border: '1px solid var(--linha-forte)' }} />{fmt(pendentes)} pendentes</span>
           <span>{fmt(r.questoes)} questões no total</span>
         </div>
@@ -120,5 +124,43 @@ function Conteudo({ r }: { r: ResumoConf }) {
         )}
       </div>
     </>
+  )
+}
+
+const EXPLICA: Record<Selo, string> = {
+  confirmada: 'entram na exportação',
+  preliminar: 'a banca ainda pode mudar a resposta',
+  conferir: 'falta prova nos PDFs; ficam de fora',
+  anulada: 'a banca anulou; ficam de fora',
+  sem_gabarito: 'a resposta não foi publicada ou não foi lida',
+}
+
+function Confianca({ selos, motivos }: { selos: Record<Selo, number>; motivos: ResumoConf['selo_motivos'] }) {
+  const total = Object.values(selos).reduce((a, b) => a + b, 0)
+  const maior = Math.max(1, ...motivos.map((m) => m.questoes))
+  return (
+    <section className="painel" aria-labelledby="h-conf" style={{ marginBottom: 16 }}>
+      <div className="painel-cab"><h3 id="h-conf">Confiança das respostas</h3><span className="meta">{pct(selos.confirmada, total)} confirmadas</span></div>
+      <div className="linhas" style={{ marginTop: 8 }}>
+        {(Object.keys(NOMES_SELO) as Selo[]).filter((s) => selos[s] > 0).map((s) => (
+          <a key={s} className="linha-link" href={link('conferir', { selo: s })}>
+            <span className="titulo">{NOMES_SELO[s]} <span className="suave">· {EXPLICA[s]}</span></span>
+            <span className="valor">{fmt(selos[s])}</span>
+            <span className="trilha"><span style={{ width: pct(selos[s], total), background: s === 'confirmada' ? 'var(--ok)' : undefined }} /></span>
+          </a>
+        ))}
+      </div>
+      {motivos.length > 0 && <>
+        <h4 style={{ margin: '16px 16px 0' }}>O que falta provar nas que estão a conferir</h4>
+        <div className="linhas" style={{ marginTop: 8 }}>
+          {motivos.map((m) => (
+            <a key={m.id} className="linha-link" href={link('conferir', { selo: 'conferir', prova: m.id })}>
+              <span className="titulo">{m.texto}</span><span className="valor">{fmt(m.questoes)}</span>
+              <span className="trilha"><span style={{ width: `${(100 * m.questoes) / maior}%` }} /></span>
+            </a>
+          ))}
+        </div>
+      </>}
+    </section>
   )
 }

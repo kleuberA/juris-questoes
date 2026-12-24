@@ -4,7 +4,7 @@
     python -m provas autopilot fgv --anos 2025-2026
 
 Na ordem: coleta (por período) -> disciplina, jurídica, normas, artigos, mapa -> texto das
-leis citadas (Planalto) e nova inferência com ele -> conferência do gabarito x cargo -> auditoria -> resumo
+leis citadas (Planalto) e nova inferência com ele -> conferência do gabarito x cargo e selo de confiança -> auditoria -> resumo
 -> painel.html.
 Cada etapa é a mesma do comando avulso; rodar de novo só coleta o que falta (use --refazer para recoletar).
 Sai com código 1 se sobrou caderno com gabarito de outro cargo ou defeito fora da fila de revisão.
@@ -22,7 +22,7 @@ def _etapa(nome):
 
 def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None):
     from .busca import buscar_periodo
-    from .cli import _enriquecer, _imprimir_mapa, _inferir_e_aprender
+    from .cli import _enriquecer, conferir_confianca, _imprimir_mapa, _inferir_e_aprender
     from .enrich.leis import coletar as coletar_leis
     from .enrich.mapa import ranking
     from .auditoria import auditar
@@ -53,11 +53,13 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None)
             print(f"leis não atualizadas ({type(exc).__name__}: {exc}); a inferência usa o texto já baixado")
         _inferir_e_aprender(caminho)
 
-    _etapa("4. o gabarito de cada caderno é do cargo certo?")
+    _etapa("4. o gabarito é do cargo certo e cada resposta está provada?")
     contagem, problemas = conferir(caminho, data)
     print("cadernos:", contagem)
     if problemas:
         print("corrija com: python -m provas conferir-gabaritos --corrigir")
+
+    conferir_confianca(caminho)          # a conferência acima pode ter mudado a confiança do vínculo
 
     _etapa("5. auditoria de leitura")
     _, pior = auditar(caminho)

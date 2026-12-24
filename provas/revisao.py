@@ -1,8 +1,8 @@
-"""Revisão dos artigos de lei de cada questão, numa página HTML (comando `revisar`).
+"""Revisão dos artigos de lei de cada questão, na tela Revisão do app (comando `revisar`).
 
-    python -m provas revisar            # abre http://127.0.0.1:8765/revisao.html
+    python -m provas revisar            # abre http://127.0.0.1:8765/#/revisao
 
-Para cada questão do mapa a página mostra o enunciado, as alternativas (a certa em destaque), as citações
+Para cada questão do mapa a tela (web/src/Revisao.tsx) mostra o enunciado, as alternativas (a certa em destaque), as citações
 achadas no texto, os artigos sugeridos com o TEXTO da lei e a página do PDF. Você marca cada sugestão como
 certa ou errada, acrescenta o artigo que faltou ou diz que a questão não cobra artigo de lei. As decisões ficam em
 `questao_artigo_revisao` e mandam no mapa (enrich/mapa.aplicar_revisoes): confirmado vira `ok`, negado sai.
@@ -10,8 +10,8 @@ certa ou errada, acrescenta o artigo que faltou ou diz que a questão não cobra
 As revisões também medem o algoritmo: revisando em ordem aleatória (amostra sem escolha), `metricas` dá a
 precisão de cada fonte (citado, transcrição, BM25...), que o painel mostra ao lado das medições automáticas.
 """
+import hashlib
 import json
-import random
 import re
 import sqlite3
 from collections import Counter, defaultdict
@@ -221,7 +221,9 @@ def fila(con, f):
             art[q].append(peso[(n, a)])
         ids.sort(key=lambda q: -max(art.get(q, [0])))
     else:
-        random.Random(int(f.get("semente") or 1)).shuffle(ids)
+        # sorteio por questão (não embaralha a lista): a ordem não muda quando as já revisadas saem da fila
+        semente = int(f.get("semente") or 1)
+        ids.sort(key=lambda q: hashlib.md5(f"{semente}:{q}".encode()).digest())
     total = len(ids)
     ini, lim = int(f.get("inicio") or 0), min(int(f.get("limite") or 100), 500)
     pagina_ids = ids[ini:ini + lim]

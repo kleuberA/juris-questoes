@@ -19,6 +19,7 @@ difícil). Em cada grupo há duas regras:
 Se nenhuma regra atinge a meta, tudo fica `revisar` e o resultado é só sugestão na página de revisão. A medição fica
 na tabela `calibracao_vizinho`, e o painel a mostra.
 """
+import heapq
 import math
 import sqlite3
 from collections import Counter, defaultdict
@@ -60,6 +61,17 @@ def wilson(acertos, n, z=1.96):
     return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
 
 
+def maiores(notas, n):
+    """Os `n` pares (chave, nota) de maior nota, empate pela chave: o mesmo que ordenar tudo e cortar, sem ordenar
+    dezenas de milhares de itens por questão."""
+    if len(notas) > n:
+        corte = heapq.nlargest(n, notas.values())[-1]
+        itens = [kv for kv in notas.items() if kv[1] >= corte]
+    else:
+        itens = notas.items()
+    return sorted(itens, key=lambda kv: (-kv[1], kv[0]))[:n]
+
+
 def termos(texto):
     ws = palavras(esconder_citacoes(texto))
     return Counter(ws + [a + "_" + b for a, b in zip(ws, ws[1:])])
@@ -96,7 +108,7 @@ class Base:
             for q2, y in self.invertido.get(w, ()):
                 s[q2] += x * y
         s.pop(excluir, None)
-        saida = sorted(s.items(), key=lambda kv: (-kv[1], kv[0]))[:K]
+        saida = maiores(s, K)
         if excluir is not None and vetor is self.vetores.get(excluir):
             self._prontos[excluir] = saida
         return saida
@@ -113,7 +125,7 @@ class Base:
                     melhor[rot] = (s, q2)
         if not voto:
             return None
-        rot = max(voto, key=lambda r: (voto[r], melhor[r][0]))
+        rot = max(sorted(voto, key=repr), key=lambda r: (voto[r], melhor[r][0]))      # empate: sempre o mesmo
         return rot, melhor[rot][0], voto[rot], melhor[rot][1]
 
 

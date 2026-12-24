@@ -218,22 +218,22 @@ def ajustar(linhas, l2=1.0, iteracoes=25, nomes=None):
     nomes = list(nomes or SINAIS)
     d = len(nomes) + 1
     w = [0.0] * d
-    xs = [[1.0] + [x[k] for k in nomes] for x, _ in linhas]
+    xs = [[(i, v) for i, v in enumerate([1.0] + [x[k] for k in nomes]) if v] for x, _ in linhas]
     ys = [y for _, y in linhas]
     for _ in range(iteracoes):
         g = [0.0] * d
         h = [[0.0] * d for _ in range(d)]
         for x, y in zip(xs, ys):
-            z = sum(wi * xi for wi, xi in zip(w, x))
+            z = 0.0
+            for i, xi in x:
+                z += w[i] * xi
             p = 1 / (1 + math.exp(-max(min(z, 35), -35)))
             r = p * (1 - p)
-            for i in range(d):
-                if x[i]:
-                    g[i] += (p - y) * x[i]
-                    hi = h[i]
-                    for j in range(i, d):
-                        if x[j]:
-                            hi[j] += r * x[i] * x[j]
+            for k, (i, xi) in enumerate(x):
+                g[i] += (p - y) * xi
+                hi, rx = h[i], r * xi
+                for j, xj in x[k:]:
+                    hi[j] += rx * xj
         for i in range(d):
             for j in range(i):
                 h[i][j] = h[j][i]

@@ -746,7 +746,7 @@ Erro evitado no caminho: a 1ª versão do corte do questionário apagava as 80 q
 
 ## 19. Revisão humana dos artigos (2026-11-07)
 
-`python -m provas revisar` abre `http://127.0.0.1:8765/revisao.html`, servida pelo mesmo servidor local do visualizador (`servidor.py`, rotas `/api/revisao/*`; código em `revisao.py` e `revisao_pagina.py`).
+`python -m provas revisar` abre a tela Revisão de artigos do app (`#/revisao`; código em `revisao.py`, rotas `/api/revisao/*`, e `web/src/Revisao.tsx`).
 
 - **Fila** com filtros (situação, status, fonte, lei, banca, ano, disciplina, cargo) e duas ordens: **aleatória** (semente fixa por navegador; é a que mede) e **mais cobrados primeiro**.
 - **Questão:** enunciado, texto de apoio, alternativas com a correta em destaque, citações achadas no texto, página do PDF com a questão destacada.
@@ -832,7 +832,7 @@ A calibração da regra `disciplina` usa só os casos que a regra `votos` ainda 
 
 ## 24. Mapa visual de uma lei (2026-11-11)
 
-`python -m provas lei [--norma cf:1988]` abre `http://127.0.0.1:8765/lei.html`, no mesmo servidor local da revisão. O código está em `lei_mapa.py` (API `/api/lei/*`) e `lei_pagina.py` (HTML).
+`python -m provas lei [--norma cf:1988]` abre a tela Mapa das leis do app (`#/leis`). O código está em `lei_mapa.py` (API `/api/lei/*`) e `web/src/Leis.tsx`.
 
 - **Mapa**: a lei dividida na sua estrutura (título > capítulo > seção, de `norma_dispositivo.secao`). Cada artigo é uma célula pintada pelo número de questões distintas que o cobram, em escala logarítmica de 5 tons.
   - Artigo revogado aparece hachurado.
@@ -841,8 +841,8 @@ A calibração da regra `disciplina` usa só os casos que a regra `votos` ainda 
   - "Fora do texto baixado" agrupa artigos citados que não estão na lei atual.
 - **Números do topo**: questões que cobram a lei (`v_mapa_leis`), quantas têm artigo identificado, artigos cobrados entre todos os da lei e artigos com questão desatualizada. Abaixo vêm os 15 artigos mais cobrados, com a barra de confiáveis e sugestões, e a lista de questões que cobram a lei sem artigo identificado.
 - **Filtros** (calculados no navegador sobre as linhas compactas de `estrutura`): banca, anos, cargo e "incluir sugestões". Por padrão só conta o que é `ok`.
-- **Painel do artigo**: o texto por dispositivo (a redação antiga riscada, com a nota "Redação dada pela...") e a navegação ◀ ▶, também pelas setas do teclado. Mostra ainda o link do Planalto e as questões que cobram o artigo. Cada questão traz banca, ano, cargo e concurso, o enunciado e a alternativa certa, a fonte e o status, o aviso de desatualizada e o link "Abrir na revisão" (`revisao.html?id=...`, que agora abre a questão pedida).
-- A URL guarda a lei e o artigo (`?norma=cf:1988&art=37`), dá para salvar como favorito. A revisão tem o botão "Mapa da lei".
+- **Painel do artigo**: o texto por dispositivo (a redação antiga riscada, com a nota "Redação dada pela...") e a navegação ◀ ▶, também pelas setas do teclado. Mostra ainda o link do Planalto e as questões que cobram o artigo. Cada questão traz banca, ano, cargo e concurso, o enunciado e a alternativa certa, a fonte e o status, o aviso de desatualizada e o link "Abrir na revisão" (`#/revisao?id=...`).
+- A URL guarda a lei e o artigo (`#/leis?norma=cf:1988&art=37`), dá para salvar como favorito.
 
 Medido na cópia do banco: a CF tem 276 artigos, 78 seções, 1.708 questões que a cobram, 419 com artigo e 130 artigos cobrados; a página carrega em menos de 1 s.
 
@@ -1022,7 +1022,7 @@ Conferir = split pane, Cadernos = lista/índice, Mapa = analítico (a tela anter
 - **Fila padrão do Conferir**: leitor = revisar e conferência = pendente. "Está certa" (V) avança; tudo tem desfazer.
 - Correção, remoção e restauração reaproveitam `/api/corrigir`, `/api/remover`, `/api/restaurar`.
 - A página do PDF vem de `/api/localizar` + `/api/pagina` (retângulo destacado). Revisão de artigos e mapa das leis
-  seguem como páginas Python (`/revisao.html`, `/lei.html`), linkadas no menu; não foram portadas.
+  viraram telas do app na versão 2.0 (seção 36).
 - Testes: `tests/test_conferencia.py`.
 
 Conferência humana na exportação (2026-12-13): `exportar` inclui as questões que você marcou como certas (mesmo com
@@ -1123,3 +1123,104 @@ regressão logística junta essa nota com os votos das questões parecidas e a f
 O **artigo** exato continua com calibração própria. Procurar em mais leis deu mais sugestões (de 2.335 para 2.706 questões em
 `revisar`), mas não mais artigos confirmados (650 antes, 641 depois). O próximo ganho deve vir de mais leis baixadas e de mais
 questões com artigo conferido, que ensinam o reordenador.
+
+## 36. Versão 2.0: só sai resposta provada (2026-12-23)
+
+Auditoria de ponta a ponta no banco de teste (13.982 questões, 298 cadernos, 82 concursos), com releitura de todos os PDFs.
+
+### Defeitos de gabarito encontrados e corrigidos
+
+| Defeito | Efeito | Correção |
+|---|---|---|
+| A OAB anula questões em comunicado à parte, sem refazer o gabarito | 21 anuladas guardadas como válidas, em 10 exames | `Oab.atos_posteriores`: lê os comunicados e converte o número do tipo 1 para o caderno pela tabela oficial |
+| Legenda "(*) Questão anulada" | gabarito definitivo do 37º e do 40º exame não era lido | `REGEX_LEGENDA_ANULADA` |
+| FGV: definitivo com o cargo escrito de outro jeito | ficava o preliminar mesmo com o definitivo na página | `promover_definitivo`: usa a seção do definitivo que repete ao menos 85% das respostas, com folga sobre a segunda |
+| FGV: turno escrito só no alto da página (STN 2024) | 10 cadernos presos em revisão | `_turnos_da_pagina` |
+| Filtro "preliminar" do app procurava um valor inexistente | nunca mostrava nada | usa `caderno.gabarito_situacao` |
+
+Na releitura: 17 respostas trocadas pelos recursos, 71 anulações e 450 respostas que faltavam. Nenhum caderno piorou.
+
+`VERSAO_EXTRATOR` (pipeline.py) marca com que versão cada caderno foi lido. O `buscar`/`autopilot` relê sozinho o que veio de
+versão anterior, com os PDFs do cache. **Ao corrigir a leitura ou o vínculo do gabarito, aumente essa versão.**
+
+### Selo de confiança (`provas/confianca.py`, comando `confianca`)
+
+Depois de cada coleta, cada resposta é procurada de novo nos PDFs, por um caminho que não usa o leitor principal:
+
+1. **gabarito**: `core/gabarito_posicional.py` lê número e letra pela posição na página;
+2. **número**: o número ao lado do enunciado no PDF da prova;
+3. **letra**: a letra ao lado do texto da alternativa correta.
+
+| Selo | Significa | Exportada |
+|---|---|---|
+| `confirmada` | as provas acima batem, gabarito definitivo, nenhum caderno discorda (ou você conferiu) | sim |
+| `preliminar` | batem, mas só há gabarito preliminar | só com `--incluir-preliminares` |
+| `conferir` | falta uma prova ou algo diverge; o motivo fica gravado | só com `--incluir-revisar` |
+| `anulada`, `sem_gabarito` | sem resposta para ensinar | só com `--incluir-revisar` |
+
+Uma divergência no gabarito segura o caderno inteiro. O resultado fica em `caderno_conferencia` e só é refeito quando o caderno
+muda. No banco de teste: 11.709 confirmadas (84%), 992 preliminares, 566 a conferir, 372 anuladas, 343 sem gabarito.
+Das 566, 371 são do Cebraspe, em que o gabarito vem dentro da prova com justificativas, sem tabela para a segunda leitura.
+
+Limites: o selo prova que guardamos o que a banca publicou, não que a banca acertou. Leitura jurídica à mão de 24 confirmadas:
+24 corretas (amostra pequena). Concurso nunca visto pelo código (juiz federal, TRF2 2026): 100 de 100 confirmadas, iguais ao
+gabarito publicado pelo próprio tribunal.
+
+A releitura que muda resposta, texto ou gabarito de uma questão apaga o selo dela na mesma gravação (`Banco._derrubar_selos`). Coleta
+interrompida antes da etapa dos selos não exporta resposta nova com a prova da antiga; rode `confianca` (ou o `autopilot`) para provar.
+
+### Velocidade
+
+Resultado idêntico linha a linha ao anterior. Banco de teste (13.982 questões), 4 núcleos: disciplina 39,9 s → 10,9 s;
+jurídica 40,5 s → 9,3 s; normas 25,3 s → 5,6 s.
+
+- Disciplina, jurídica e normas usam vários núcleos (`core/paralelo.py`); lei provável e questões parecidas não ordenam mais
+  listas inteiras para ficar com as 20 primeiras.
+- OCR com 1 fio por página: antes o Tesseract disputava o processador consigo mesmo e uma página passava de 6 minutos; agora, 2 s.
+- Questões parecidas: empate entre artigos agora se decide sempre igual (antes mudava de uma execução para outra).
+
+### Bancas avaliadas
+
+- **IBFC**: o caderno é público, mas o gabarito pós-recurso exige login. Sem gabarito público não há prova: ficou de fora.
+- **TRF2, TRF3, TRF5 (juiz federal)**: aplicadas pela FGV, já cobertas pelo coletor dela.
+- **MPMG LVII (2019) e MPRS 51º (2025)**: PDFs digitalizados; o OCR leu 11 de 80 e 11 de 100, e o selo recusou todas. Ficaram fora.
+- Vunesp, AOCP, Fundatec e FCC seguem bloqueando coleta no site próprio: entram pelo site do órgão (`catalogo.json`) ou `importar-pdf`.
+
+### Limpeza da arquitetura
+
+- `scrape_fgv_questoes.py` e `scrape_oab.py` viraram `core/extrator_fgv.py` e `core/extrator_oab.py`, só com o que é usado.
+- Saíram `gerar_visualizador.py` e `visualizar` (substituídos pelo app) e `legado.py` e `importar-legado` (migração já feita).
+- Ficam `visualizador-oab.html` e `oab_dados/todas_questoes.json`: são a página publicada no GitHub Pages.
+
+### Usabilidade do app (2026-12-23)
+
+- **Conferir**: em 1280×800 o texto da questão começava a 619 px do alto; agora a 404. Filtros em uma linha, cabeçalho e barra do
+  PDF compactos, menu só com ícones até 1440 px nessa tela. No celular, setas de anterior e próxima.
+- **Painel**: "Exportar questões" (`/api/exportar`, grava em `data/exportacoes/`) e "Buscar provas novas" (`provas/tarefa.py`: roda o
+  `autopilot` em outro processo, um por vez, com etapa, registro e botão de interromper).
+- **Cadernos** no celular: cartões no lugar da tabela que rolava de lado.
+- **Revisão de artigos e Mapa das leis** agora são telas do app (`Revisao.tsx`, `Leis.tsx`, `imagemMapa.ts`), com as mesmas funções. As
+  páginas Python saíram; `/revisao.html?id=` e `/lei.html?norma=` redirecionam para a tela. `revisar` e `lei` abrem o app já nela e
+  precisam dele compilado; o terminal avisa quando `web/src` é mais novo que `web/dist`.
+- **Fila aleatória**: a posição de cada questão vem de um hash da semente com o id. Antes a lista era embaralhada, e ao sair uma revisada
+  a ordem mudava inteira, então "carregar mais" podia pular ou repetir questões.
+- Só conta como amostra de medição a questão aberta pela fila aleatória, não a aberta por um link.
+
+### Cadernos do Cebraspe com justificativas (2026-12-23)
+
+A SEPLAD-DF 2022 e a PC-PE 2023 saíram num PDF só: prova, gabarito preliminar e a justificativa da banca depois de cada questão.
+
+| Defeito | Efeito | Correção |
+|---|---|---|
+| "JUSTIFICATIVAS" sem as barras `\|\|` não era reconhecido | o texto da banca entrava na última alternativa das 273 questões lidas | `REGEX_JUSTIFICATIVAS_ME`; `*/` marca onde a justificativa acaba |
+| Sem ler a justificativa, letras soltas da prova viravam "gabarito" | respostas erradas nas duas provas (o selo `conferir` impediu a exportação) | `resposta_das_justificativas`: só responde com veredito em todas as alternativas e uma única certa |
+| Definitivo em um arquivo por parte (P1, P2) e a prova num só | ficava o preliminar | `_definitivos_por_partes`: mesmo cargo e cada parte com exatamente um gabarito |
+| "Questão 344" no lugar de 34 | a prova parava na 33 | `_sem_erro_de_digitacao` |
+| Texto-base de português ou inglês herdado pelas questões de Direito | apoio sem relação com a questão (todos os cadernos A–E do Cebraspe) | `_usa_o_texto_base`: solta só o texto com código que a questão não cita |
+| `limpar_orfas` não gravava | a limpeza do último concurso da coleta se perdia | grava na hora |
+
+Trava: gabarito que concorda com menos de 80% das justificativas impressas na própria prova é recusado.
+
+Medido com os PDFs em cache: SEPLAD-DF de 0 para 236 confirmadas (280 questões, 33 anuladas, 11 a conferir); PC-PE de 0 para 199 (220
+questões, 15 anuladas, 6 a conferir). Das 247 respostas da SEPLAD que dá para comparar, a justificativa e o definitivo coincidem em
+241; nas outras 6 vale o definitivo. Nos demais 16 concursos do Cebraspe em cache, só o texto-base mudou. `VERSAO_EXTRATOR` = `v3`.

@@ -18,7 +18,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from . import correcao, limpeza
+from . import confianca, correcao, limpeza
 
 POR_PAGINA = 40
 TIPOS_DE_ERRO = ("enunciado", "alternativas", "gabarito", "figura", "cargo", "outro")
@@ -39,6 +39,7 @@ CREATE INDEX IF NOT EXISTS ix_questao_qa ON questao(qa_status);
 
 def garantir(con):
     con.executescript(ESQUEMA)
+    confianca.garantir(con)
 
 
 # ---------------------------------------------------------------- filtros
@@ -76,13 +77,18 @@ def _filtros(q):
         pede("cf"); w.append("cf.questao_id IS NULL")
     elif conf in ("ok", "erro"):
         pede("cf"); w.append("cf.estado = ?"); args.append(conf)
+    if q.get("selo") in confianca.SELOS:
+        w.append("a.questao_id IN (SELECT questao_id FROM questao_confianca WHERE selo = ?)"); args.append(q["selo"])
+    if q.get("prova") in confianca.MOTIVOS:
+        w.append("a.questao_id IN (SELECT questao_id FROM questao_confianca WHERE motivos LIKE ?)")
+        args.append(f'%"{q["prova"]}"%')
     gab = q.get("gab")
     if gab == "sem":
         w.append("a.letra IS NULL AND a.gabarito_status != 'anulada'")
     elif gab == "anulada":
         w.append("a.gabarito_status = 'anulada'")
     elif gab == "preliminar":
-        w.append("a.gabarito_status = 'preliminar'")
+        w.append("a.letra IS NOT NULL AND a.caderno_id IN (SELECT id FROM caderno WHERE gabarito_situacao = 'preliminar')")
     elif gab == "duvida":
         w.append("a.caderno_id IN (SELECT id FROM caderno WHERE gabarito_vinculo IN ('media', 'baixa'))")
     if q.get("fig") == "1":
@@ -132,6 +138,7 @@ def opcoes(con, q=None):
         """SELECT d.id, d.nome, d.grupo, COUNT(*) FROM questao qs JOIN disciplina d ON d.id = qs.disciplina_id
            WHERE qs.id NOT IN (SELECT questao_id FROM questao_removida) GROUP BY d.id ORDER BY COUNT(*) DESC""")]
     return {"bancas": bancas, "concursos": concursos, "disciplinas": disciplinas, "tipos_de_erro": list(TIPOS_DE_ERRO),
+            "provas": [{"id": m, "texto": t} for m, t in confianca.MOTIVOS.items()],
             "motivos": [{"id": k, "questoes": v} for k, v in sorted(motivos.items(), key=lambda kv: -kv[1])]}
 
 
@@ -183,7 +190,18 @@ def _resumo(con):
             motivos[x] = motivos.get(x, 0) + 1
     erros = {r[0] or "outro": r[1] for r in con.execute(
         "SELECT tipo, COUNT(*) FROM conferencia WHERE estado = 'erro' GROUP BY 1")}
-    return {"questoes": total, "revisar": por_qa.get("revisar", 0), "conferidas": conf.get("ok", 0),
+    selos = {r[0]: r[1] for r in con.execute(
+        """SELECT selo, COUNT(*) FROM questao_confianca WHERE questao_id NOT IN (SELECT questao_id FROM questao_removida)
+           GROUP BY 1""")}
+    por_que = {}
+    for (ms,) in con.execute("""SELECT motivos FROM questao_confianca WHERE selo = 'conferir'
+                                AND questao_id NOT IN (SELECT questao_id FROM questao_removida)"""):
+        for m in json.loads(ms):
+            por_que[m] = por_que.get(m, 0) + 1
+    return {"selos": {s: selos.get(s, 0) for s in confianca.SELOS} if selos else None,
+            "selo_motivos": [{"id": m, "texto": confianca.MOTIVOS.get(m, m), "questoes": n}
+                             for m, n in sorted(por_que.items(), key=lambda kv: -kv[1])],
+            "questoes": total, "revisar": por_qa.get("revisar", 0), "conferidas": conf.get("ok", 0),
             "com_erro": conf.get("erro", 0), "sem_gabarito": sem_gab,
             "removidas": con.execute("SELECT COUNT(*) FROM questao_removida").fetchone()[0],
             "corrigidas": con.execute("SELECT COUNT(*) FROM questao_corrigida").fetchone()[0],
@@ -274,7 +292,8 @@ def questoes(con, q):
                       EXISTS (SELECT 1 FROM questao_corrigida qc WHERE qc.questao_id = qs.id),
                       EXISTS (SELECT 1 FROM questao_removida rm WHERE rm.questao_id = qs.id),
                       (SELECT COUNT(*) FROM aplicacao x WHERE x.questao_id = qs.id),
-                      EXISTS (SELECT 1 FROM imagem im WHERE im.questao_id = qs.id), d.qa_status
+                      EXISTS (SELECT 1 FROM imagem im WHERE im.questao_id = qs.id), d.qa_status,
+                      (SELECT selo FROM questao_confianca cq WHERE cq.questao_id = qs.id)
                FROM questao qs JOIN aplicacao a ON a.questao_id = qs.id AND a.caderno_id = ? AND a.numero = ?
                JOIN caderno d ON d.id = a.caderno_id JOIN concurso o ON o.id = d.concurso_id
                JOIN cargo g ON g.id = d.cargo_id LEFT JOIN conferencia cf ON cf.questao_id = qs.id
@@ -285,7 +304,7 @@ def questoes(con, q):
                       "qa": r[1], "motivos": _motivos(r[2]), "letra": r[3], "gabarito": r[4], "concurso": r[5],
                       "concurso_nome": r[6], "banca": r[7], "ano": r[8], "cargo": r[9], "tipo": r[10],
                       "conferencia": r[11], "tipo_erro": r[12] or None, "corrigida": bool(r[13]), "removida": bool(r[14]),
-                      "cadernos": r[15], "figura": bool(r[16]), "caderno_qa": r[17]})
+                      "cadernos": r[15], "figura": bool(r[16]), "caderno_qa": r[17], "selo": r[18]})
     return {"total": total, "pagina": pagina, "por_pagina": POR_PAGINA, "questoes": itens}
 
 
@@ -333,10 +352,11 @@ def _sinais(q, alts, ap, caderno, imagens):
             add("info", "Questão anulada pela banca.", "gabarito")
         elif ap["letra"] is None:
             add("erro", "Sem gabarito neste caderno.", "gabarito")
-        elif ap["gabarito_status"] == "preliminar":
-            add("aviso", "Só há o gabarito preliminar.", "gabarito")
+        elif ap.get("gabarito_situacao") == "preliminar":
+            add("aviso", "Só há o gabarito preliminar: a resposta ainda pode mudar com os recursos.", "gabarito")
     if caderno:
-        if caderno["gabarito_vinculo"] in ("media", "baixa"):
+        # sem seção escolhida e vínculo médio é prova de cargo único (OAB): não há outro cargo com que confundir
+        if caderno["gabarito_vinculo"] == "baixa" or (caderno["gabarito_vinculo"] == "media" and caderno["gabarito_secao"]):
             add("aviso", f"O gabarito do cargo foi escolhido por semelhança (confiança {caderno['gabarito_vinculo']}): "
                          f"seção \"{caderno['gabarito_secao'] or '?'}\". Confira se é o cargo certo.", "cargo")
         try:
@@ -354,6 +374,15 @@ def _sinais(q, alts, ap, caderno, imagens):
         if s["texto"] not in vistos:
             vistos.add(s["texto"]); unicos.append(s)
     return unicos
+
+
+def _da_confianca(selo):
+    """O que falta provar na resposta, no topo da questão."""
+    if not selo or selo[0] != "conferir":
+        return []
+    return [{"nivel": "erro" if m.endswith("_diverge") or m == "divergem" else "aviso",
+             "texto": confianca.MOTIVOS.get(m, m).capitalize() + ".", "onde": "gabarito"}
+            for m in json.loads(selo[1]) if m not in ("leitura", "voce_erro")]
 
 
 def questao(con, qid, cad=None):
@@ -383,6 +412,7 @@ def questao(con, qid, cad=None):
                           (ap["caderno"],)).fetchone()
     cf = con.execute("SELECT estado, tipo, nota, conferida_em FROM conferencia WHERE questao_id = ?", (qid,)).fetchone()
     removida = con.execute("SELECT motivo FROM questao_removida WHERE questao_id = ?", (qid,)).fetchone()
+    selo = con.execute("SELECT selo, motivos FROM questao_confianca WHERE questao_id = ?", (qid,)).fetchone()
     corrigida = con.execute("SELECT corrigida_em FROM questao_corrigida WHERE questao_id = ?", (qid,)).fetchone()
     aplicacoes = [{"caderno": a[0], "numero": a[1], "letra": a[2], "gabarito": a[4], "tipo": a[6], "fase": a[7],
                    "caderno_qa": a[8], "vinculo": a[10], "secao": a[11], "concurso": a[16], "concurso_nome": a[17],
@@ -390,9 +420,11 @@ def questao(con, qid, cad=None):
     return {"id": qid, "enunciado": q["enunciado"], "apoio": q["texto_apoio"], "alternativas": alts,
             "qa": q["qa_status"], "motivos": _motivos(q["qa_motivo"]), "disciplina": q["disciplina_raw"],
             "imagens": imagens, "aplicacao": {k: v for k, v in ap.items() if k not in ("letras_json", "qa_alertas")},
-            "aplicacoes": aplicacoes, "sinais": _sinais(q, alts, ap, caderno, imagens),
+            "aplicacoes": aplicacoes, "sinais": _da_confianca(selo) + _sinais(q, alts, ap, caderno, imagens),
             "edicao": correcao.estado(con, qid),      # o que o editor mostra: letras do primeiro caderno da correção
             "conferencia": dict(zip(("estado", "tipo", "nota", "em"), cf)) if cf else None,
+            "confianca": {"selo": selo[0], "rotulo": confianca.ROTULOS.get(selo[0], selo[0]),
+                          "motivos": [confianca.MOTIVOS.get(m, m) for m in json.loads(selo[1])]} if selo else None,
             "removida": removida[0] if removida else None, "corrigida": bool(corrigida)}
 
 
@@ -418,13 +450,14 @@ def conferir(con, corpo):
                ON CONFLICT(questao_id) DO UPDATE SET estado = excluded.estado, tipo = excluded.tipo,
                nota = excluded.nota, conferida_em = CURRENT_TIMESTAMP""", [(i, estado, tipo, nota) for i in existentes])
     con.commit()
+    confianca.reselar(con, existentes)
     invalidar()
     return {"ok": True, "afetadas": len(existentes)}
 
 
 # ---------------------------------------------------------------- rotas
 
-FILTROS_QUE_RESTRINGEM = ("banca", "concurso", "caderno", "status", "motivo", "disciplina", "gab", "fig", "corrigida", "q")
+FILTROS_QUE_RESTRINGEM = ("banca", "concurso", "caderno", "status", "motivo", "disciplina", "gab", "fig", "corrigida", "selo", "prova", "q")
 
 
 def remover_filtro(con, corpo):

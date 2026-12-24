@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from .core.http import Cliente
 from .lote import ResumoConcurso, ano_do_concurso, coletar_e_resumir
-from .pipeline import Politica
+from .pipeline import VERSAO_EXTRATOR, Politica
 
 # um concurso costuma aplicar a prova até ~3 anos depois do ano do slug ('dnit23' -> 2026),
 # e processos seletivos usam o ano de ingresso ('fempar27' faz prova em 2026)
@@ -49,12 +49,14 @@ def classificar_concurso(ref, docs, anos):
 
 
 def pendente(db, concurso_id, ano):
-    """Concurso já no banco precisa ser revisitado? Sim se algum caderno do ano está sem gabarito
-    ou só com o preliminar (a banca publica o definitivo semanas depois)."""
+    """Concurso já no banco precisa ser revisitado? Sim se algum caderno do ano está sem gabarito, só com o
+    preliminar (a banca publica o definitivo semanas depois) ou foi lido por uma versão anterior do leitor: quem
+    atualiza o programa recebe as correções sem precisar de --refazer (os PDFs já baixados são reaproveitados)."""
     linhas = db.con.execute(
-        "SELECT gabarito_situacao FROM caderno WHERE concurso_id=? "
+        "SELECT gabarito_situacao, extrator_versao FROM caderno WHERE concurso_id=? "
         "AND (data_aplicacao IS NULL OR substr(data_aplicacao, 1, 4)=?)", (concurso_id, str(ano))).fetchall()
-    return not linhas or any(r["gabarito_situacao"] != "definitivo" for r in linhas)
+    return not linhas or any(r["gabarito_situacao"] != "definitivo"
+                             or not (r["extrator_versao"] or "").startswith(f"{VERSAO_EXTRATOR}-") for r in linhas)
 
 
 def buscar_ano(adapter, db, data_dir, ano, politica=None, cliente=None, refazer=False,

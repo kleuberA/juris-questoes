@@ -5,8 +5,7 @@
     python -m provas coletar oab --concurso 13415
     python -m provas buscar fgv [--ano 2026 | 2019-] [--listar] [--refazer]   # todas as provas aplicadas no período
     python -m provas coletar-lote fgv oab -n 10 [--anos 2021-2024] [--aleatorio --seed 1] [--refazer]
-    python -m provas exportar --out data/questoes.jsonl [--incluir-revisar] [--so-juridicas | --juridicas-e-duvidosas]
-    python -m provas visualizar [--porta 8765]        # navegar, remover questões/disciplinas (salvo no banco)
+    python -m provas exportar --out data/questoes.jsonl [--incluir-preliminares | --incluir-revisar] [--so-juridicas | --juridicas-e-duvidosas]
     python -m provas auditar                          # defeitos nos dados, por banca (rode após a 1ª coleta de uma fonte nova)
     python -m provas regressao [--atualizar]          # reparseia os PDFs em cache e compara com a linha de base
     python -m provas classificar-juridica [--refazer]  # marca o que é legislação (roda sozinho após coletar)
@@ -23,6 +22,7 @@
     python -m provas lei [--norma cf:1988]            # mapa visual da lei: artigos x questões, texto e contexto
     python -m provas exportar-revisoes                # backup das suas decisões (também automático: data/revisoes_backup.json)
     python -m provas importar-revisoes arquivo.json   # devolve um backup ao banco
+    python -m provas confianca [--refazer]            # prova cada resposta contra os PDFs e dá o selo (idem)
     python -m provas verificar                        # confere os tipos de cada cargo entre si
     python -m provas conferir-gabaritos [--corrigir]  # o gabarito de cada caderno é do cargo certo? (PDFs do cache)
     python -m provas recoletar [--banca oab] [--concurso cprm]   # relê do cache tudo que já está no banco
@@ -31,7 +31,6 @@
     python -m provas importar-pdf fcc --prova p.pdf --gabarito g.pdf --nome "TRT 2 - Analista" --ano 2024
     python -m provas autopilot                        # todas as bancas, de 2019 até hoje, e tudo que vem depois
     python -m provas autopilot fgv --anos 2025-2026   # busca + classificação + leis + artigos + mapa + auditoria
-    python -m provas importar-legado                  # reaproveita os PDFs de fgv_dados/ e oab_dados/
 """
 import argparse
 import sys
@@ -44,7 +43,6 @@ from .core.models import CARGO_UNICO
 from .enrich.juridica import classificar_banco
 from .enrich.normas import classificar_banco as detectar_normas
 from .core.http import Cliente
-from .legado import semear_cache
 from .lote import ResumoConcurso, anos_padrao, coletar_lote, imprimir_relatorio, parse_anos
 from .pipeline import Politica, coletar
 
@@ -103,8 +101,18 @@ def _filtrar_areas(caminho_db):
     print(f"áreas de interesse: {r['dentro']} questões ficam, {r['fora']} fora das áreas (veja: python -m provas areas)")
 
 
+def conferir_confianca(caminho_db, refazer=False):
+    from . import confianca
+    contagem, motivos = confianca.executar(caminho_db, Path(caminho_db).parent, refazer)
+    print("confiança: " + ", ".join(f"{confianca.ROTULOS[s].lower()}: {n}" for s, n in contagem.items()))
+    for m, n in motivos.items():
+        print(f"  {n:6}  {confianca.MOTIVOS.get(m, m)}")
+    return contagem
+
+
 def _enriquecer(caminho_db, aprender=True):
-    """Tudo que roda sozinho depois de uma coleta: disciplina, jurídica, normas, artigos e mapa."""
+    """Tudo que roda sozinho depois de uma coleta: selo de confiança, disciplina, jurídica, normas, artigos e mapa."""
+    conferir_confianca(caminho_db)
     print("disciplinas (novas questões):", classificar_disciplinas(caminho_db, refazer=False))
     print("classificação jurídica (novas questões):", classificar_banco(caminho_db, refazer=False))
     _normas_e_artigos(caminho_db, aprender)
@@ -118,6 +126,24 @@ def _imprimir_mapa(linhas, por):
         marca = " *" if r["tem_revisar"] else ""
         print(f"  {i:3}. {alvo} {(r['norma_nome'] or r['norma_id'])[:55]:55} {r['questoes']:5} questões "
               f"{r['concursos']:4} concursos  {r['de']}-{r['ate']}{marca}")
+
+
+def _abrir_app(data, args, tela="", params=None):
+    """Serve o app (web/dist) e abre o navegador na `tela` pedida (rota no hash, ver web/src/rota.ts)."""
+    from urllib.parse import urlencode
+    from .servidor import servir
+    web = Path(__file__).resolve().parent.parent / "web"
+    pronto = web / "dist" / "index.html"
+    if not pronto.exists():
+        print("O app ainda não foi compilado. Rode uma vez:  cd web && npm install && npm run build")
+    elif any(f.stat().st_mtime > pronto.stat().st_mtime for f in (web / "src").rglob("*") if f.is_file()):
+        print("O app mudou desde a última compilação. Para ver as novidades:  cd web && npm install && npm run build")
+    consulta = urlencode({k: v for k, v in (params or {}).items() if v})
+    url = f"http://127.0.0.1:{args.porta}/" + (f"#/{tela}" + (f"?{consulta}" if consulta else "") if tela else "")
+    if not args.sem_abrir:
+        import webbrowser
+        webbrowser.open(url)
+    servir(data / "provas.db", web / "dist", args.porta, aviso=f"App em {url}  (Ctrl+C para parar)")
 
 
 def main(argv=None):
@@ -185,6 +211,9 @@ def main(argv=None):
 
     sub.add_parser("verificar")
 
+    s = sub.add_parser("confianca", help="prova cada resposta contra os PDFs e dá o selo (confirmada, a conferir...)")
+    s.add_argument("--refazer", action="store_true", help="confere de novo todos os cadernos, não só os novos")
+
     s = sub.add_parser("recoletar", help="relê (PDFs do cache) os concursos que já estão no banco, com o algoritmo atual")
     s.add_argument("--banca", action="append", default=[], help="só estas bancas (repetível)")
     s.add_argument("--concurso", action="append", default=[], help="só estes slugs (repetível)")
@@ -213,21 +242,20 @@ def main(argv=None):
     s.add_argument("--sem-leis", action="store_true", help="não baixa texto de lei do Planalto")
     s.add_argument("--delay", type=float, default=1.5)
 
-    s = sub.add_parser("importar-legado")
-    s.add_argument("--raiz", default=".", help="pasta que contém fgv_dados/ e oab_dados/")
-    s.add_argument("--delay", type=float, default=1.5)
 
-    s = sub.add_parser("exportar")
+
+    s = sub.add_parser("exportar", help="grava as questões confirmadas em JSONL (uma por linha)")
+    s.add_argument("--incluir-preliminares", action="store_true",
+                   help="também as que só têm gabarito preliminar (podem mudar nos recursos)")
     s.add_argument("--out", default=None)
     s.add_argument("--incluir-revisar", action="store_true")
     s.add_argument("--so-juridicas", action="store_true", help="só questões de legislação/direito")
     s.add_argument("--juridicas-e-duvidosas", action="store_true", help="legislação + as que pedem revisão")
 
-    s.add_argument("--incluir-removidas", action="store_true", help="inclui as questões que você removeu no visualizador")
+    s.add_argument("--incluir-removidas", action="store_true", help="inclui as questões que você removeu no app")
     s.add_argument("--ano", type=int, help="só questões aplicadas neste ano")
 
-    s = sub.add_parser("visualizar", help="abre o visualizador (com remoção de questões) em http://127.0.0.1:<porta>")
-    s.add_argument("--porta", type=int, default=8765)
+
 
     s = sub.add_parser("app", help="abre o app (web/, Vite): provas, artigos e leis mais cobrados, questões")
     s.add_argument("--porta", type=int, default=8765)
@@ -357,6 +385,9 @@ def main(argv=None):
             for v in db.verificar_cruzado():
                 print(f"{v['concurso']} | {v['cargo']} | tipos {v['tipos']}: {v['comuns']} em comum, "
                       f"divergências {v['divergentes'] or 'nenhuma'}")
+        elif args.cmd == "confianca":
+            db.con.commit()
+            conferir_confianca(data / "provas.db", args.refazer)
         elif args.cmd == "recoletar":
             alvo = [tuple(r) for r in db.con.execute("SELECT banca_id, slug FROM concurso ORDER BY banca_id, slug")
                     if (not args.banca or r[0] in args.banca) and (not args.concurso or r[1] in args.concurso)]
@@ -411,25 +442,9 @@ def main(argv=None):
             from .autopilot import executar as autopilot
             return autopilot(db, data, args.bancas or sorted(ADAPTERS), parse_anos(args.anos), args.refazer, not args.sem_leis,
                              Cliente(delay=args.delay))
-        elif args.cmd == "importar-legado":
-            cliente = Cliente(delay=args.delay)
-            for banca, slug, n in semear_cache(args.raiz, data):
-                print(f"\n== {banca}:{slug} ({n} PDF(s) reaproveitados do cache antigo)")
-                coletar(obter_adapter(banca), slug, db, data, Politica(), cliente)
-        elif args.cmd == "visualizar":
-            import subprocess
-            from .servidor import garantir_tabela, servir
-            garantir_tabela(data / "provas.db")
-            todas = data / "questoes_todas.jsonl"     # inclui as removidas, para dar para restaurar
-            n = db.exportar_jsonl(todas, incluir_revisar=True, incluir_removidas=True)
-            print(f"{n} questões; gerando visualizador.html…")
-            subprocess.run([sys.executable, "gerar_visualizador.py", str(todas), "visualizador.html"], check=True)
-            db.fechar()
-            servir(data / "provas.db", ".", args.porta)
-            return 0
         elif args.cmd == "app":
             import sqlite3
-            from .servidor import garantir_tabela, servir
+            from .servidor import garantir_tabela
             from .enrich.mapa import construir as construir_mapa
             db.con.commit()
             garantir_tabela(data / "provas.db")
@@ -439,17 +454,7 @@ def main(argv=None):
             if sem_mapa:
                 print("mapa de artigos:", construir_mapa(data / "provas.db"))
             db.fechar()
-            dist = Path(__file__).resolve().parent.parent / "web" / "dist"
-            url = f"http://127.0.0.1:{args.porta}/"
-            if not (dist / "index.html").exists():
-                print("O app ainda não foi compilado. Rode uma vez:  cd web && npm install && npm run build")
-                print("(ou, para desenvolver: deixe este servidor rodando e use  cd web && npm run dev)")
-                url += "revisao.html"
-            if not args.sem_abrir:
-                import webbrowser
-                webbrowser.open(url)
-            servir(data / "provas.db", dist if dist.exists() else ".", args.porta,
-                   aviso=f"App em {url}  (Ctrl+C para parar)")
+            _abrir_app(data, args)
             return 0
         elif args.cmd == "auditar":
             from .auditoria import auditar
@@ -489,16 +494,11 @@ def main(argv=None):
             reranker.avaliar(data / "provas.db", gravar=False)
         elif args.cmd == "lei":
             from .enrich.mapa import construir as construir_mapa
-            from .servidor import servir
             db.con.commit()
             print("mapa de artigos:", construir_mapa(data / "provas.db"))
-            url = f"http://127.0.0.1:{args.porta}/lei.html" + (f"?norma={args.norma}" if args.norma else "")
-            print(f"mapa da lei em {url}  (Ctrl+C para sair)")
-            if not args.sem_abrir:
-                import threading
-                import webbrowser
-                threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-            servir(data / "provas.db", ".", args.porta)
+            db.fechar()
+            _abrir_app(data, args, "leis", {"norma": args.norma})
+            return 0
         elif args.cmd == "padronizar-concursos":
             from .bancas import adapter as obter
             from .core.instituicao import derivar
@@ -555,19 +555,13 @@ def main(argv=None):
                 con.close()
         elif args.cmd == "revisar":
             from .enrich.mapa import construir as construir_mapa
-            from .servidor import garantir_tabela, servir
+            from .servidor import garantir_tabela
             db.con.commit()
             garantir_tabela(data / "provas.db")
             print("mapa de artigos:", construir_mapa(data / "provas.db"))
             db.fechar()
-            url = f"http://127.0.0.1:{args.porta}/revisao.html"
-            if args.amostra:            # amostra aleatória (fixa) de uma fonte `ok`, para medir a precisão real
-                url += f"?fonte={args.amostra}&status=ok&ordem=aleatoria&situacao=pendentes"
-            print(f"Revisão em {url}  (Ctrl+C para parar)")
-            if not args.sem_abrir:
-                import webbrowser
-                webbrowser.open(url)
-            servir(data / "provas.db", ".", args.porta)
+            # --amostra: amostra aleatória (fixa) de uma fonte `ok`, para medir a precisão real
+            _abrir_app(data, args, "revisao", {"fonte": args.amostra, "status": "ok"} if args.amostra else {})
             return 0
         elif args.cmd == "painel":
             from .painel import gerar
@@ -599,7 +593,8 @@ def main(argv=None):
         else:
             out = Path(args.out) if args.out else data / "questoes.jsonl"
             filtro = "sim+revisar" if args.juridicas_e_duvidosas else "sim" if args.so_juridicas else None
-            n = db.exportar_jsonl(out, args.incluir_revisar, filtro, args.incluir_removidas, args.ano)
+            n = db.exportar_jsonl(out, args.incluir_revisar, filtro, args.incluir_removidas, args.ano,
+                                  args.incluir_preliminares)
             print(f"{n} questões em {out.resolve()}")
     finally:
         db.fechar()

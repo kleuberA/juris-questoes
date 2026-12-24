@@ -79,7 +79,8 @@ class MapaDaLei(unittest.TestCase):
         srv = servir(self.db, self.tmp.name, porta, bloquear=False)
         try:
             base = f"http://127.0.0.1:{porta}"
-            self.assertIn("Mapa da lei", urllib.request.urlopen(f"{base}/lei.html").read().decode("utf-8"))
+            with urllib.request.urlopen(f"{base}/lei.html?norma=cf:1988") as r:
+                self.assertEqual(r.geturl(), f"{base}/#/leis?norma=cf:1988")
             e = json.loads(urllib.request.urlopen(f"{base}/api/lei/estrutura?norma=dl:2848:1940").read())
             self.assertEqual(len(e["artigos"]), 2)
             a = json.loads(urllib.request.urlopen(f"{base}/api/lei/artigo?norma=dl:2848:1940&artigo=art.%20155").read())

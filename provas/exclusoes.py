@@ -1,7 +1,7 @@
 """Tirar do mapa uma disciplina inteira (Medicina, TI, Português...): o ruído de questões que não são de lei.
 
 Excluir uma disciplina não apaga nada. As questões dela vão para `questao_removida` com o motivo
-"disciplina: <nome>", o mesmo mecanismo de remover uma questão no visualizador. Por isso somem do mapa, do app, da
+"disciplina: <nome>", o mesmo mecanismo de remover uma questão no app. Por isso somem do mapa, do app, da
 revisão e do `exportar`. Restaurar desfaz.
 
 A exclusão fica gravada (`disciplina_excluida`) e é reaplicada a cada coleta (`aplicar`, chamado no enriquecimento):

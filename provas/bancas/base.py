@@ -8,7 +8,7 @@ from ..core.http import Cliente
 from ..core.instituicao import derivar
 from ..core.models import CARGO_UNICO, Concurso, GabaritoItem, QuestaoLida, VinculoGabarito
 
-TIPOS_DOC = {"edital", "prova_objetiva", "prova_outra", "gabarito_prelim", "gabarito_def", "outro"}
+TIPOS_DOC = {"edital", "prova_objetiva", "prova_outra", "gabarito_prelim", "gabarito_def", "comunicado", "outro"}
 
 
 @dataclass
@@ -80,10 +80,27 @@ class BancaAdapter(ABC):
         respostas = self.ler_gabarito(doc, cargo, textos)
         return VinculoGabarito(respostas, confianca="media") if respostas else None
 
+    def secoes_de_gabarito(self, doc: Documento, textos) -> list:
+        """[(título, respostas)] de todas as seções do tipo deste caderno, sem escolher: o pipeline reconhece no
+        definitivo a seção que repete as respostas do preliminar. Vazio: a banca não usa isto."""
+        return []
+
+    def atos_posteriores(self, doc: Documento, docs: list[Documento], baixar) -> "AtosGabarito":
+        """O que foi publicado FORA do PDF do gabarito e muda as respostas deste caderno (comunicado de anulação).
+        `baixar(doc)` devolve o caminho do PDF. Padrão: a banca publica tudo no próprio gabarito."""
+        return AtosGabarito()
+
     def montar_concurso(self, ref: ConcursoRef) -> Concurso:
         orgao, esfera = derivar(self.id, ref.slug, ref.nome, ref.nome_completo)
         return Concurso(id=f"{self.id}:{ref.slug}", banca_id=self.id, slug=ref.slug,
                         nome=ref.nome, url_pagina=ref.url, orgao=orgao, esfera=esfera)
+
+
+@dataclass
+class AtosGabarito:
+    anuladas: set = field(default_factory=set)     # números NESTE caderno
+    definitivo: bool = False       # um ato diz que os recursos já foram julgados: o preliminar virou definitivo
+    alertas: list = field(default_factory=list)
 
 
 def cargo_ou_unico(doc):

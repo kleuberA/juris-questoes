@@ -9,7 +9,7 @@ from provas.bancas.oab import Oab
 from provas.busca import buscar_ano, candidato, classificar_concurso, pendente
 from provas.core.db import Banco
 from provas.core.models import Caderno, Concurso
-from provas.pipeline import Politica, selecionar
+from provas.pipeline import VERSAO_EXTRATOR, Politica, selecionar
 
 
 def ref(slug, nome=None):
@@ -101,11 +101,13 @@ class TestBuscar(unittest.TestCase):
         self.db.upsert_concurso(Concurso("falsa:a26", "falsa", "a26", "A", "http://x/a26"))
         self.assertTrue(pendente(self.db, "falsa:a26", 2026))          # nada coletado ainda
         cad = Caderno("falsa:a26", "http://x/p.pdf", "0" * 64, "Analista", data_aplicacao=date(2026, 5, 1),
-                      gabarito_situacao="preliminar")
+                      gabarito_situacao="preliminar", extrator_versao=f"{VERSAO_EXTRATOR}-teste")
         self.db.importar_caderno(cad, [], {})
         self.assertTrue(pendente(self.db, "falsa:a26", 2026))          # só o preliminar
         self.db.con.execute("UPDATE caderno SET gabarito_situacao='definitivo'")
         self.assertFalse(pendente(self.db, "falsa:a26", 2026))
+        self.db.con.execute("UPDATE caderno SET extrator_versao='v1-antigo'")      # lido antes das correções da 2.0
+        self.assertTrue(pendente(self.db, "falsa:a26", 2026))
 
 
 if __name__ == "__main__":
