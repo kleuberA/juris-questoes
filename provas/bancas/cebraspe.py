@@ -824,6 +824,12 @@ class Cebraspe(BancaAdapter):
         return CadernoLido(questoes=questoes, data=doc.data, alertas=alertas,
                            texto_extra=any(q.get("resposta") for q in lidas))
 
+    def estado_da_leitura(self, doc):
+        return self._justificadas.get(doc.url)
+
+    def receber_leitura(self, doc, estado):
+        self._justificadas[doc.url] = estado or {}
+
     def ler_gabarito(self, doc, cargo, textos):
         v = self.vincular_gabarito(doc, cargo, textos)
         return v.respostas if v else {}

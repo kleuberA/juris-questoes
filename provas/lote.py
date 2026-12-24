@@ -96,10 +96,10 @@ def coletar_lote(adapter, db, data_dir, n, politica=None, anos=None, aleatorio=F
     return resumos
 
 
-def coletar_e_resumir(adapter, ref, db, data_dir, politica, cliente, log=print):
+def coletar_e_resumir(adapter, ref, db, data_dir, politica, cliente, log=print, **pronto):
     """Coleta um concurso e devolve o resumo; um concurso quebrado não derruba o lote."""
     try:
-        res = coletar(adapter, ref.slug, db, data_dir, politica, cliente, log)
+        res = coletar(adapter, ref.slug, db, data_dir, politica, cliente, log, **pronto)
     except Exception as exc:
         log(f"  [erro   ] {type(exc).__name__}: {exc}")
         return ResumoConcurso(adapter.id, ref.slug, ref.nome, "erro", detalhe=f"{type(exc).__name__}: {exc}")

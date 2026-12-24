@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlparse
 
 from .bancas.base import BancaAdapter
 from .core.db import Banco
-from .core.http import Cliente
+from .core.http import Cliente, temporario
 from .core.models import CARGO_UNICO, Caderno, GabaritoItem, Relatorio
 from .core.normalize import normalizar, slug
 
@@ -92,6 +92,40 @@ def _descartar_se_nao_for_objetiva(lido, minimo=0.5):
         lido.alertas.append(f"só {com_alternativas} de {len(lido.questoes)} itens têm alternativas: "
                             "caderno sem questões de múltipla escolha (discursivo?), nada importado")
         lido.questoes = []
+
+
+def ler(adapter, doc, caminho, saida):
+    """(CadernoLido, alertas de fidelidade) de um caderno."""
+    lido = adapter.ler_caderno(doc, caminho, saida)
+    _descartar_se_nao_for_objetiva(lido)
+    return lido, [] if lido.texto_extra else _alertas_de_fidelidade(caminho, lido.questoes)
+
+
+def pasta_do_concurso(data_dir, adapter, ref):
+    return Path(data_dir) / "raw" / adapter.id / ref.slug
+
+
+def pasta_do_caderno(pasta, cargo, fase, doc):
+    return pasta / "cadernos" / f"{slug(cargo)}_{fase}_t{doc.caderno_tipo or 'x'}"
+
+
+def lotes_de_cadernos(candidatos, politica):
+    return [[c] for c in candidatos] if politica.todos_tipos else [candidatos]
+
+
+def adiantar(adiantador, adapter, ref, docs, data_dir, politica, com_leitura):
+    """Põe para baixar (e, com `com_leitura`, para ler) o que `coletar` vai pedir deste concurso com certeza: o 1º
+    caderno de cada cargo e os gabaritos dele. O resto (outro tipo, comunicados) continua sob demanda."""
+    pasta = pasta_do_concurso(data_dir, adapter, ref)
+    gabaritos = [d for d in docs if d.tipo_doc in ("gabarito_def", "gabarito_prelim")]
+    for (cargo, fase), candidatos in selecionar(docs, politica).items():
+        for doc, *_ in lotes_de_cadernos(candidatos, politica):
+            adiantador.baixar(doc, pasta / "pdfs")
+            if com_leitura:
+                adiantador.ler_depois(adapter, doc, pasta / "pdfs", pasta_do_caderno(pasta, cargo, fase, doc))
+            for grupo in adapter.gabaritos_do_caderno(doc, gabaritos_da_aplicacao(gabaritos, doc)):
+                for g in grupo:
+                    adiantador.baixar(g, pasta / "pdfs")
 
 
 def _situacao(g):
@@ -279,16 +313,18 @@ def selecionar(docs, politica):
 
 
 def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, politica=Politica(),
-            cliente: Cliente | None = None, log=print) -> list[Resultado]:
+            cliente: Cliente | None = None, log=print, adiantador=None, docs=None) -> list[Resultado]:
+    """`adiantador` (provas/adiantar.py) já tem PDFs e leituras prontos; `docs`, a lista de documentos já aberta."""
     cliente = cliente or Cliente()
     ref = adapter.obter_concurso(cliente, slug_concurso)
     concurso = adapter.montar_concurso(ref)
     db.upsert_banca(adapter.id, adapter.nome)
     db.upsert_concurso(concurso)
-    pasta = Path(data_dir) / "raw" / adapter.id / ref.slug
+    pasta = pasta_do_concurso(data_dir, adapter, ref)
     (pasta / "pdfs").mkdir(parents=True, exist_ok=True)
 
-    docs = adapter.listar_documentos(cliente, ref)
+    if docs is None:
+        docs = adapter.listar_documentos(cliente, ref)
     grupos = selecionar(docs, politica)
     log(f"{ref.nome}: {len(docs)} documentos, {len(grupos)} cargo(s)/fase(s) a coletar")
 
@@ -298,31 +334,33 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
     gabaritos = [d for t in ordem_gab for d in docs if d.tipo_doc == t]
     gab_pdf, gab_falhas = {}, set()
 
+    def baixar(doc):
+        if adiantador:
+            return adiantador.esperar(adiantador.baixar(doc, pasta / "pdfs"))
+        return _baixar(cliente, doc, pasta / "pdfs")
+
     def pdf_gabarito(g):
         if g.url not in gab_pdf:
-            gab_pdf[g.url] = _baixar(cliente, g, pasta / "pdfs")[0]
+            gab_pdf[g.url] = baixar(g)[0]
         return gab_pdf[g.url]
 
     resultados, anos = [], set()
     for (cargo, fase), candidatos in grupos.items():
         try:
-            lotes = [[c] for c in candidatos] if politica.todos_tipos else [candidatos]
-            for lote in lotes:
+            for lote in lotes_de_cadernos(candidatos, politica):
                 escolhido = None
                 for doc in lote:
-                    caminho, sha = _baixar(cliente, doc, pasta / "pdfs")
-                    nome_pasta = f"{slug(cargo)}_{fase}_t{doc.caderno_tipo or 'x'}"
-                    saida = pasta / "cadernos" / nome_pasta
+                    caminho, sha = baixar(doc)
+                    saida = pasta_do_caderno(pasta, cargo, fase, doc)
                     saida.mkdir(parents=True, exist_ok=True)
-                    lido = adapter.ler_caderno(doc, caminho, saida)
-                    _descartar_se_nao_for_objetiva(lido)
+                    lido, fidelidade = (adiantador.ler if adiantador else ler)(adapter, doc, caminho, saida)
                     completo = len(lido.questoes) > 0 and (
                         lido.n_esperado is None or len(lido.questoes) == lido.n_esperado)
                     if escolhido is None or completo or len(lido.questoes) > len(escolhido[2].questoes):
-                        escolhido = (doc, sha, lido, nome_pasta, caminho)
+                        escolhido = (doc, sha, lido, saida.name, fidelidade)
                     if completo:
                         break
-                doc, sha, lido, nome_pasta, caminho_pdf = escolhido
+                doc, sha, lido, nome_pasta, fidelidade = escolhido
                 rel_img = f"{adapter.id}/{ref.slug}/cadernos/{nome_pasta}/imagens"
                 for q in lido.questoes:
                     q.imagens = [f"{rel_img}/{n}" for n in q.imagens]
@@ -355,9 +393,7 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     gabarito_urls=vinculo.urls if vinculo else [], gabarito_origem=origem,
                     cargo_oficial=nome_oficial, capa=doc.capa)
                 rel = db.importar_caderno(caderno, lido.questoes, gab,
-                                          [*lido.alertas, *alertas_gab,
-                                           *([] if lido.texto_extra else
-                                             _alertas_de_fidelidade(caminho_pdf, lido.questoes))])
+                                          [*lido.alertas, *alertas_gab, *fidelidade])
                 resultados.append(Resultado(cargo, doc.caderno_tipo, rel))
                 alerta = f" | {len(rel.alertas)} alerta(s): {rel.alertas[0]}" if rel.alertas else ""
                 secao = (f" [seção '{vinculo.rotulo[:50]}', {vinculo.confianca}]"
@@ -365,9 +401,13 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                 log(f"  [{rel.status:7}] {cargo} tipo {doc.caderno_tipo}: {rel.lidas} questões "
                     f"({rel.novas} novas, {rel.reaproveitadas} já existiam, {rel.fundidas} por similaridade), "
                     f"gabarito {situacao or 'AUSENTE'}{secao}{alerta}")
+            db.anotar_coleta(concurso.id, cargo, fase, "ok")
         except Exception as exc:    # um cargo ruim não derruba o concurso inteiro
+            depois = temporario(exc)
+            db.anotar_coleta(concurso.id, cargo, fase, "temporaria" if depois else "definitiva")
             resultados.append(Resultado(cargo, None, erro=f"{type(exc).__name__}: {exc}"))
-            log(f"  [erro   ] {cargo}: {type(exc).__name__}: {exc}")
+            log(f"  [{'depois ' if depois else 'erro   '}] {cargo}: "
+                + (f"{exc} (a próxima coleta tenta de novo)" if depois else f"{type(exc).__name__}: {exc}"))
 
     if anos and concurso.ano is None:
         concurso.ano = min(anos)

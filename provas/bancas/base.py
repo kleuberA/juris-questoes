@@ -67,6 +67,15 @@ class BancaAdapter(ABC):
                      ) -> dict[int, GabaritoItem]:
         """Gabarito do caderno `doc` a partir dos PDFs de gabarito (já em ordem de preferência)."""
 
+    def estado_da_leitura(self, doc):
+        """O que `ler_caderno` guardou neste adapter e o gabarito vai precisar: a leitura pode rodar em outro processo
+        (provas/adiantar.py), e `receber_leitura` entrega isto ao adapter do processo principal."""
+        return None
+
+    def receber_leitura(self, doc, estado):
+        """Ver `estado_da_leitura`. Padrão: nada a guardar."""
+        return None
+
     def gabaritos_do_caderno(self, doc: Documento, gabaritos: list[Documento]) -> list[list[Documento]]:
         """Quais PDFs de gabarito tentar para o caderno `doc`, em grupos lidos juntos (um gabarito dividido em
         partes, como "conhecimentos básicos" + "específicos" de um caderno único). Padrão: todos, um a um; o

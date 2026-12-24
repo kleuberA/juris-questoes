@@ -109,13 +109,17 @@ class Sugestao:
         return "ok" if forte or (self.confirmada and self.trincas >= TRINCAS_CONFIRMADA) else "revisar"
 
 
+def _listas():
+    return defaultdict(list)       # com nome: assim o índice vai para os outros processos (paralelo.py)
+
+
 class Indice:
     """Texto das normas em memória: trincas por dispositivo (literal) e BM25 por artigo."""
 
     def __init__(self, con, normas=None, k1=1.2, b=0.75):
         filtro = f"WHERE norma_id IN ({','.join('?' * len(normas))})" if normas else ""
         self.unidades = defaultdict(list)                     # norma -> [(artigo, trincas, texto)]
-        self.por_trinca = defaultdict(lambda: defaultdict(list))
+        self.por_trinca = defaultdict(_listas)
         docs = defaultdict(lambda: defaultdict(list))          # norma -> artigo -> palavras
         self.rubrica = {}
         vistos = set()
@@ -145,8 +149,11 @@ class Indice:
             df = Counter(w for t in tf for w in t)
             n = len(nomes)
             idf = {w: math.log(1 + (n - d + 0.5) / (d + 0.5)) for w, d in df.items()}
-            self.bm25[nid] = (nomes, tf, tam, media, idf)
-        self.k1, self.b = k1, b
+            postos = defaultdict(list)          # palavra -> [(artigo, nota)]: só se visita quem tem a palavra
+            for i, t in enumerate(tf):
+                for w, f in t.items():
+                    postos[w].append((i, idf[w] * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
+            self.bm25[nid] = (nomes, dict(postos))
 
     @property
     def normas(self):
@@ -176,13 +183,12 @@ class Indice:
         q = sorted(set(palavras(texto)))       # soma sempre na mesma ordem (resultado reprodutível)
         out = []
         for nid in sorted(normas & self.normas):
-            nomes, tf, tam, media, idf = self.bm25[nid]
-            for i, t in enumerate(tf):
-                s = 0.0
-                for w in q:
-                    f = t.get(w)
-                    if f:
-                        s += idf[w] * f * (self.k1 + 1) / (f + self.k1 * (1 - self.b + self.b * tam[i] / media))
+            nomes, postos = self.bm25[nid]
+            notas = defaultdict(float)
+            for w in q:
+                for i, x in postos.get(w, ()):
+                    notas[i] += x
+            for i, s in sorted(notas.items()):
                 if s:
                     out.append(Sugestao(nid, nomes[i], "bm25", s, self.rubrica.get((nid, nomes[i]))))
         topo = max((x.score for x in out), default=0) or 1

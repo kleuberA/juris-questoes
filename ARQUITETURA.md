@@ -1224,3 +1224,28 @@ Trava: gabarito que concorda com menos de 80% das justificativas impressas na pr
 Medido com os PDFs em cache: SEPLAD-DF de 0 para 236 confirmadas (280 questões, 33 anuladas, 11 a conferir); PC-PE de 0 para 199 (220
 questões, 15 anuladas, 6 a conferir). Das 247 respostas da SEPLAD que dá para comparar, a justificativa e o definitivo coincidem em
 241; nas outras 6 vale o definitivo. Nos demais 16 concursos do Cebraspe em cache, só o texto-base mudou. `VERSAO_EXTRATOR` = `v3`.
+
+### Provas que só existem no arquivo da web (2026-12-24)
+
+A FGV tirou do ar provas antigas (`netstorage.fgv.br`); o coletor busca a cópia no web.archive.org.
+
+- O arquivo da web devolve o endereço em `http://`, e a porta 80 não respondia: agora é sempre `https://` (`HOSTS_HTTPS`).
+- Fora do ar, custava minutos por prova (60 s × 3). Agora espera 20 s para conectar e, depois da primeira falha, fica 10 minutos sem
+  procurá-lo (`PAUSA_ARQUIVO`). "Não respondeu" (`ArquivoForaDoAr`) deixou de ser confundido com "não tem cópia".
+- **Cargo que falhava era esquecido**: bastava outro cargo do concurso dar certo para ele contar como completo. `coleta_cargo` guarda como
+  terminou cada tentativa e `busca.faltam_cargos` volta ao concurso quando a falha foi temporária, ou quando a prova publicada não está no
+  banco e nunca foi anotada (coletas de versões anteriores). Falha definitiva (404 sem cópia) só com `--refazer`.
+
+### Coleta em paralelo (2026-12-24)
+
+Com 271 concursos só da FGV, o `autopilot` passava de 5 horas: um pedido por vez, 1,5 s de pausa fixa e um núcleo só.
+
+- **Uma linha grava, o resto adianta** (`provas/adiantar.py`): páginas e PDFs em threads (até 4 por site), leitura dos PDFs em processos
+  (núcleos menos um, no máximo 8). O banco recebe os cadernos na mesma ordem da fila, então o resultado é o mesmo. Conferido contra a versão
+  anterior: 9 concursos, 110 cadernos, 4 bancas, todas as tabelas e imagens idênticas.
+- **Ritmo por site** (`Cliente._vez`): os pedidos a um site saem com 0,5 s de intervalo (`--delay`), seja qual for o número de conexões. Se
+  ele recusar ou falhar, o intervalo dobra (até 16x). O arquivo da web tem fila própria: uma conexão, 4 s.
+- **Falha guardada**: um PDF que não veio é pedido uma vez por concurso, não uma vez por cargo.
+- **Contas**: alternativas idênticas não passam pela comparação letra a letra; o BM25 por lei só visita artigos que têm a palavra; lei
+  provável e questões parecidas usam até 4 processos (`provas/paralelo.py`) a partir de 3.000 questões.
+- Opções: `--conexoes`, `--delay`, `--processos` (0 = sem processos extras, para computador com pouca memória).

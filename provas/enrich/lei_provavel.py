@@ -30,6 +30,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from datetime import date
 
+from ..paralelo import mapear
 from .alinhamento import esconder_citacoes, palavras
 from .texto_juridico import contexto
 from .vizinhos import MIN_CASOS, MIN_SUGERIR, Base, _escolher, maiores, termos
@@ -197,10 +198,19 @@ def _candidatas(base, disc, leis, q, vetor, texto, excluir=None):
     return saida
 
 
+def _de_exemplo(d, q):
+    return _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].vetores[q], d["textos"][q], excluir=q)
+
+
+def _de_nova(d, q):
+    return _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].pesar(termos(d["textos"][q])), d["textos"][q])
+
+
 def calibrar_comparacao(base, disc, leis, textos, concurso):
     """(modelo, medição): cada exemplo, com a citação apagada, é previsto por um modelo que não viu o concurso dele."""
     from .reranker import ajustar, prob
-    grupos = {q: _candidatas(base, disc, leis, q, vet, textos[q], excluir=q) for q, vet in base.vetores.items()}
+    dados = {"base": base, "disc": disc, "leis": leis, "textos": {q: textos[q] for q in base.vetores}}
+    grupos = dict(zip(base.vetores, mapear(_de_exemplo, dados, base.vetores)))
     certa = {q: next(iter(base.rotulos[q]))[0] for q in grupos}
 
     def ajuste(qs):
@@ -281,14 +291,16 @@ def executar(caminho_db, log=print):
     de_direito = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel = 'sim'")}
     linhas, contagem = [], Counter()
     from .reranker import prob
-    for q in candidatas:
-        if q not in textos:
-            continue
-        vetor = base.pesar(termos(textos[q]))
+    alvos = [q for q in candidatas if q in textos]
+    prontas = {}
+    if modelo is not None:
+        dados = {"base": base, "disc": disc, "leis": leis, "textos": {q: textos[q] for q in alvos}}
+        prontas = dict(zip(alvos, mapear(_de_nova, dados, alvos)))
+    for q in alvos:
         if modelo is not None:
             # uma regra só: a medição do modelo já cobre os casos que as outras duas pegariam
             escolhida = max(((prob(x, modelo), lei, x, viz) for lei, x, viz in
-                             _candidatas(base, disc, leis, q, vetor, textos[q])), key=lambda e: e[:2], default=None)
+                             prontas[q]), key=lambda e: e[:2], default=None)
             if escolhida is None or escolhida[0] < SUGERIR_COMPARACAO:
                 continue
             nota, norma, x, (sim, viz) = escolhida
@@ -298,7 +310,7 @@ def executar(caminho_db, log=print):
                            round(nota, 3)))
             contagem[f"ok_{regra}" if regra else "revisar"] += 1
             continue
-        p = base.prever(vetor)
+        p = base.prever(base.pesar(termos(textos[q])))
         if not p or p[1] < MIN_SUGERIR / 2:
             continue
         (norma, _), sim, votos, viz = p

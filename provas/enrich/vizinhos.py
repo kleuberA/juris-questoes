@@ -25,6 +25,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from datetime import date
 
+from ..paralelo import mapear
 from .alinhamento import Indice, _carregar, esconder_citacoes, palavras
 
 VERSAO = 1
@@ -180,6 +181,15 @@ def _rotulos(con):
     return rot
 
 
+def _prever(d, q):
+    """(normas citadas com texto, previsão, o BM25 concorda) de uma questão sem artigo."""
+    normas = d["normas_q"].get(q, set()) & d["indice"].normas
+    p = d["base"].prever(d["base"].pesar(termos(d["textos"][q])), normas or None)
+    if not p or p[1] < MIN_SUGERIR:
+        return None
+    return normas, p, concorda_bm25(d["indice"], d["textos"][q], p[0], normas or None)
+
+
 def executar(caminho_db, log=print):
     """Calibra e prevê o artigo das questões sem artigo `ok` que são (ou podem ser) jurídicas."""
     con = sqlite3.connect(str(caminho_db))
@@ -218,15 +228,12 @@ def executar(caminho_db, log=print):
            ON f.questao_id = d.questao_id AND f.seq = d.seq
            WHERE d.artigo IS NOT NULL AND d.norma_id IS NOT NULL AND COALESCE(f.funcao, 'cobrado') = 'cobrado'""")}
     linhas, contagem = [], Counter()
-    for q in candidatas:
-        if q in com_ok or q not in textos:
+    alvos = [q for q in candidatas if q not in com_ok and q in textos]
+    dados = {"base": base, "indice": indice, "normas_q": normas_q, "textos": textos}
+    for q, previsto in zip(alvos, mapear(_prever, dados, alvos)):
+        if previsto is None:
             continue
-        normas = normas_q.get(q, set()) & indice.normas
-        p = base.prever(base.pesar(termos(textos[q])), normas or None)
-        if not p or p[1] < MIN_SUGERIR:
-            continue
-        rot, sim, votos, viz = p
-        conc = concorda_bm25(indice, textos[q], rot, normas or None)
+        normas, (rot, sim, votos, viz), conc = previsto
         grupo = "com_lei" if normas else "sem_lei"
         forte, concorda = regras[f"{grupo}:forte"]["limiar"], regras[f"{grupo}:concorda"]["limiar"]
         regra = None
