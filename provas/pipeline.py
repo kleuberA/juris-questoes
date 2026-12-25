@@ -106,7 +106,12 @@ def pasta_do_concurso(data_dir, adapter, ref):
 
 
 def pasta_do_caderno(pasta, cargo, fase, doc):
-    return pasta / "cadernos" / f"{slug(cargo)}_{fase}_t{doc.caderno_tipo or 'x'}"
+    """Nome cortado leva um código do cargo: "Consultor Legislativo Área I", "Área II"... ficavam todos na mesma pasta, e as
+    figuras de um caderno podiam cair por cima das do outro."""
+    nome = slug(cargo)
+    if len(slug(cargo, None)) > len(nome):
+        nome += "_" + hashlib.sha256(cargo.encode()).hexdigest()[:8]
+    return pasta / "cadernos" / f"{nome}_{fase}_t{doc.caderno_tipo or 'x'}"
 
 
 def lotes_de_cadernos(candidatos, politica):
@@ -165,6 +170,22 @@ def concordancia(respostas, questoes, conhecidas):
     return iguais, comparadas
 
 
+def _rival(escolha, opcoes):
+    """URL de outro gabarito tão bom quanto o escolhido (mesma situação, confiança e nota) mas com respostas diferentes: nada
+    no título separa os dois (outro turno, outra aplicação) e um deles é de outra prova. None se não há, ou se as respostas
+    já conhecidas confirmam o escolhido. Uma retificação muda poucas letras e não conta."""
+    respostas, situacao, _, v = escolha
+    if any(o[3][3] is v and o[2][2] >= 0.9 for o in opcoes):
+        return None
+    for *_, (outras, sit, url, w) in opcoes:
+        comuns = [n for n in respostas if n in outras and respostas[n].letra and outras[n].letra]
+        if w is v or (sit, w.confianca) != (situacao, v.confianca) or abs((w.nota or 0) - v.nota) >= 0.02 or len(comuns) < 10:
+            continue
+        if sum(respostas[n].letra == outras[n].letra for n in comuns) < 0.7 * len(comuns):
+            return url
+    return None
+
+
 def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=None, log=print, conhecidas=None):
     """((respostas, situação, url, vínculo), alertas) do melhor gabarito do caderno entre TODOS os PDFs da
     aplicação (nunca o primeiro que serve: o PDF dos médicos tem "Radioterapia" e o certo para o caderno de
@@ -214,6 +235,8 @@ def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=No
             alertas.append(f"gabarito: {v.motivo}")
         elif v.confianca == "baixa" and v.n_cargos > 1:
             alertas.append(f"gabarito: seção '{v.rotulo}' escolhida com nota baixa ({v.nota})")
+        elif v.nota and (rival := _rival(escolha, compativeis)):
+            alertas.append(f"gabarito: outro PDF serve igualmente a este cargo com respostas diferentes ({rival.rsplit('/', 1)[-1]})")
         return escolha, alertas
     for g, v in sorted(recusas, key=lambda r: not r[1].conflito)[:1]:
         alertas.append(f"gabarito: {v.motivo} ({g.url.rsplit('/', 1)[-1]})")

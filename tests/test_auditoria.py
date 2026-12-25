@@ -347,6 +347,31 @@ class Auditoria(unittest.TestCase):
             self.assertEqual(pior, 1)
             db.fechar()
 
+    def test_ligadura_perdida_no_texto_guardado_segue_marcada(self):
+        """A mesma questão veio de dois cadernos, um deles com a fonte defeituosa: a leitura boa substitui a ruim e, se o
+        texto guardado ainda tem o defeito, a marca não sai."""
+        from provas.auditoria import auditar
+        ruim, boa = ENUN + " qxzVwpk importante", ENUN + " qualquer importante"
+        gab = {1: GabaritoItem("A")}
+        with tempfile.TemporaryDirectory() as d:
+            db = Banco(Path(d) / "t.db")
+            db.upsert_banca("x", "X")
+            db.upsert_concurso(Concurso("x:c", "x", "c", "C", "http://c"))
+            for url, texto in (("u1", ruim), ("u2", ruim)):
+                db.importar_caderno(Caderno("x:c", url, url, cargo=url, tipo="1"),
+                                    [QuestaoLida(1, texto, dict(zip("ABCD", ALTS)))], gab)
+            db.con.execute("UPDATE questao SET qa_status='ok', qa_motivo=''")        # como estava num banco antigo
+            self.assertEqual(db.marcar_defeitos_soltos(), 1)
+            self.assertEqual(db.marcar_defeitos_soltos(), 0)
+            self.assertEqual(auditar(Path(d) / "t.db", lambda *_: None)[1], 0)
+            qid = db.con.execute("SELECT id FROM questao").fetchone()[0]
+            db._marcar(qid, set())
+            self.assertEqual(db.con.execute("SELECT qa_status FROM questao").fetchone()[0], "revisar")
+            db._melhorar(qid, boa, None, dict(zip("ABCD", ALTS)), dict(zip("ABCD", range(4))), "n")
+            db._marcar(qid, set())
+            self.assertEqual(tuple(db.con.execute("SELECT enunciado, qa_status FROM questao").fetchone()), (boa, "ok"))
+            db.fechar()
+
     def test_camel_case_de_codigo_nao_e_ligadura_perdida(self):
         from provas.core.pdf import ligaduras_perdidas
         self.assertEqual(ligaduras_perdidas("CREATE TABLE #VendaLivro (PrecoVenda DECIMAL); idVenda, ofVirtual"), 0)

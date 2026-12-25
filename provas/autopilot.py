@@ -76,6 +76,8 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
             print("depois da recoleta:", contagem)
 
         etapa("3. confiança, disciplina, jurídica e leis citadas")
+        if soltas := db.marcar_defeitos_soltos():
+            print(f"questões com defeito de leitura que estavam sem aviso, agora marcadas para revisão: {soltas}")
         _classificar(caminho)
 
     if com_leis:

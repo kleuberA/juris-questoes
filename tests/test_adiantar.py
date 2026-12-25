@@ -192,5 +192,30 @@ class TestContas(unittest.TestCase):
         self.assertIsNone(mapear_alternativas({"A": "um", "B": "azul"}, ["um", "verde"]))
 
 
+class DetalhesDaLeitura(unittest.TestCase):
+    def test_erro_do_pymupdf_atravessa_o_processo_com_o_motivo(self):
+        """CPRM 2025: o log dizia "cannot pickle 'SwigPyObject'" no lugar do erro de verdade."""
+        import pickle
+
+        import pymupdf
+
+        from provas import adiantar
+
+        def falha(*_):
+            pymupdf.mupdf.fz_open_document("nao-existe.pdf")
+        with mock.patch("provas.pipeline.ler", falha), mock.patch.dict(adiantar.ADAPTERS, {"x": lambda: None}), \
+                self.assertRaises(RuntimeError) as e:
+            adiantar._ler_no_processo("x", None, None, None)
+        self.assertIn("nao-existe.pdf", str(pickle.loads(pickle.dumps(e.exception))))
+
+    def test_cargos_de_nome_comprido_nao_dividem_a_pasta(self):
+        from provas.pipeline import pasta_do_caderno
+        doc = Documento("prova_objetiva", "u", "t", "c", caderno_tipo="1")
+        base = "Analista em Geociências - Comunicação - Produção e divulgação de conteúdo "
+        a, b = (pasta_do_caderno(Path("p"), base + fim, "objetiva", doc) for fim in ("textual", "audiovisual"))
+        self.assertNotEqual(a, b)
+        self.assertEqual(pasta_do_caderno(Path("p"), "Contador", "objetiva", doc).name, "Contador_objetiva_t1")
+
+
 if __name__ == "__main__":
     unittest.main()

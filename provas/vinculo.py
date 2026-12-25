@@ -27,13 +27,13 @@ def _texto(caminho, so_capa=False):
 
 
 def _reler(tarefa):
-    """(gabarito, [(caderno, prova, tipo, cargo, url da prova)]) -> [(caderno, (vínculo, capa))]. Roda em outro processo."""
+    """(gabarito, [(caderno, prova, tipo, cargo, url da prova, url do gabarito)]) -> [(caderno, (vínculo, capa))]. Roda em outro processo."""
     from .bancas import fgv
     gab, cadernos = tarefa
     texto, saida = _texto(gab), []
-    for cad, prova, tipo, cargo, url in cadernos:
+    for cad, prova, tipo, cargo, url, url_gab in cadernos:
         capa = _texto(prova, so_capa=True)
-        saida.append((cad, (fgv.vincular_gabarito(texto, tipo, [cargo], capa, url), capa)))
+        saida.append((cad, (fgv.outro_turno(url_gab, cargo, capa) or fgv.vincular_gabarito(texto, tipo, [cargo], capa, url), capa)))
     return saida
 
 
@@ -54,7 +54,7 @@ def conferir(caminho_db, data_dir, gravar=True, log=print):
         pasta = Path(data_dir) / "raw" / "fgv" / c["concurso_id"].split(":", 1)[1] / "pdfs"
         prova, gab = destino_pdf(pasta, c["url_prova"]), destino_pdf(pasta, c["url_gabarito"])
         if prova.exists() and gab.exists():
-            por_gabarito.setdefault(str(gab), []).append((c["id"], str(prova), c["tipo"], c["cargo"], c["url_prova"]))
+            por_gabarito.setdefault(str(gab), []).append((c["id"], str(prova), c["tipo"], c["cargo"], c["url_prova"], c["url_gabarito"]))
         else:
             contagem["sem_pdf"] += 1
     lidos = {}

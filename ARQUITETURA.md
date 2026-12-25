@@ -1323,3 +1323,24 @@ citados por sigla ou por extenso são a mesma norma; estado fictício ("Alfa") n
 
 **O que não foi automatizado.** Remover por vocabulário (Excel, triângulo, tabela-verdade) as questões em que o classificador ficou em dúvida:
 o teste pegou 115 de 6.234, e entre elas havia questões de previdência e de ato administrativo. Sem 100% de certeza, continuam esperando você.
+
+## 39. Gabarito do outro turno e outros defeitos vistos na 1ª rodada completa (2026-12-25)
+
+**Manhã com respostas da tarde** (`bancas/fgv.outro_turno`). Na Câmara dos Deputados 2023 o mesmo cargo fez prova nos dois turnos, os dois
+PDFs de gabarito têm o mesmo título de seção e o turno só aparece no nome do arquivo ("...-edital-4-tarde.pdf"). Cadernos da manhã ficaram com
+as respostas da tarde e vínculo "alta". Agora o PDF do turno contrário ao da capa é recusado. `conferir` usa a mesma regra, então o autopilot
+acha e recoleta sozinho o que já estava gravado assim.
+
+**Rede geral** (`pipeline._rival`). Se dois PDFs servem igualmente ao cargo (mesma situação, confiança e nota) e discordam em mais de 30% das
+respostas, o caderno vai para revisão em vez de passar por bom, a não ser que respostas já conhecidas confirmem o escolhido.
+
+**Menores.** "de 3ª Classe" no título é degrau da carreira, não outra especialidade (Perito Legista, PC-RJ 2021). Cargo de nome cortado ganha
+um código na pasta do caderno: vários dividiam a mesma pasta de figuras. O erro do PyMuPDF volta do processo auxiliar com o motivo. A marca de
+"letras perdidas" vale para o texto guardado, e `Banco.marcar_defeitos_soltos` marca o que tinha entrado sem ela.
+
+**Título que casa pela metade.** Com nota abaixo de 0,60, uma especialidade alheia no título já derruba a seção: a Área XIII da tarde ficava com
+o gabarito de "Informática Legislativa" porque um "c" minúsculo fazia a seção certa se perder (agora lida).
+
+**Medido.** Banco da Câmara 2023 feito com o código anterior e consertado pelo autopilot novo: cadernos em revisão 23 -> 3 (de 68), questões em
+revisão 84 -> 16, cadernos que concordam entre si 13 -> 34 (de 35). Em 272 pares caderno x gabarito de 28 concursos da FGV, a regra nova só
+mudou 2, os dois vínculos errados da EBSERH 2024.
