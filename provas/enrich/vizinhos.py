@@ -26,7 +26,7 @@ from datetime import date
 
 from ..paralelo import mapear
 from .alinhamento import Indice, _carregar, esconder_citacoes, palavras
-from .vetores import Postos, maiores
+from .vetores import Postos, Vetores, maiores
 
 VERSAO = 1
 K = 5                       # vizinhos que votam
@@ -81,7 +81,7 @@ class Base:
         self.n = len(brutos)
         self.df = Counter(w for v in brutos.values() for w in v)
         self.idf = {w: math.log((self.n + 1) / (d + 1)) + 1 for w, d in self.df.items()}
-        self.vetores = {q: self.pesar(v) for q, v in brutos.items()}
+        self.vetores = Vetores((q, self.pesar(v)) for q, v in brutos.items())
         self._prontos = {}                              # vizinhas de cada exemplo: mais de uma calibração as usa
         self.nomes = list(self.vetores)
         self.posicao = {q: i for i, q in enumerate(self.nomes)}
@@ -90,7 +90,12 @@ class Base:
             for w, x in p.items():
                 if self.df[w] <= MAX_DF * self.n:
                     listas[w].append((i, x))
+        del brutos
         self.postos = Postos(listas, self.n)
+
+    def so_prever(self):
+        """Solta os vetores dos exemplos: só a calibração precisa deles, e iriam copiados para cada processo."""
+        self.vetores, self._prontos = Vetores(()), {}
 
     def pesar(self, contagem):
         novo = math.log(self.n + 1) + 1
@@ -99,13 +104,14 @@ class Base:
         return {w: x / norma for w, x in p.items()}
 
     def vizinhos(self, vetor, excluir=None):
-        if excluir in self._prontos and vetor is self.vetores.get(excluir):
+        proprio = excluir is not None and getattr(vetor, "de", None) == excluir
+        if proprio and excluir in self._prontos:
             return self._prontos[excluir]
         s = self.postos.somar(vetor, list(vetor.values()))
         if s is not None and excluir in self.posicao:
             s[self.posicao[excluir]] = 0
         saida = [(self.nomes[i], x) for i, x in maiores(s, K, self.nomes.__getitem__)]
-        if excluir is not None and vetor is self.vetores.get(excluir):
+        if proprio:
             self._prontos[excluir] = saida
         return saida
 
@@ -182,16 +188,16 @@ def _rotulos(con):
     return rot
 
 
-def _prever(d, q):
+def _prever(d, alvo):
     """(normas citadas com texto, previsão, o BM25 concorda) de uma questão sem artigo."""
-    normas = d["normas_q"].get(q, set()) & d["indice"].normas
-    p = d["base"].prever(d["base"].pesar(termos(d["textos"][q])), normas or None)
+    texto, normas = alvo
+    p = d["base"].prever(d["base"].pesar(termos(texto)), normas or None)
     if not p or p[1] < MIN_SUGERIR:
         return None
-    return normas, p, concorda_bm25(d["indice"], d["textos"][q], p[0], normas or None)
+    return normas, p, concorda_bm25(d["indice"], texto, p[0], normas or None)
 
 
-def executar(caminho_db, log=print):
+def executar(caminho_db, log=print, indice=None):
     """Calibra e prevê o artigo das questões sem artigo `ok` que são (ou podem ser) jurídicas."""
     con = sqlite3.connect(str(caminho_db))
     con.execute("PRAGMA foreign_keys = ON")
@@ -209,7 +215,7 @@ def executar(caminho_db, log=print):
     quest, normas_q = _carregar(con)
     textos = {q: f"{e} {c}" for q, (e, c) in quest.items()}
     base = Base(textos, rotulos)
-    indice = Indice(con)
+    indice = Indice.usar(con, indice)
     regras = calibrar(base, indice, textos, normas_q)
     hoje = date.today().isoformat()
     con.execute("DELETE FROM calibracao_vizinho")
@@ -230,8 +236,9 @@ def executar(caminho_db, log=print):
            WHERE d.artigo IS NOT NULL AND d.norma_id IS NOT NULL AND COALESCE(f.funcao, 'cobrado') = 'cobrado'""")}
     linhas, contagem = [], Counter()
     alvos = [q for q in candidatas if q not in com_ok and q in textos]
-    dados = {"base": base, "indice": indice, "normas_q": normas_q, "textos": textos}
-    for q, previsto in zip(alvos, mapear(_prever, dados, alvos)):
+    base.so_prever()
+    itens = [(textos[q], normas_q.get(q, set()) & indice.normas) for q in alvos]
+    for q, previsto in zip(alvos, mapear(_prever, {"base": base, "indice": indice}, itens)):
         if previsto is None:
             continue
         normas, (rot, sim, votos, viz), conc = previsto

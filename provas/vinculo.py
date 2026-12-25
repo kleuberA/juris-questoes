@@ -94,6 +94,11 @@ def conferir(caminho_db, data_dir, gravar=True, log=print):
 PASSADAS = 3
 
 
+def _respostas(db, cid):
+    return db.con.execute("""SELECT a.caderno_id, a.numero, a.letra, a.gabarito_status FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id
+                             WHERE k.concurso_id=? ORDER BY 1, 2""", (cid,)).fetchall()
+
+
 def recoletar(db, data_dir, problemas, politica, cliente):
     """Recoleta (PDFs do cache; internet só para a página) os concursos dos `problemas` devolvidos por `conferir`."""
     from .bancas import adapter
@@ -104,11 +109,15 @@ def recoletar(db, data_dir, problemas, politica, cliente):
         db.con.execute("DELETE FROM coleta_vista WHERE concurso_id=?", (cid,))    # a próxima busca olha de novo
         try:
             for _ in range(PASSADAS):
+                antes = _respostas(db, cid)
                 coletar(adapter(banca), slug, db, data_dir, politica, cliente)
                 # as respostas do gabarito errado ainda estavam no banco e contradisseram os outros cargos: com elas já
                 # trocadas, a leitura seguinte limpa os avisos (TJ-RJ 2025: 6 dos 8 cargos)
                 if not db.con.execute("SELECT 1 FROM caderno WHERE concurso_id=? AND (qa_alertas LIKE '%por outros cargos%' "
                                       "OR qa_alertas LIKE '%diverge de outro caderno%')", (cid,)).fetchone():
+                    break
+                # nenhuma resposta mudou nesta leitura: outra daria os mesmos avisos (a divergência é da própria prova)
+                if [tuple(r) for r in _respostas(db, cid)] == [tuple(r) for r in antes]:
                     break
         except Exception as exc:        # um concurso fora do ar não impede os outros
             print(f"  não deu agora ({type(exc).__name__}: {exc}); a próxima execução tenta de novo")

@@ -415,6 +415,19 @@ def contradiz(rotulo, ev, minimo=2):
                                    if t and t not in NAO_DISTINGUE and not re.search(r"\d", t)) for e in nomes)
 
 
+def especialidade_alheia(rotulo, ev):
+    """Só o começo do título é deste cargo: nada do que vem depois do 1º travessão aparece na página, no arquivo ou na
+    capa. "Analista Legislativo - Técnica Legislativa" casava com a linha "ANALISTA LEGISLATIVO" da capa do Médico da Área
+    Medicina de Emergência e dava nota 0,9 (Câmara 2023)."""
+    inicio, _, resto = re.sub(r"\s+[-–—]\s+", "\0", rotulo or "", count=1).partition("\0")
+    inicio = _tokens_cargo(inicio)
+    proprias = [t for t in _tokens_cargo(resto) if t not in NAO_DISTINGUE | {"bacharel", "licenciatura"}
+                and not any(_parecidos(t, i) for i in inicio)]
+    fontes = [t for fonte in (ev.nomes, ev.capa) for e in fonte for t in e]
+    return bool(inicio and proprias) and contradiz(rotulo, ev, 1) and not any(
+        _parecidos(t, e) or len(t) > 6 and t[:6] == e[:6] for t in proprias for e in fontes)    # "Enfermeiro" x "enfermagem"
+
+
 def pontuar_cargo(rotulo, alvo, capa=None):
     """Atalho: nota do título `rotulo` para os nomes `alvo` e o texto da capa."""
     return pontuar_secao(rotulo, evidencias_do_caderno(alvo, capa))[0]
@@ -600,6 +613,7 @@ NOTA_MINIMA = 0.30      # abaixo disso, com outras seções no gabarito, nenhuma
 NOTA_SEGURA = 0.50      # abaixo disso, se a capa fala de outro cargo, a seção é de outro cargo
 NOTA_ALTA = 0.75
 NOTA_FRACA = 0.60       # casou pela metade: qualquer especialidade alheia no título derruba
+NOTA_TITULO_INTEIRO = 0.95      # abaixo disso só um pedaço do título casou
 MARGEM_EMPATE = 0.03
 MARGEM_SOMA = 0.2       # diferença na soma das fontes (página + capa) que desfaz um empate de nota
 PRECISAO_MINIMA = 0.66  # o título tem palavra demais que nenhuma evidência traz ("Procurador Municipal" para
@@ -658,7 +672,8 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
             nota, desempate, precisao = pontuar_secao(rotulo, ev, codigo, comuns, ubiquos)
             # nota fraca: uma palavra alheia já basta ("Analista Legislativo - Informática Legislativa" para o "Analista
             # Legislativo / Consultoria - Consultor Legislativo Área XIII", nota 0,5)
-            if not (codigo and ev.codigos) and contradiz(rotulo, ev, 1 if nota < NOTA_FRACA else 2):
+            if not (codigo and ev.codigos) and (contradiz(rotulo, ev, 1 if nota < NOTA_FRACA else 2)
+                                                or nota < NOTA_TITULO_INTEIRO and especialidade_alheia(rotulo, ev)):
                 nota = min(nota, NOTA_CONTRADIZ)
             cands.append((nota, desempate, -k, respostas, rotulo, precisao))
         cands.sort(key=lambda c: c[:3], reverse=True)

@@ -21,7 +21,12 @@ Duas técnicas de recuperação de artigos de lei (a mesma tarefa da competiçã
                                ser o mesmo artigo com uma palavra trocada
      knn, knn_1o               votos das questões parecidas já rotuladas (TF-IDF, ver vizinhos.py)
      rubrica                   o nome do artigo ("Roubo", "Da prescrição") aparece na questão
-   O 1º colocado vira `ok` quando a probabilidade passa do limiar medido (precisão >= 90%, Wilson >= 0,87, >= 30
+3. Confiança no 1º colocado (`CONFIANCA`)
+   A probabilidade de cada candidato é calculada sozinha: 0,8 com o 2º em 0,1 e 0,8 com o 2º em 0,75 dão a mesma nota,
+   mas o segundo caso é quase um empate. Uma segunda regressão junta a probabilidade do 1º, a folga sobre o 2º, a parte
+   dele no total e quantas leis a questão cita. Medido 2026-12-25 (182 questões, 12 divisões): com 90% de acerto, passam
+   55% das questões em vez de 30%; deixando concursos inteiros de fora, 53% em vez de 27%.
+   O 1º colocado vira `ok` quando essa confiança passa do limiar medido (precisão >= 95%, Wilson >= 0,90, >= 30
    casos) na validação cruzada por questão: cada questão é reordenada por um modelo que não a viu.
 
 Avaliação (`avaliar`, comando `avaliar-artigos`): as questões que CITAM o artigo cobrado (interpretacao.py), com a
@@ -50,7 +55,8 @@ SEMENTES = (7, 11, 13)       # divisões da validação cruzada
 K1, B = 1.2, 0.75
 SINAIS = ("bm25", "bm25_1o", "bm25_pos", "exp", "exp_1o", "prior", "lit_enun", "lit_corr", "alternativas",
           "knn", "knn_1o", "rubrica")
-META, WILSON_MIN, MINIMO = 0.90, 0.87, 30
+CONFIANCA = ("p", "folga", "parte", "leis")
+META, WILSON_MIN, MINIMO = 0.95, 0.90, 30       # era 0,90 e 0,87 antes da confiança pela disputa
 FONTES_EXCLUIDAS = ("inferido_vizinho", "inferido_rerank")    # rótulos que vêm de inferência por questões
 
 
@@ -130,13 +136,11 @@ def literal_por_artigo(indice, texto, normas):
     saida = {}
     if len(qsh) < 3:
         return saida
+    chaves = indice.vocabulario.chaves(qsh)
     for nid in sorted(normas & indice.normas):
-        hits = Counter(k for s in qsh for k in indice.por_trinca[nid].get(s, ()))
-        for k, h in hits.items():
-            if h < 3:
-                continue
-            art, ush, _ = indice.unidades[nid][k]
-            sc = h / min(len(qsh), len(ush))
+        for k, h in indice.trechos[nid].contar(chaves, 3):
+            art, tam, _ = indice.unidades[nid][k]
+            sc = h / min(len(qsh), tam)
             if sc > saida.get((nid, art), 0):
                 saida[(nid, art)] = sc
     return saida
@@ -156,6 +160,19 @@ class Contexto:
         self.exp = Expansao(self.textos, self.rot)
         from .vizinhos import Base
         self.knn = Base(self.textos, self.rot) if len(self.rot) >= 30 else None
+
+    def so_os(self, qs):
+        """Solta o texto das outras questões e o que não entra na conta: vai uma cópia para cada processo."""
+        self.quest = {q: self.quest[q] for q in qs if q in self.quest}
+        self.alts = {q: self.alts.get(q, []) for q in qs}
+        self.textos = self.normas_q = self.rot = None
+
+    def so_prever(self):
+        """Idem, para questão nova: não há resposta própria a tirar das contas."""
+        self.so_os(())
+        self.exp.contrib, self.exp.tf, self.exp.tam = {}, {}, {}
+        if self.knn is not None:
+            self.knn.so_prever()
 
     def candidatos(self, q, normas, excluir=()):
         """[(rótulo, sinais)] dos candidatos de uma questão. `excluir`: os rótulos da própria questão (medição)."""
@@ -219,6 +236,19 @@ def prob(x, m):
     return 1 / (1 + math.exp(-max(min(z, 35), -35)))
 
 
+def _disputa(probs, n_leis):
+    """Sinais da confiança no 1º colocado. `probs`: as probabilidades dos candidatos, da maior para a menor."""
+    return {"p": probs[0], "folga": probs[0] - (probs[1] if len(probs) > 1 else 0.0), "parte": probs[0] / (sum(probs) or 1),
+            "leis": 1 / max(n_leis, 1)}
+
+
+def confianca(lista, n_leis, m):
+    """Confiança (0 a 1) no 1º colocado de `reordenar`. Modelo gravado por versão anterior: a probabilidade dele."""
+    if not lista:
+        return 0.0
+    return prob(_disputa([p for _, p in lista], n_leis), m["confianca"]) if m.get("confianca") else lista[0][1]
+
+
 def _wilson(a, n, z=1.96):
     if not n:
         return 0.0
@@ -255,13 +285,14 @@ def _de_ouro(ctx, alvo):
     return ctx.candidatos(q, normas, excluir=g)
 
 
-def avaliar(caminho_db, log=print, dobras=5, gravar=True):
+def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
     """Mede BM25, BM25 + expansão e o reordenador (validação cruzada por questão) e grava o modelo e o limiar."""
     con = sqlite3.connect(str(caminho_db))
-    ctx = Contexto(con)
+    ctx = Contexto(con, Indice.usar(con, indice))
     gold = ouro(con, ctx.indice)
     con.close()
     alvos = [(q, ctx.normas_q.get(q, set()) & ctx.indice.normas, g) for q, g in gold.items()]
+    ctx.so_os(gold)
     # (q, [(rótulo, sinais)], gold)
     dados = [(q, cands, g) for (q, _, g), cands in zip(alvos, mapear(_de_ouro, ctx, alvos, minimo=1000))]
     n = len(dados) or 1
@@ -278,7 +309,7 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True):
             m[f"{nome}_top{k}"] = topk(por(chave), k)
     # validação cruzada repetida com 3 divisões: o limiar do `ok` é o mais exigente entre elas (perto de 90% a
     # escolha oscila de uma divisão para outra; medido 2026-11-12: 0,75 a 0,85)
-    escolhas, top = [], {1: 0, 3: 0, 10: 0}
+    escolhas, top, disputas, errou = [], {1: 0, 3: 0, 10: 0}, [], []
     for semente in SEMENTES:
         ordem = list(range(len(dados)))
         random.Random(semente).shuffle(ordem)
@@ -289,21 +320,28 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True):
             modelo_d = ajustar(linhas)
             for i in teste:
                 probs_q[i] = [(l, prob(x, modelo_d)) for l, x in dados[i][1]]
-        tops = []
+        tops = []               # (dobra, sinais da disputa, acertou)
+        dobra = {i: j % dobras for j, i in enumerate(ordem)}
         for i, (_, c, g) in enumerate(dados):
             lista = sorted(probs_q.get(i, []), key=lambda lp: (-lp[1], lp[0]))
             for k in top:
                 top[k] += any(l in g for l, _ in lista[:k])
             if lista:
-                tops.append((lista[0][1], lista[0][0] in g))
-        escolhas.append(limiar(tops))
+                if semente == SEMENTES[0] and lista[0][0] not in g:
+                    errou.append((dados[i][0], sorted(g), lista[0], any(l in g for l, _ in c)))
+                tops.append((dobra[i], _disputa([p for _, p in lista], len(alvos[i][1])), lista[0][0] in g))
+        disputas += [(x, int(certo)) for _, x, certo in tops]
+        # a confiança também é medida em quem ela não viu
+        por_dobra = {d: ajustar([(x, int(certo)) for d2, x, certo in tops if d2 != d], nomes=CONFIANCA) for d in range(dobras)}
+        escolhas.append(limiar([(prob(x, por_dobra[d]), certo) for d, x, certo in tops]))
     for k, v in top.items():
         m[f"reordenado_top{k}"] = round(v / (n * len(SEMENTES)), 3)
     escolha = None if any(e is None for e in escolhas) else max(escolhas, key=lambda e: e["limiar"])
     m["ok"] = escolha
     m["limiares_por_divisao"] = [e and e["limiar"] for e in escolhas]
     final = ajustar([(x, int(l in g)) for _, c, g in dados for l, x in c])
-    final = {"vies": round(final["vies"], 4), "pesos": {k: round(v, 4) for k, v in final["pesos"].items()},
+    segunda = ajustar(disputas, nomes=CONFIANCA)
+    final = {"confianca": segunda, "erros": _erros(errou, gold), "vies": round(final["vies"], 4), "pesos": {k: round(v, 4) for k, v in final["pesos"].items()},
              "limiar": escolha["limiar"] if escolha else None, "medicao": m}
     for k, v in m.items():
         log(f"  {k:22} {v}")
@@ -315,6 +353,17 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True):
                         (json.dumps(final, ensure_ascii=False), date.today().isoformat()))
         con.close()
     return final
+
+
+def _erros(errou, gold, n=12):
+    """Resumo dos erros da medição para o diagnóstico: em que leis, se o certo estava na disputa, e os mais convictos."""
+    por_lei = Counter(g[0][0] for _, g, _, _ in errou)
+    total = Counter(sorted(g)[0][0] for g in gold.values())
+    piores = sorted(errou, key=lambda e: (-e[2][1], e[0]))[:n]
+    return {"total": len(errou), "fora": sum(not dentro for *_, dentro in errou),
+            "por_lei": [[lei, k, total[lei]] for lei, k in sorted(por_lei.items(), key=lambda t: (-t[1], t[0]))[:n]],
+            "exemplos": [[q, " ou ".join(f"{a} art. {b}" for a, b in g[:3]), f"{l[0]} art. {l[1]}", round(p, 2)]
+                         for q, g, (l, p), _ in piores]}
 
 
 PESO_EXP = 0.5        # só para a linha de base "expansao" da medição; o reordenador aprende o peso

@@ -159,6 +159,21 @@ class Coleta(unittest.TestCase):
         r = self.coletar(SiteFalso({"/l10639.htm": titulo + "<a>texto</a>", "/l10.639.htm": titulo + "<p>Art. 1º A.</p>"}))
         self.assertEqual((r["novas"], r["sem_fonte"]), (1, []))
 
+    def test_segue_o_link_da_pagina_indice_so_no_mesmo_site(self):
+        self.citar("lei:10639:2003")
+        indice = ("<p>LEI Nº 10.639, DE 9 DE JANEIRO DE 2003</p><a href='http://outro.site/L10.639.htm'>x</a>"
+                  "<a href='http://[ruim/l10.639.htm'>y</a><a href='Mostra/L10.640.htm'>z</a><a href='../Msg/L10.639-texto.htm#a'>texto</a>")
+        site = SiteFalso({"/l10639.htm": indice, "/leis/Msg/L10.639-texto.htm":
+                          "<p>LEI Nº 10.639, DE 9 DE JANEIRO DE 2003</p><p>Art. 1º A.</p>"})
+        r = self.coletar(site)
+        self.assertEqual((r["novas"], r["sem_fonte"]), (1, []))
+        self.assertFalse([u for u in site.pedidos if "outro.site" in u or "640" in u])
+
+    def test_indice_que_aponta_para_si_mesmo_nao_prende(self):
+        self.citar("lei:10639:2003")
+        r = self.coletar(SiteFalso({"l10639": "".join(f"<a href='l10639-{i}.htm'>x</a>" for i in range(50))}))
+        self.assertEqual(r["sem_fonte"], ["lei:10639:2003"])
+
     def test_texto_de_outra_lei_guardado_antes_sai_do_banco(self):
         self.citar("lc:70:2025")
         self.con.executescript(leis.ESQUEMA)

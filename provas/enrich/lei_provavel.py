@@ -113,12 +113,14 @@ def _caso(d, q):
     return p[2], conc, p[0] in d["base"].rotulos[q]
 
 
-def calibrar(base, disc=None):
+def calibrar(base, disc=None, casos=None):
     """A confiança é a soma das similaridades dos vizinhos (entre os K) que têm a lei: vários vizinhos
     concordando valem mais que um só muito parecido. Medido 2026-11-08 (6.503 exemplos): votos >= 0,5 dá 91,1%
     em 1.905; a similaridade do melhor vizinho >= 0,35 dava 90,9% em só 618.
     Devolve {'votos': medição, 'disciplina': medição}; a de disciplina é só dos casos que a de votos não cobre."""
-    casos = [c for c in mapear(_caso, {"base": base, "disc": disc}, base.vetores) if c]
+    if casos is None:
+        casos = [_caso({"base": base, "disc": disc}, q) for q in base.vetores]
+    casos = [c for c in casos if c]
     votos = _escolher(casos, lambda c: True, GRADE_VOTOS)
     lim = votos["limiar"] if votos["limiar"] is not None else float("inf")
     resto = [c for c in casos if c[0] < lim]
@@ -200,19 +202,20 @@ def _candidatas(base, disc, leis, q, vetor, texto, excluir=None):
     return saida
 
 
-def _de_exemplo(d, q):
-    return _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].vetores[q], d["textos"][q], excluir=q)
+def _de_exemplo(d, alvo):
+    """(caso para as regras simples, candidatas para o modelo): as duas usam as mesmas vizinhas, procuradas uma vez só."""
+    q, texto = alvo
+    return _caso(d, q), _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].vetores[q], texto, excluir=q) if d["leis"] else []
 
 
-def _de_nova(d, q):
-    return _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].pesar(termos(d["textos"][q])), d["textos"][q])
+def _de_nova(d, alvo):
+    q, texto = alvo
+    return _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].pesar(termos(texto)), texto)
 
 
-def calibrar_comparacao(base, disc, leis, textos, concurso):
+def calibrar_comparacao(base, grupos, concurso):
     """(modelo, medição): cada exemplo, com a citação apagada, é previsto por um modelo que não viu o concurso dele."""
     from .reranker import ajustar, prob
-    dados = {"base": base, "disc": disc, "leis": leis, "textos": {q: textos[q] for q in base.vetores}}
-    grupos = dict(zip(base.vetores, mapear(_de_exemplo, dados, base.vetores)))
     certa = {q: next(iter(base.rotulos[q]))[0] for q in grupos}
 
     def ajuste(qs):
@@ -272,13 +275,15 @@ def executar(caminho_db, log=print):
         textos[q] = f"{contexto(apoio)} {e} {alts[q].get(c, '') if c is not None else ''}"
     base = Base(textos, rotulos)
     disc = Disciplinas(con, rotulos)
-    regras = calibrar(base, disc)
     leis = TextoDasLeis(con)
+    exemplos = mapear(_de_exemplo, {"base": base, "disc": disc, "leis": leis if leis.leis else None},
+                      [(q, textos[q]) for q in base.vetores])
+    regras = calibrar(base, disc, [c for c, _ in exemplos])
     modelo = None
     if leis.leis:
         concurso = dict(con.execute("""SELECT a.questao_id, MIN(k.concurso_id) FROM aplicacao a
                                        JOIN caderno k ON k.id = a.caderno_id GROUP BY 1"""))
-        modelo, regras["comparacao"] = calibrar_comparacao(base, disc, leis, textos, concurso)
+        modelo, regras["comparacao"] = calibrar_comparacao(base, {q: g for q, (_, g) in zip(base.vetores, exemplos)}, concurso)
     con.execute("DELETE FROM calibracao_lei_provavel")
     for nome, m in regras.items():
         con.execute("INSERT INTO calibracao_lei_provavel VALUES (?,?,?,?,?,?,?,?)",
@@ -296,8 +301,8 @@ def executar(caminho_db, log=print):
     alvos = [q for q in candidatas if q in textos]
     prontas = {}
     if modelo is not None:
-        dados = {"base": base, "disc": disc, "leis": leis, "textos": {q: textos[q] for q in alvos}}
-        prontas = dict(zip(alvos, mapear(_de_nova, dados, alvos)))
+        base.so_prever()
+        prontas = dict(zip(alvos, mapear(_de_nova, {"base": base, "disc": disc, "leis": leis}, [(q, textos[q]) for q in alvos])))
     for q in alvos:
         if modelo is not None:
             # uma regra só: a medição do modelo já cobre os casos que as outras duas pegariam

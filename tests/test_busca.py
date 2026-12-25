@@ -168,10 +168,29 @@ class TestBuscar(unittest.TestCase):
             self.db.con.execute("UPDATE caderno SET qa_alertas=?", (avisos[len(vezes)],))
             vezes.append(1)
         with mock.patch.object(pipeline, "coletar", coleta), mock.patch.object(bancas, "adapter", lambda b: b), \
-                mock.patch("builtins.print"):
+                mock.patch.object(vinculo, "_respostas", lambda *_: [("c", 1, str(len(vezes)))]), mock.patch("builtins.print"):
             vinculo.recoletar(self.db, self.tmp.name, [("recusar", "falsa:a26")], Politica(), None)
         self.assertEqual(len(vezes), 2)
         self.assertEqual(self.db.con.execute("SELECT COUNT(*) FROM coleta_vista").fetchone()[0], 0)
+
+    def test_corrigir_gabarito_nao_rele_quando_nenhuma_resposta_mudou(self):
+        from unittest import mock
+        from provas import bancas, pipeline, vinculo
+        self.db.upsert_banca("falsa", "Falsa")
+        self.db.upsert_concurso(Concurso("falsa:a26", "falsa", "a26", "A", "u"))
+        self.db.importar_caderno(Caderno("falsa:a26", "http://x/p.pdf", "0" * 64, "A"), [], {})
+        self.db.con.execute("UPDATE caderno SET qa_alertas='[\"q50 diverge de outro caderno\"]'")
+        vezes = []
+        for mudam, esperado in ((0, 1), (1, 2)):        # a divergência é da própria prova: reler não a tira
+            vezes.clear()
+
+            def respostas(*_, mudam=mudam):
+                return [("c", 1, "A" if len(vezes) < mudam else "B", "definitivo")]
+            with mock.patch.object(pipeline, "coletar", lambda *_: vezes.append(1)), \
+                    mock.patch.object(vinculo, "_respostas", respostas), \
+                    mock.patch.object(bancas, "adapter", lambda b: b), mock.patch("builtins.print"):
+                vinculo.recoletar(self.db, self.tmp.name, [("recusar", "falsa:a26")], Politica(), None)
+            self.assertEqual(len(vezes), esperado)
 
     def test_cargo_que_falhou_por_rede_e_tentado_de_novo(self):
         import requests

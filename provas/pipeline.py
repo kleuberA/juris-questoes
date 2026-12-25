@@ -170,6 +170,12 @@ def concordancia(respostas, questoes, conhecidas):
     return iguais, comparadas
 
 
+def _discordam(a, b):
+    """As duas listas de respostas são de provas diferentes? (Uma retificação muda poucas letras.)"""
+    comuns = [n for n in a if n in b and a[n].letra and b[n].letra]
+    return len(comuns) >= 10 and sum(a[n].letra == b[n].letra for n in comuns) < 0.7 * len(comuns)
+
+
 def _rival(escolha, opcoes):
     """URL de outro gabarito tão bom quanto o escolhido (mesma situação, confiança e nota) mas com respostas diferentes: nada
     no título separa os dois (outro turno, outra aplicação) e um deles é de outra prova. None se não há, ou se as respostas
@@ -178,10 +184,8 @@ def _rival(escolha, opcoes):
     if any(o[3][3] is v and o[2][2] >= 0.9 for o in opcoes):
         return None
     for *_, (outras, sit, url, w) in opcoes:
-        comuns = [n for n in respostas if n in outras and respostas[n].letra and outras[n].letra]
-        if w is v or (sit, w.confianca) != (situacao, v.confianca) or abs((w.nota or 0) - v.nota) >= 0.02 or len(comuns) < 10:
-            continue
-        if sum(respostas[n].letra == outras[n].letra for n in comuns) < 0.7 * len(comuns):
+        if w is not v and (sit, w.confianca) == (situacao, v.confianca) and abs((w.nota or 0) - v.nota) < 0.02 \
+                and _discordam(respostas, outras):
             return url
     return None
 
@@ -229,7 +233,11 @@ def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=No
         # "Grupo - Acupuntura" no definitivo): entre elas decide confiança, definitivo e concordância
         compativeis = [o for o in opcoes if o[0]] or opcoes
         melhor_nota = max(o[1] for o in compativeis)
-        *_, escolha = max((o for o in compativeis if o[1] >= melhor_nota - FAIXA_NOTA), key=lambda o: o[2])
+        topo = max(compativeis, key=lambda o: (o[1], o[2]))
+        # ...desde que as respostas também sejam as mesmas (ou já confirmadas): nota perto com respostas bem diferentes é
+        # outro cargo, e a nota maior manda
+        *_, escolha = max((o for o in compativeis if o[1] >= melhor_nota - FAIXA_NOTA and (
+            o[1] >= melhor_nota - 0.02 or o[2][2] >= 0.9 or not _discordam(o[3][0], topo[3][0]))), key=lambda o: o[2])
         v = escolha[3]
         if v.motivo:
             alertas.append(f"gabarito: {v.motivo}")

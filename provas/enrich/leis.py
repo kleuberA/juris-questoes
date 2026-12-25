@@ -20,6 +20,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -256,6 +257,28 @@ def _tem_artigos(html):
     return bool(REGEX_TEM_ARTIGO.search(" ".join(texto.split())))
 
 
+MAX_LINKS = 6                   # endereços a mais que as páginas-índice de uma norma podem somar
+
+
+def _links_da_norma(norma_id, html, url):
+    """Endereços do mesmo site para onde a página-índice aponta com o número da norma no nome do arquivo."""
+    p, saida = norma_id.split(":"), []
+    if len(p) < 2 or not p[1].isdigit():
+        return saida
+    for a in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+        try:
+            novo = urljoin(url, a["href"].strip()).split("#")[0]
+            partes, base = urlsplit(novo), urlsplit(url)
+        except ValueError:          # link malformado
+            continue
+        nome = partes.path.rsplit("/", 1)[-1]
+        numeros = re.findall(r"\d+", re.sub(r"(?<=\d)\.(?=\d{3})", "", nome))
+        if partes.hostname == base.hostname and partes.scheme in ("http", "https") and re.search(r"\.html?$", nome, re.I) \
+                and any(int(n) == int(p[1]) for n in numeros):
+            saida.append(partes._replace(scheme=base.scheme, netloc=base.netloc).geturl())
+    return list(dict.fromkeys(saida))
+
+
 class ForaDoAr(Exception):
     """O site não respondeu: não dá para dizer que a norma não está lá."""
 
@@ -270,8 +293,8 @@ def baixar(norma_id, destino_dir, cliente, refazer=False, log=print):
         if conteudo.startswith(b"%PDF") or _confere(norma_id, _texto_html(conteudo)):
             return meta.read_text(encoding="utf-8").strip(), destino
         log(f"  {norma_id}: o texto guardado é de outra norma (ano diferente); procurando o certo")
-    fora = None
-    for url in candidatos(norma_id):
+    fora, fila, seguidos = None, candidatos(norma_id), 0
+    for url in fila:                    # (a página-índice acrescenta endereços à fila enquanto ela é percorrida)
         try:
             r = cliente.get(url)
         except Exception as exc:        # 404 e afins: próximo candidato
@@ -279,7 +302,13 @@ def baixar(norma_id, destino_dir, cliente, refazer=False, log=print):
                 fora = exc
             continue
         html = _texto_html(r.content) if not r.content.startswith(b"%PDF") else ""
-        if not _confere(norma_id, html) or html and not _tem_artigos(html):
+        if html and not _tem_artigos(html):
+            novos = [u for u in _links_da_norma(norma_id, html, url) if u not in fila][:MAX_LINKS - seguidos]
+            seguidos += len(novos)
+            i = fila.index(url) + 1
+            fila[i:i] = novos           # o texto que a própria página aponta vem antes dos outros palpites
+            continue
+        if not _confere(norma_id, html):
             continue
         destino.parent.mkdir(parents=True, exist_ok=True)
         parcial = destino.with_name(destino.name + ".parcial")
@@ -560,7 +589,7 @@ def _descartar(con, nid):
 
 
 def _marca_dos_enderecos(nid):
-    return hashlib.sha256("\n".join(candidatos(nid)).encode()).hexdigest()[:16]
+    return hashlib.sha256("\n".join(["segue o índice", *candidatos(nid)]).encode()).hexdigest()[:16]
 
 
 def _vencidas(alvo, pasta):

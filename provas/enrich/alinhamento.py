@@ -30,7 +30,7 @@ import numpy as np
 from ..core.normalize import _SemMarcas
 from ..paralelo import mapear
 from .normas import REGEX_ARTIGO, mencoes_de_normas
-from .vetores import Postos
+from .vetores import Postos, Trechos, Vocabulario
 
 VERSAO = 1
 LIMIAR_LITERAL = 0.5           # sobreposição mínima (fração das trincas do lado menor) para `ok`
@@ -113,17 +113,14 @@ class Sugestao:
         return "ok" if forte or (self.confirmada and self.trincas >= TRINCAS_CONFIRMADA) else "revisar"
 
 
-def _listas():
-    return defaultdict(list)       # com nome: assim o índice vai para os outros processos (paralelo.py)
-
-
 class Indice:
     """Texto das normas em memória: trincas por dispositivo (literal) e BM25 por artigo."""
 
     def __init__(self, con, normas=None, k1=1.2, b=0.75):
         filtro = f"WHERE norma_id IN ({','.join('?' * len(normas))})" if normas else ""
-        self.unidades = defaultdict(list)                     # norma -> [(artigo, trincas, texto)]
-        self.por_trinca = defaultdict(_listas)
+        self.unidades = defaultdict(list)                     # norma -> [(artigo, quantas trincas, texto)]
+        self.vocabulario = Vocabulario()
+        chaves = defaultdict(lambda: ([], []))                # norma -> (trincas, dispositivo de cada uma)
         docs = defaultdict(lambda: defaultdict(list))          # norma -> artigo -> palavras
         self.rubrica = {}
         vistos = set()
@@ -131,18 +128,19 @@ class Indice:
                 f"SELECT norma_id, artigo, texto, rubrica, secao FROM norma_dispositivo {filtro} "
                 "ORDER BY norma_id, seq",
                 list(normas or ())):
-            ws = palavras(texto)
+            ws, nums = self.vocabulario.aprender(palavras(texto))
             k = len(self.unidades[nid])
-            sh = trincas(ws)
-            self.unidades[nid].append((art, sh, texto))
-            for s in sh:
-                self.por_trinca[nid][s].append(k)
+            sh = {self.vocabulario.chave(*t) for t in trincas(nums)}
+            self.unidades[nid].append((art, len(sh), texto))
+            chaves[nid][0].extend(sh)
+            chaves[nid][1].extend([k] * len(sh))
             docs[nid][art] += ws
             if (nid, art) not in vistos:            # rubrica e seção entram uma vez por artigo
                 vistos.add((nid, art))
-                docs[nid][art] += palavras(rubrica) * PESO_RUBRICA + palavras(secao)
+                docs[nid][art] += self.vocabulario.aprender(palavras(rubrica) * PESO_RUBRICA + palavras(secao))[0]
                 if rubrica:
                     self.rubrica[(nid, art)] = rubrica
+        self.trechos = {nid: Trechos(*c, len(self.unidades[nid])) for nid, c in chaves.items()}
         self.prior = carregar_prior(con)
         self.bm25 = {}
         for nid, arts in docs.items():
@@ -159,6 +157,14 @@ class Indice:
                     postos[w].append((i, idf[w] * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
             self.bm25[nid] = (nomes, Postos(postos, n))
 
+    @classmethod
+    def usar(cls, con, pronto=None):
+        """O índice já montado nesta execução (o texto das leis não muda entre as etapas), com o peso dos artigos de agora."""
+        if pronto is None:
+            return cls(con)
+        pronto.prior = carregar_prior(con)
+        return pronto
+
     @property
     def normas(self):
         return set(self.unidades)
@@ -168,14 +174,11 @@ class Indice:
         qsh = trincas(palavras(texto))
         if len(qsh) < MIN_TRINCAS:
             return None
-        melhor, chave = None, (0, 0)
+        melhor, chave, chaves = None, (0, 0), self.vocabulario.chaves(qsh)
         for nid in sorted(normas & self.normas):          # ordem fixa: empate não depende do hash do Python
-            hits = Counter(k for s in qsh for k in self.por_trinca[nid].get(s, ()))
-            for k, h in sorted(hits.items()):         # idem: entre dispositivos empatados, o primeiro da lei
-                if h < MIN_TRINCAS:
-                    continue
-                art, ush, txt = self.unidades[nid][k]
-                score = h / min(len(qsh), len(ush))
+            for k, h in self.trechos[nid].contar(chaves, MIN_TRINCAS):     # idem: entre empatados, o primeiro da lei
+                art, tam, txt = self.unidades[nid][k]
+                score = h / min(len(qsh), tam)
                 if (score, h) > chave:
                     melhor = Sugestao(nid, art, f"literal_{fonte}", round(score, 3), txt[:200], h)
                     chave = (score, h)
@@ -295,12 +298,15 @@ def _carregar(con, polaridade=None):
 
 
 def _sugerir(d, alvo):
-    q, normas = alvo
-    sugestoes = inferir(d["indice"], *d["quest"][q], normas)
-    return _com_reordenacao(d["ctx"], q, normas, d["modelo"], sugestoes) if d["ctx"] is not None else sugestoes
+    q, normas, quest, alts = alvo
+    sugestoes = inferir(d["indice"], *quest, normas)
+    if d["ctx"] is None:
+        return sugestoes
+    d["ctx"].quest, d["ctx"].alts = {q: quest}, {q: alts}        # o texto vem com a questão, não copiado em cada processo
+    return _com_reordenacao(d["ctx"], q, normas, d["modelo"], sugestoes)
 
 
-def classificar_banco(caminho_db, log=print, so_texto=False):
+def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
     """Sugere o artigo das questões que citam norma com texto baixado mas não citam (ok) o artigo.
     `so_texto`: sem o reordenador (é dele que o reordenador aprende)."""
     con = sqlite3.connect(str(caminho_db))
@@ -309,7 +315,7 @@ def classificar_banco(caminho_db, log=print, so_texto=False):
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='norma_dispositivo'").fetchone():
         con.close()
         return {"sem_texto_de_lei": 1}
-    indice = Indice(con)
+    indice = Indice.usar(con, indice)
     quest, normas_q = _carregar(con)
     from .lei_provavel import normas_inferidas
     for q, ns in normas_inferidas(con).items():      # quem não cita lei: procura na lei provável (medida)
@@ -326,13 +332,10 @@ def classificar_banco(caminho_db, log=print, so_texto=False):
     contagem = Counter()
     com_texto = indice.normas
     alvos = [(q, normas) for q in quest if q not in com_artigo and (normas := normas_q.get(q, set()) & com_texto)]
+    itens = [(q, normas, quest[q], ctx.alts.get(q, []) if ctx is not None else None) for q, normas in alvos]
     if ctx is not None:
-        ctx.alts = {q: ctx.alts.get(q, []) for q, _ in alvos}       # só o que as contas usam vai para os outros processos
-        ctx.quest = ctx.textos = ctx.normas_q = None
-    dados = {"indice": indice, "ctx": ctx, "modelo": modelo_rr, "quest": {q: quest[q] for q, _ in alvos}}
-    if ctx is not None:
-        ctx.quest = dados["quest"]
-    for (q, _), sugestoes in zip(alvos, mapear(_sugerir, dados, alvos)):
+        ctx.so_prever()
+    for (q, _), sugestoes in zip(alvos, mapear(_sugerir, {"indice": indice, "ctx": ctx, "modelo": modelo_rr}, itens)):
         if ctx is not None:
             contagem["questoes_com_rerank_ok"] += any(s.metodo == "rerank" and s.status == "ok" for s in sugestoes)
         con.executemany("INSERT INTO questao_artigo_inferido VALUES (?,?,?,?,?,?,?,?,?)",
@@ -347,12 +350,13 @@ def classificar_banco(caminho_db, log=print, so_texto=False):
 
 def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
     """A transcrição `ok` continua em 1º (91% medido); depois vêm os 3 primeiros do reordenador (o 1º é `ok` se a
-    probabilidade passa do limiar medido) e as outras transcrições como sugestão."""
-    from .reranker import reordenar
-    lista = reordenar(ctx, q, normas, modelo)[:n]
+    confiança nele passa do limiar medido) e as outras transcrições como sugestão."""
+    from .reranker import confianca, reordenar
+    lista = reordenar(ctx, q, normas, modelo)
+    certeza, lista = confianca(lista, len(normas), modelo), lista[:n]
     limiar = modelo.get("limiar")
     rr = [Sugestao(l[0], l[1], "rerank", round(p, 3), ctx.indice.rubrica.get(l),
-                   aprovado=(i == 0 and limiar is not None and p >= limiar)) for i, (l, p) in enumerate(lista)]
+                   aprovado=(i == 0 and limiar is not None and certeza >= limiar)) for i, (l, p) in enumerate(lista)]
     lit_ok = [s for s in sugestoes if s.status == "ok"]
     resto = [s for s in sugestoes if s.metodo.startswith("literal") and s.status != "ok"]
     saida = []
