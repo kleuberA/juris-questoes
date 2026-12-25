@@ -40,6 +40,101 @@ class Postos:
         return np.bincount(np.concatenate(ids), weights=np.concatenate(pesos), minlength=self.n)
 
 
+class Trechos:
+    """Em que trechos (dispositivos de uma lei) aparece cada trinca de palavras: dois blocos de números, em vez de um
+    dicionário de conjuntos de textos, que com 640 leis passava de 1 GB em cada processo."""
+
+    def __init__(self, chaves, trechos, n):
+        """`chaves[i]` (trinca em número, ver `Vocabulario`) aparece no trecho `trechos[i]`; são `n` trechos."""
+        chaves = np.array(chaves, dtype=np.int64)
+        ordem = np.argsort(chaves, kind="stable")
+        self.chaves, self.trechos, self.n = chaves[ordem], np.array(trechos, dtype=np.int32)[ordem], n
+
+    def contar(self, chaves, minimo=1):
+        """[(trecho, quantas das `chaves` ele tem)] dos que têm ao menos `minimo`, na ordem dos trechos."""
+        ini, fim = np.searchsorted(self.chaves, chaves, "left"), np.searchsorted(self.chaves, chaves, "right")
+        partes = [self.trechos[a:b] for a, b in zip(ini.tolist(), fim.tolist()) if a < b]
+        if not partes:
+            return []
+        achados, vezes = np.unique(np.concatenate(partes), return_counts=True)
+        return [(k, v) for k, v in zip(achados.tolist(), vezes.tolist()) if v >= minimo]
+
+
+class Vocabulario:
+    """Palavra -> número (e o mesmo texto para a palavra repetida: na memória e no envio aos outros processos)."""
+
+    BITS = 21                   # 3 palavras num inteiro de 64 bits: até 2 milhões de palavras diferentes, sem colisão
+
+    def __init__(self):
+        self.numero, self.palavras = {}, []
+
+    def aprender(self, ws):
+        """As mesmas palavras, cada uma como o texto já guardado, e os números delas."""
+        saida, nums = [], []
+        for w in ws:
+            k = self.numero.get(w)
+            if k is None:
+                k = self.numero[w] = len(self.palavras)
+                self.palavras.append(w)
+                if k >> self.BITS:
+                    raise OverflowError("palavras demais para o índice de trincas")
+            saida.append(self.palavras[k])
+            nums.append(k)
+        return saida, nums
+
+    def chave(self, a, b, c):
+        return a << 2 * self.BITS | b << self.BITS | c
+
+    def chaves(self, trincas):
+        """Números das trincas de palavras conhecidas (a que tem palavra nova não está em lei nenhuma)."""
+        g = self.numero.get
+        nums = ((g(a), g(b), g(c)) for a, b, c in trincas)
+        return np.array(sorted(self.chave(*t) for t in nums if None not in t), dtype=np.int64)
+
+
+class Vetor(dict):
+    """Vetor de um exemplo da base: sabe de qual questão é."""
+    __slots__ = ("de",)
+
+
+class Vetores:
+    """questão -> {termo: peso}, guardado em blocos de números e montado quando se pede."""
+
+    def __init__(self, itens):
+        self.posicao, self.termos, numero = {}, [], {}
+        ids, pesos, self.ini = [], [], [0]
+        for q, v in itens:
+            self.posicao[q] = len(self.posicao)
+            for w, x in v.items():
+                k = numero.get(w)
+                if k is None:
+                    k = numero[w] = len(self.termos)
+                    self.termos.append(w)
+                ids.append(k)
+                pesos.append(x)
+            self.ini.append(len(ids))
+        self.ids, self.pesos = np.array(ids, dtype=np.int32), np.array(pesos, dtype=np.float64)
+
+    def __getitem__(self, q):
+        i = self.posicao[q]
+        a, b = self.ini[i], self.ini[i + 1]
+        v = Vetor(zip((self.termos[k] for k in self.ids[a:b].tolist()), self.pesos[a:b].tolist()))
+        v.de = q
+        return v
+
+    def __iter__(self):
+        return iter(self.posicao)
+
+    def __len__(self):
+        return len(self.posicao)
+
+    def __contains__(self, q):
+        return q in self.posicao
+
+    def values(self):
+        return (self[q] for q in self.posicao)
+
+
 def maiores(notas, n, chave=int):
     """[(documento, nota)] das `n` maiores notas (só as positivas); empate pela `chave` do documento."""
     if notas is None:

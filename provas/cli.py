@@ -34,6 +34,7 @@
 """
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from .bancas import ADAPTERS, adapter as obter_adapter
@@ -51,6 +52,33 @@ def _resumo_normas(contagem):
     return {k: v for k, v in contagem.items() if k.startswith("questoes_") or k.startswith("artigo:")}
 
 
+def _indice_das_leis(caminho_db):
+    """O índice do texto das leis, montado uma vez e usado por todas as etapas da rodada; None sem lei baixada."""
+    import sqlite3
+    from .enrich.alinhamento import Indice
+    con = sqlite3.connect(str(caminho_db))
+    try:
+        tem = con.execute("SELECT 1 FROM sqlite_master WHERE name='norma_dispositivo'").fetchone()
+        return Indice(con) if tem else None
+    finally:
+        con.close()
+
+
+class _Partes:
+    """Quanto tempo levou cada parte de uma etapa longa: é o que mostra onde vale a pena acelerar."""
+
+    def __init__(self):
+        self.tempos, self.desde = [], time.monotonic()
+
+    def __call__(self, nome):
+        agora = time.monotonic()
+        self.tempos.append((nome, agora - self.desde))
+        self.desde = agora
+
+    def __str__(self):
+        return ", ".join(f"{n} {t:.0f} s" for n, t in self.tempos)
+
+
 def _inferir_e_aprender(caminho_db, inferir=True):
     """Lei provável, artigo pelo texto da lei (transcrição e BM25), mapa, artigo pelas questões parecidas já rotuladas
     (aprende com as revisões; precisa do mapa pronto) e o mapa de novo com elas."""
@@ -59,24 +87,35 @@ def _inferir_e_aprender(caminho_db, inferir=True):
     from .enrich.mapa import construir as construir_mapa
     from .exclusoes import aplicar_banco
     # o artigo citado é o cobrado ou só contexto do caso? (antes de tudo: as etapas seguintes usam a resposta)
-    print("função das citações:", interpretacao.executar(caminho_db))
+    partes = _Partes()
+    indice = _indice_das_leis(caminho_db)
+    partes("índice das leis")
+    print("função das citações:", interpretacao.executar(caminho_db, indice=indice))
+    partes("função das citações")
     # a lei provável vem antes: a busca do artigo procura nela
     print("lei provável de quem não cita lei:", lei_provavel.executar(caminho_db, log=lambda m: print(m)))
+    partes("lei provável")
     if inferir:
         from .enrich import reranker
         # o reordenador aprende com as transcrições DESTA rodada; com as da anterior, repetir o comando mudava o resultado
-        inferir_artigos(caminho_db, so_texto=True)
+        inferir_artigos(caminho_db, so_texto=True, indice=indice)
         construir_mapa(caminho_db)
+        partes("transcrições")
         print("reordenador do artigo (validação cruzada nas questões que citam o artigo cobrado):")
-        reranker.avaliar(caminho_db, log=lambda m: print(m))
-        print("artigos inferidos:", inferir_artigos(caminho_db))
+        reranker.avaliar(caminho_db, log=lambda m: print(m), indice=indice)
+        partes("calibração do reordenador")
+        print("artigos inferidos:", inferir_artigos(caminho_db, indice=indice))
+        partes("artigos")
     construir_mapa(caminho_db)
     print("questões parecidas já rotuladas (calibração deixando um de fora):")
-    print("artigos por vizinhos:", vizinhos.executar(caminho_db, log=lambda m: print(m)))
+    print("artigos por vizinhos:", vizinhos.executar(caminho_db, log=lambda m: print(m), indice=indice))
+    partes("questões parecidas")
     print("mapa de artigos:", construir_mapa(caminho_db))
     print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
     print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
     _filtrar_areas(caminho_db)
+    partes("mapa e limpeza")
+    print("tempo de cada parte:", partes)
 
 
 def _filtrar_areas(caminho_db):

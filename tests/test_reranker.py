@@ -37,6 +37,15 @@ class TestModelo(unittest.TestCase):
         self.assertEqual(limiar([(0.95, True)] * 40 + [(0.3, False)] * 40)["limiar"], 0.95)
         self.assertIsNone(limiar([(0.95, True)] * 20))
 
+    def test_folga_sobre_o_segundo_vale_na_confianca(self):
+        m = {"confianca": {"vies": -3.0, "pesos": {"p": 2.0, "folga": 4.0, "parte": 2.0, "leis": 0.0}}}
+        quase_empate, sozinho = [("a", 0.8), ("b", 0.75)], [("a", 0.8), ("b", 0.1)]
+        self.assertLess(reranker.confianca(quase_empate, 1, m), 0.5)
+        self.assertGreater(reranker.confianca(sozinho, 1, m), 0.8)
+        self.assertEqual(reranker.confianca(sozinho, 1, {}), 0.8)       # modelo gravado pela versão anterior
+        self.assertEqual(reranker.confianca([], 1, m), 0.0)
+        self.assertLessEqual(reranker.confianca([("a", 0.0)], 0, m), 0.5)
+
     def test_status_do_rerank_vem_do_limiar(self):
         self.assertEqual(Sugestao("cc", "138", "rerank", 0.95, aprovado=True).status, "ok")
         self.assertEqual(Sugestao("cc", "138", "rerank", 0.95).status, "revisar")

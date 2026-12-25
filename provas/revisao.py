@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 from .core.normalize import normalizar
 from .enrich import desatualizada
@@ -131,11 +131,11 @@ def buscar(con, normas, texto, n=RESULTADOS_BUSCA):
         idx = _indice(con, norma)
         for s in idx.ranking(texto, {norma}, n * 3):
             candidatos[(norma, s.artigo)] = {"bm25": s.score, "trincas": 0, "literal": 0.0}
-        hits = Counter(k for s in qsh for k in idx.por_trinca[norma].get(s, ()))
+        hits = idx.trechos[norma].contar(idx.vocabulario.chaves(qsh)) if norma in idx.trechos else []
         melhor_disp = {}
-        for k, h in hits.items():
-            art, ush, txt = idx.unidades[norma][k]
-            score = h / max(min(len(qsh), len(ush)), 1)
+        for k, h in hits:
+            art, tam, txt = idx.unidades[norma][k]
+            score = h / max(min(len(qsh), tam), 1)
             c = candidatos.setdefault((norma, art), {"bm25": 0.0, "trincas": 0, "literal": 0.0})
             if (h, score) > (c["trincas"], c["literal"]):
                 c["trincas"], c["literal"] = h, round(score, 3)

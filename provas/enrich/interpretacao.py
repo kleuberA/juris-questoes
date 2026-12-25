@@ -320,11 +320,11 @@ def classificar(con, indice=None, quest=None):
     return saida, normas_contexto
 
 
-def executar(caminho_db):
+def executar(caminho_db, indice=None):
     con = sqlite3.connect(str(caminho_db))
     con.executescript(ESQUEMA)
     tem_texto = con.execute("SELECT 1 FROM sqlite_master WHERE name='norma_dispositivo'").fetchone()
-    indice = Indice(con) if tem_texto else None
+    indice = Indice.usar(con, indice) if tem_texto else None
     funcoes, normas_ctx = classificar(con, indice)
     with con:
         con.execute("DELETE FROM questao_dispositivo_funcao")

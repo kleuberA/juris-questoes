@@ -1349,3 +1349,25 @@ mudou 2, os dois vínculos errados da EBSERH 2024.
 "Técnica Legislativa": "Analista Legislativo" casava com uma linha da capa (nota 0,9, "alta") e vencia a seção certa (nota 1,0, "média"). Agora
 o que vem depois do travessão precisa aparecer na página, no arquivo ou na capa, e nota menor só vence quando as respostas são as mesmas.
 Em 520 pares caderno x gabarito de 58 concursos da FGV só um mudou, para melhor (SEADAP 2022: Bioquímico tinha o gabarito de Agrimensura).
+
+## 40. Etapa de lei e artigo mais leve e artigo com mais certeza (2026-12-25)
+
+**Memória** (`enrich/vetores.py`). Com 640 leis, o índice de trincas (dicionários de conjuntos de textos) ia copiado para cada processo auxiliar.
+Agora são blocos de números (`Trechos`, `Vocabulario`), os vetores dos exemplos também (`Vetores`), e o texto de cada questão viaja com ela em
+vez de ir inteiro para todos. O índice das leis é montado uma vez por rodada (`Indice.usar`), e a calibração da lei provável procura as vizinhas
+uma vez só. **Medido** num banco artificial de 154 mil questões e 215 leis (176 mil dispositivos), 4 núcleos: 245 s -> 145 s e pico de memória
+5,9 GB -> 2,4 GB, com as 8 tabelas de resultado idênticas linha a linha (medido antes da mudança de confiança abaixo). A etapa agora imprime o
+tempo de cada parte.
+
+**Confiança pela disputa** (`reranker.confianca`). A nota do 1º colocado não dizia se o 2º estava colado nele. Uma segunda regressão junta a
+probabilidade do 1º, a folga sobre o 2º, a parte dele no total e quantas leis a questão cita. Em 182 questões que citam o artigo cobrado (citação
+apagada, média de 12 divisões): questões que passam com 90% de acerto 30% -> 55%; com 95%, 23% -> 39%; deixando concursos inteiros de fora, 27% ->
+53% e 22% -> 38%. Por isso a exigência do `ok` subiu de 90% (Wilson 0,87) para **95% (Wilson 0,90)**. No banco de 14 mil questões, as com artigo
+`ok` foram de 642 para 1.256. Leitura de 60 sorteadas entre as que passavam ainda com a meta de 90%, 30 delas sem lei citada: 58 certas.
+Erros: uma questão sobre Kant que só menciona o art. 1º da CF, e a alíquota da CBS (art. 195) atribuída ao art. 156-A.
+
+**Releitura inútil** (`vinculo.recoletar`). Depois de trocar um gabarito, o concurso é relido até os avisos saírem. Uma divergência que é da
+própria prova nunca sai: a Câmara 2023 era lida 3 vezes. Agora para quando a leitura não mudou nenhuma resposta.
+
+**Página-índice do Planalto** (`leis._links_da_norma`). Algumas leis (10.639/2003, 10.778/2003) respondem com uma página que só tem o link para o
+texto. O link com o número da lei, no mesmo site, passa a ser seguido (no máximo 6 por norma). Testado só com páginas simuladas.
