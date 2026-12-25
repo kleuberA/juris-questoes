@@ -1342,5 +1342,5 @@ um código na pasta do caderno: vários dividiam a mesma pasta de figuras. O err
 o gabarito de "Informática Legislativa" porque um "c" minúsculo fazia a seção certa se perder (agora lida).
 
 **Medido.** Banco da Câmara 2023 feito com o código anterior e consertado pelo autopilot novo: cadernos em revisão 23 -> 3 (de 68), questões em
-revisão 84 -> 16, cadernos que concordam entre si 13 -> 34 (de 35). Em 272 pares caderno x gabarito de 28 concursos da FGV, a regra nova só
+revisão 84 -> 16, cadernos que concordam entre si 13 -> 34 (de 35). Em 272 pares caderno x gabarito de 22 concursos da FGV, a regra nova só
 mudou 2, os dois vínculos errados da EBSERH 2024.
