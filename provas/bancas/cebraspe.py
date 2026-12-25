@@ -56,7 +56,8 @@ def _descricao(t):
     """Descrição normalizada em que "PROVA ESCRITA OBJETIVA" (defensor, procurador, juiz) e "PROVAS OBJETIVAS E
     DISCURSIVA" (Codevasf 2020: um caderno só) dizem o mesmo que "PROVA OBJETIVA"."""
     t = re.sub(r"\bPROVAS? (?:ESCRITAS? )?OBJETIVAS? E (?:PROVAS? )?DISCURSIVAS?\b", "PROVA OBJETIVA", _norm(t))
-    return re.sub(r"\bPROVAS? ESCRITAS? OBJETIVAS?\b|\bPROVAS OBJETIVAS\b", "PROVA OBJETIVA", t)
+    t = re.sub(r"\bPROVAS? ESCRITAS? OBJETIVAS?\b|\bPROVAS OBJETIVAS\b", "PROVA OBJETIVA", t)
+    return re.sub(r"^CADERNO DE (?=PROVA OBJETIVA\b)", "", t)      # MP-CE 2019: "CADERNO DE PROVAS OBJETIVAS E DISCURSIVA"
 
 
 def chave(descricao):

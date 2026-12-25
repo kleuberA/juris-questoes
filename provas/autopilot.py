@@ -3,15 +3,16 @@
     python -m provas autopilot                          # todas as bancas, de 2019 até o ano corrente
     python -m provas autopilot fgv --anos 2025-2026
 
-Na ordem: coleta (por período) -> disciplina, jurídica, normas, artigos, mapa -> texto das
-leis citadas (Planalto) e nova inferência com ele -> conferência do gabarito x cargo e selo de confiança -> auditoria -> resumo
--> painel.html.
+Na ordem: coleta (por período) -> conferência do gabarito x cargo (recoleta o que estiver errado) -> selo de confiança,
+disciplina, jurídica, normas, artigos, mapa -> texto das leis citadas (Planalto) e nova inferência com ele -> auditoria ->
+resumo -> painel.html.
 Cada etapa é a mesma do comando avulso; rodar de novo só coleta o que falta (use --refazer para recoletar).
 Sai com código 1 se sobrou caderno com gabarito de outro cargo ou defeito fora da fila de revisão.
 """
 import sqlite3
 
 from .bancas import adapter as obter_adapter
+from .core.http import Cliente
 from .lote import imprimir_relatorio
 from .pipeline import Politica
 
@@ -22,11 +23,11 @@ def _etapa(nome):
 
 def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None, conexoes=4, processos=None):
     from .busca import buscar_bancas
-    from .cli import _enriquecer, conferir_confianca, _imprimir_mapa, _inferir_e_aprender
-    from .enrich.leis import coletar as coletar_leis
+    from .cli import _enriquecer, _imprimir_mapa, _inferir_e_aprender
+    from .enrich.leis import coletar as coletar_leis, frase
     from .enrich.mapa import ranking
     from .auditoria import auditar
-    from .vinculo import conferir
+    from .vinculo import conferir, recoletar
 
     caminho = data / "provas.db"
     _etapa(f"1. coleta: {', '.join(bancas)} | anos {min(anos)}-{max(anos)}")
@@ -35,26 +36,25 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
     db.con.commit()
     imprimir_relatorio(resumos)
 
-    _etapa("2. enriquecimento: disciplina, jurídica, normas, artigos, mapa")
-    _enriquecer(caminho, aprender=not com_leis)      # com as leis, a etapa 3 aprende depois de baixá-las
-
-    if com_leis:
-        _etapa("3. texto das leis citadas (Planalto) e nova inferência de artigos")
-        try:
-            r = coletar_leis(caminho, data, cliente, 2, False, None)
-            print(f"{r['baixadas']} norma(s), {r['dispositivos']} dispositivos; "
-                  f"sem fonte: {', '.join(r['sem_fonte']) or '-'}")
-        except Exception as exc:
-            print(f"leis não atualizadas ({type(exc).__name__}: {exc}); a inferência usa o texto já baixado")
-        _inferir_e_aprender(caminho)
-
-    _etapa("4. o gabarito é do cargo certo e cada resposta está provada?")
+    _etapa("2. o gabarito é do cargo certo?")
     contagem, problemas = conferir(caminho, data)
     print("cadernos:", contagem)
     if problemas:
-        print("corrija com: python -m provas conferir-gabaritos --corrigir")
+        recoletar(db, data, problemas, Politica(anos=frozenset(anos)), cliente or Cliente())
+        contagem, problemas = conferir(caminho, data)
+        print("depois da recoleta:", contagem)
 
-    conferir_confianca(caminho)          # a conferência acima pode ter mudado a confiança do vínculo
+    _etapa("3. enriquecimento: disciplina, jurídica, normas, artigos, mapa")
+    _enriquecer(caminho, aprender=not com_leis)      # com as leis, a etapa 4 aprende depois de baixá-las
+
+    if com_leis:
+        _etapa("4. texto das leis citadas (Planalto) e nova inferência de artigos")
+        try:
+            r = coletar_leis(caminho, data, cliente, 2, False, None)
+            print(frase(r))
+        except Exception as exc:
+            print(f"leis não atualizadas ({type(exc).__name__}: {exc}); a inferência usa o texto já baixado")
+        _inferir_e_aprender(caminho)
 
     _etapa("5. auditoria de leitura")
     _, pior = auditar(caminho)

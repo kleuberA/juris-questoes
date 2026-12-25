@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
+from ..figuras import tirar_logotipos
 from .models import GabaritoItem
 
 ESTILOS_NUMERO = {
@@ -183,7 +184,7 @@ def linhas_do_pdf(doc):
                     linhas += [t for _, t in _agrupar(grupo)]
         else:
             linhas += [t for _, t in _agrupar(itens)]
-    return [l for p in _sem_repetidas(paginas) for l in p], figuras
+    return tirar_logotipos([l for p in _sem_repetidas(paginas) for l in p], figuras)
 
 
 def juntar(linhas):

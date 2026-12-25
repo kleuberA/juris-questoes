@@ -5,6 +5,7 @@ import re
 import pymupdf
 
 from provas.core import ocr
+from provas.figuras import tirar_logotipos
 
 # aceita anotação solta depois do número ("34 (reescrever opções)"), mas não o marcador "(A)"
 REGEX_NUMERO = re.compile(r"^\s*(\d{1,3})\s*(?:\((?![A-Ea-e]\))[^)]{1,40}\))?\s*$")
@@ -139,7 +140,7 @@ def fluxo_de_linhas(doc):
                 itens.insert(pos, fig)
         for _, _, _, tipo, conteudo in itens:
             linhas += conteudo.split("\n") if tipo == "t" else [conteudo]
-    return linhas, figuras
+    return tirar_logotipos(linhas, figuras)
 
 
 def limpar(texto):
@@ -609,13 +610,27 @@ def _sequencia_a_partir(linhas, primeiro, primeira_linha=0):
     return inicios
 
 
+def _sem_os_numeros_da_capa(linhas, inicios):
+    """A capa de 2026 imprime "1", "2" e "5" sozinhos numa linha ("2 / (duas) horas após o início da prova…"): a
+    "questão 1" virava a capa e a "2" juntava a capa com as questões 1 e 2 de verdade. A questão 1 é o último "1"
+    antes da primeira alternativa (A), desde que dali saia uma sequência igual ou maior."""
+    fim = next((i for i in range(inicios[0], len(linhas)) if REGEX_ALTERNATIVA.match(linhas[i])), inicios[0])
+    for i in range(fim - 1, inicios[0], -1):
+        m = REGEX_NUMERO.match(linhas[i])
+        if m and int(m.group(1)) == 1:
+            outra = _sequencia_a_partir(linhas, 1, i)
+            if len(outra) >= len(inicios):
+                return outra
+    return inicios
+
+
 def _inicios_das_questoes(linhas):
     """Começa na questão 1; se não achar nenhuma, o caderno só traz parte da prova (ex.: só os conhecimentos
     específicos, questões 41-70): tenta cada número que abre uma questão e fica com a sequência mais longa
     (empate: a que começa antes). Com a questão 1 presente, o comportamento é o de sempre."""
     inicios = _sequencia_a_partir(linhas, 1)
     if len(inicios) >= 3:
-        return inicios                  # prova normal: nada muda
+        return _sem_os_numeros_da_capa(linhas, inicios)
     # sem "1", ou um "1"/"2" solto (item de lista, eixo de gráfico) que não forma prova: procura outra sequência
     candidatos = []
     for i, linha in enumerate(linhas):

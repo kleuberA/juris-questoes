@@ -1,5 +1,6 @@
 import unittest
 
+from provas.enrich import leis
 from provas.enrich.leis import _confere, candidatos, dividir
 
 # Trechos no formato das páginas do Planalto (redação antiga riscada, nota na linha seguinte, rubrica de seção)
@@ -68,6 +69,104 @@ class TestFonte(unittest.TestCase):
     def test_confere_o_numero(self):
         self.assertTrue(_confere("lei:8112:1990", HTML))
         self.assertFalse(_confere("lei:8213:1991", HTML))
+
+
+class LeiDeOutroEnte(unittest.TestCase):
+    def test_numeracao_federal_desmente_o_ano(self):
+        for i in ("lei:7751:2015", "lc:70:2025", "lei:6404:1964", "decreto:2479:1979", "decreto:1171:1999", "lc:840:2011"):
+            self.assertFalse(leis.plausivel(i), i)
+        for i in ("lei:8112:1990", "lei:9826:1999", "lc:70:1991", "decreto:70235:1972", "dl:200:1967", "dl:2848:1940",
+                  "decreto:1171:1994", "lei:3071:1916", "lei:14133:2021", "cf:1988", "lei:99999:2030"):
+            self.assertTrue(leis.plausivel(i), i)
+
+    def test_o_ano_do_titulo_tem_de_ser_o_da_norma(self):
+        pagina = "<p>LEI COMPLEMENTAR Nº 70, DE 30 DE DEZEMBRO DE 1991</p><p>Art. 1º Texto</p>"
+        self.assertTrue(leis._confere("lc:70:1991", pagina))
+        self.assertFalse(leis._confere("lc:70:2025", pagina))
+        self.assertTrue(leis._confere("lei:9784:1999", "<p>LEI N<sup>o</sup> 9.784 , DE 29 DE JANEIRO DE 1999.</p>"))
+        self.assertTrue(leis._confere("lei:50:1999", "<p>LEI Nº 50 (sem data no título)</p>"))
+
+    def test_decreto_que_promulga_tratado_usa_os_artigos_do_tratado(self):
+        pagina = "<p>Art. 1º Fica promulgado.</p>" + "".join(f"<p>Artigo {n}</p><p>Texto {n}.</p>" for n in range(1, 10))
+        self.assertEqual(len({u.artigo for u in leis.dividir(pagina, "decreto:99:1992")}), 9)
+        self.assertEqual(len({u.artigo for u in leis.dividir("<p>Art . 1º Um.</p><p>Art . 2º Dois.</p>", "lei:6803:1980")}), 2)
+
+
+class SiteFalso:
+    """Responde só os endereços de `paginas`; em `cai`, fica fora do ar."""
+    def __init__(self, paginas, cai=()):
+        self.paginas, self.cai, self.pedidos = paginas, cai, []
+
+    def get(self, url):
+        import requests
+        from types import SimpleNamespace
+        self.pedidos.append(url)
+        if any(c in url for c in self.cai):
+            raise requests.ConnectionError("fora do ar")
+        for fim, html in self.paginas.items():
+            if url.endswith(fim):
+                return SimpleNamespace(content=html.encode())
+        r = requests.Response()
+        r.status_code = 404
+        raise requests.HTTPError("404", response=r)
+
+
+class Coleta(unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pasta = Path(tmp.name)
+        self.con = sqlite3.connect(self.pasta / "p.db")
+        self.addCleanup(self.con.close)
+        self.con.executescript("CREATE TABLE questao_norma (questao_id, norma_id); CREATE TABLE norma (id, url_texto);")
+
+    def citar(self, *ids):
+        self.con.executemany("INSERT INTO questao_norma VALUES (?, ?)", [(q, i) for i in ids for q in "ab"])
+        self.con.commit()
+
+    def coletar(self, site):
+        site.pedidos.clear()
+        return leis.coletar(self.pasta / "p.db", self.pasta, site, log=lambda *_: None)
+
+    def test_nao_procura_de_novo_o_que_o_planalto_nao_tem(self):
+        self.citar("lei:8112:1990", "lei:8234:1991", "lei:7751:2015")
+        site = SiteFalso({"l8112cons.htm": "<p>LEI Nº 8.112, DE 11 DE DEZEMBRO DE 1990</p><p>Art. 1º Um.</p>"})
+        r = self.coletar(site)
+        self.assertEqual((r["baixadas"], r["novas"], r["sem_fonte"], r["de_outro_ente"]),
+                         (1, 1, ["lei:8234:1991"], ["lei:7751:2015"]))
+        self.assertFalse([u for u in site.pedidos if "7751" in u])
+        r = self.coletar(site)
+        self.assertEqual((r["baixadas"], r["novas"], r["sem_fonte"], site.pedidos), (1, 0, ["lei:8234:1991"], []))
+        self.con.execute("UPDATE norma_sem_fonte SET em = datetime('now', '-60 days')")
+        self.con.commit()
+        self.coletar(site)
+        self.assertTrue(site.pedidos)
+        self.assertIn("1 lei(s) com texto", leis.frase(r))
+
+    def test_site_fora_do_ar_nao_vira_lei_inexistente(self):
+        self.citar("lei:8234:1991")
+        r = self.coletar(SiteFalso({}, cai=("8234",)))
+        self.assertEqual((r["fora_do_ar"], r["sem_fonte"]), (["lei:8234:1991"], []))
+        r = self.coletar(SiteFalso({"/l8234.htm": "<p>LEI Nº 8.234, DE 17 DE SETEMBRO DE 1991</p><p>Art. 1º A.</p>"}))
+        self.assertEqual(r["novas"], 1)
+
+    def test_pagina_indice_sem_artigos_passa_para_o_proximo_endereco(self):
+        self.citar("lei:10639:2003")
+        titulo = "<p>LEI Nº 10.639, DE 9 DE JANEIRO DE 2003</p>"
+        r = self.coletar(SiteFalso({"/l10639.htm": titulo + "<a>texto</a>", "/l10.639.htm": titulo + "<p>Art. 1º A.</p>"}))
+        self.assertEqual((r["novas"], r["sem_fonte"]), (1, []))
+
+    def test_texto_de_outra_lei_guardado_antes_sai_do_banco(self):
+        self.citar("lc:70:2025")
+        self.con.executescript(leis.ESQUEMA)
+        self.con.execute("INSERT INTO norma_fonte (norma_id,url,sha256,n_dispositivos,versao) VALUES ('lc:70:2025','u','s',1,1)")
+        self.con.execute("INSERT INTO norma_dispositivo (norma_id,seq,artigo,texto,vigente) VALUES ('lc:70:2025',0,'1','x',1)")
+        self.con.commit()
+        self.coletar(SiteFalso({}))
+        self.assertEqual(self.con.execute("SELECT COUNT(*) FROM norma_dispositivo").fetchone()[0], 0)
 
 
 if __name__ == "__main__":

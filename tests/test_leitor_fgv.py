@@ -66,6 +66,47 @@ class TestBlocos(unittest.TestCase):
         self.assertTrue(all(0 <= b[1] <= 842 for b in blocos))
 
 
+class CapaDe2026(unittest.TestCase):
+    """TRF5, TJRS notarial, Seplag-RJ 2026: "1", "2" e "5" sozinhos numa linha da capa."""
+    def test_numeros_da_capa_nao_viram_questoes(self):
+        from provas.core.extrator_fgv import parse_questoes
+        capa = ["JUIZ FEDERAL SUBSTITUTO", "1", "(uma) folha de respostas.", "2", "(duas) horas após o início da prova é possível",
+                "retirar-se da sala.", "Boa prova!"]
+        qs = []
+        for n in range(1, 6):
+            qs += [str(n), f"Enunciado da questão {n} sobre o Ministério Público:"] + [f"({l}) opção {l} da {n};" for l in "ABCDE"]
+        lidas = parse_questoes(capa + qs)
+        self.assertEqual([q["numero"] for q in lidas], [1, 2, 3, 4, 5])
+        self.assertEqual(lidas[0]["enunciado"], "Enunciado da questão 1 sobre o Ministério Público:")
+        self.assertEqual(lidas[1]["alternativas"]["C"], "opção C da 2;")
+
+
+class GabaritoDeOutroCargo(unittest.TestCase):
+    def vincular(self, titulos, cargo, capa, url):
+        from provas.bancas.fgv import vincular_gabarito
+        blocos = [f"{t}\n" + "\n".join(f"{n}\n{'ABCDE'[(n + k) % 5]}" for n in range(1, 21)) for k, t in enumerate(titulos)]
+        return vincular_gabarito("\n".join(blocos), "1", [cargo], capa, url)
+
+    def test_tecnico_nao_serve_ao_analista(self):          # TJ-RJ 2025: o final igual dava nota 0,95
+        capa = "TARDE\nANALISTA JUDICIÁRIO - SEM ESPECIALIDADE\nTIPO 1 – BRANCA"
+        url = "http://x/analista-judiciario-sem-especialidade-ns-a01-se-tipo-1.pdf"
+        v = self.vincular(["Técnico de Atividade Judiciária - Sem Especialidade - Tipo 1"], "analista-judiciario-sem-especialidade",
+                          capa, url)
+        self.assertIsNone(v.respostas)
+        v = self.vincular(["Analista Judiciário - Sem Especialidade - Tipo 1"], "analista-judiciario-sem-especialidade", capa, url)
+        self.assertEqual(v.confianca, "alta")
+
+    def test_outra_especialidade_nao_serve(self):          # PBH 2023: só a seção de Computação pôde ser lida
+        v = self.vincular(["AUDITOR INTERNO - CIÊNCIA DA COMPUTAÇÃO - Tipo 1"], "Auditor Interno - Direito - Manhã",
+                          "AUDITOR INTERNO\nDIREITO\nTIPO 1 – BRANCA", "http://x/auditor-interno-direitocns103-tipo-1.pdf")
+        self.assertIsNone(v.respostas)
+
+    def test_titulo_mais_comprido_que_o_da_pagina_serve(self):     # STN 2024
+        v = self.vincular(["AUDITOR FEDERAL DE FINANÇAS E CONTROLE - CONTÁBIL - Tipo 1"], "Área Contábil",
+                          "SECRETARIA DO TESOURO NACIONAL\nÁREA CONTÁBIL\nTIPO 1", "http://x/area-contabilcns103-tipo-1.pdf")
+        self.assertTrue(v.respostas)
+
+
 if __name__ == "__main__":
     unittest.main()
 

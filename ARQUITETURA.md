@@ -1251,3 +1251,33 @@ Com 271 concursos só da FGV, o `autopilot` passava de 5 horas: um pedido por ve
 - **Contas**: alternativas idênticas não passam pela comparação letra a letra; o BM25 por lei só visita artigos que têm a palavra; lei
   provável e questões parecidas usam até 4 processos (`provas/paralelo.py`) a partir de 3.000 questões.
 - Opções: `--conexoes`, `--delay`, `--processos` (0 = sem processos extras, para computador com pouca memória).
+
+## 37. Uma rodada completa em produção: velocidade, leis e questões com figura (2026-12-25)
+
+Medido no registro de uma execução com 738 concursos.
+
+**Não refazer o que não mudou** (`busca.py`, tabela `coleta_vista`). Concurso com preliminar ou caderno com defeito era relido inteiro a
+cada execução (789 cadernos). Agora cada página tem uma assinatura (documentos publicados + versão do leitor):
+- completo: a página só é reaberta depois de 7 dias; só provas de outros anos: 30 dias;
+- esperando (falta o definitivo, ou o PDF não dá para ler): a página é aberta sempre, e os cadernos só são relidos se ela mudou, se
+  `VERSAO_LEITURA` subiu ou se um download falhou por rede.
+
+`VERSAO_LEITURA` relê só os cadernos com problema; `VERSAO_EXTRATOR` relê todos.
+
+**Gabarito do cargo errado.**
+- `fgv.contradiz`: se a seção e o caderno dizem funções diferentes (Técnico x Analista) ou o caderno tem uma especialidade que a seção
+  nega, o gabarito é recusado. O final igual do nome ("Sem Especialidade") dava nota 0,95 ao Técnico no caderno do Analista (TJ-RJ).
+- A conferência passou a ser a etapa 2 do autopilot e recoleta sozinha o que estiver errado, repetindo até os avisos sumirem.
+- Resposta guardada que nenhum caderno sustenta mais é trocada (`db._apoiada`). Antes, ela ficava e contradizia os cargos certos.
+
+**Capa de 2026 da FGV.** "1", "2" e "5" sozinhos numa linha da capa viravam questões; `_sem_os_numeros_da_capa` os ignora.
+
+**Leis** (`enrich/leis.py`).
+- `_confere` exige número **e ano**: LC 70/2025 (estadual) recebia o texto da LC federal 70/1991. `plausivel` nem procura o que a
+  numeração federal desmente. Texto errado já guardado sai do banco.
+- Site fora do ar (`ForaDoAr`) não vira "lei inexistente". O que não existe no Planalto só é procurado de novo depois de 30 dias.
+- Texto igual ao já dividido não é dividido outra vez; páginas em cache renovam depois de 90 dias, 40 por coleta.
+
+**Imagem ou fórmula** (`figuras.py`, motivo "automática: imagem ou fórmula"). Questão com figura ou fórmula sai sozinha, com a mesma chave
+das não jurídicas, e pode ser restaurada na aba Limpeza. Ficam: a que cita uma lei e a jurídica com um símbolo solto. O logotipo repetido
+em 3 ou mais páginas do caderno não é figura da questão (`tirar_logotipos`).

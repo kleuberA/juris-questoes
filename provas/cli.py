@@ -95,8 +95,8 @@ def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
 def _filtrar_areas(caminho_db):
     from . import limpeza
     from .areas import aplicar_banco
-    n = limpeza.aplicar_banco(caminho_db)        # antes das áreas: assim aparecem (e voltam) pela aba Limpeza
-    print(f"não jurídicas removidas sozinhas: {n} (veja e restaure no app, aba Limpeza)")
+    n, figura = limpeza.aplicar_banco(caminho_db)        # antes das áreas: assim aparecem (e voltam) pela aba Limpeza
+    print(f"removidas sozinhas: {n} não jurídicas e {figura} com imagem ou fórmula (veja e restaure no app, aba Limpeza)")
     r = aplicar_banco(caminho_db)
     print(f"áreas de interesse: {r['dentro']} questões ficam, {r['fora']} fora das áreas (veja: python -m provas areas)")
 
@@ -410,7 +410,7 @@ def main(argv=None):
             _enriquecer(data / "provas.db")
             print(f"\n{len(alvo) - len(erros)} relidos, {len(erros)} com erro" + "".join(f"\n  {e}" for e in erros))
         elif args.cmd == "conferir-gabaritos":
-            from .vinculo import conferir
+            from .vinculo import conferir, recoletar
             db.con.commit()
             contagem, problemas = conferir(data / "provas.db", data)
             print("cadernos:", contagem)
@@ -419,12 +419,7 @@ def main(argv=None):
                 print("para corrigir: python -m provas conferir-gabaritos --corrigir  (recoleta "
                       + ", ".join(c.split(":", 1)[1] for c in concursos) + ")")
             if args.corrigir:
-                cliente = Cliente(delay=args.delay)
-                for cid in concursos:
-                    banca, slug = cid.split(":", 1)
-                    print(f"\n== recoletando {cid}")
-                    coletar(obter_adapter(banca), slug, db, data, Politica(), cliente)
-                db.con.commit()
+                recoletar(db, data, problemas, Politica(), Cliente(delay=args.delay))
                 _enriquecer(data / "provas.db")
                 contagem, problemas = conferir(data / "provas.db", data)
                 print("depois da recoleta:", contagem)
@@ -471,12 +466,11 @@ def main(argv=None):
             print(classificar_banco(data / "provas.db", refazer=args.refazer))
             _filtrar_areas(data / "provas.db")
         elif args.cmd == "coletar-leis":
-            from .enrich.leis import coletar as coletar_leis
+            from .enrich.leis import coletar as coletar_leis, frase
             db.con.commit()
             r = coletar_leis(data / "provas.db", data, Cliente(delay=args.delay), args.minimo, args.refazer,
                              args.norma or None)
-            print(f"{r['baixadas']} norma(s), {r['dispositivos']} dispositivos; "
-                  f"sem fonte: {', '.join(r['sem_fonte']) or '-'}")
+            print(frase(r))
         elif args.cmd == "inferir-artigos":
             db.con.commit()
             _inferir_e_aprender(data / "provas.db")

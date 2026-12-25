@@ -10,7 +10,7 @@ regra atual (bancas/fgv.vincular_gabarito). Sem internet. Para cada caderno:
             PDF da página, que só a recoleta abre
   sem_pdf   o PDF não está no cache
 
-`--corrigir` recoleta (com internet, PDFs do cache) os concursos com `trocar`/`recusar`.
+`--corrigir` recoleta (com internet, PDFs do cache) os concursos com `trocar`/`recusar`. O autopilot faz isso sozinho.
 """
 import sqlite3
 from collections import Counter
@@ -71,6 +71,30 @@ def conferir(caminho_db, data_dir, gravar=True, log=print):
     for p in problemas:
         log(f"  [{p[3]:7}] caderno {p[0]} {p[1]} | {p[2][:45]} | {p[4][:90]}")
     return dict(contagem), problemas
+
+
+PASSADAS = 3
+
+
+def recoletar(db, data_dir, problemas, politica, cliente):
+    """Recoleta (PDFs do cache; internet só para a página) os concursos dos `problemas` devolvidos por `conferir`."""
+    from .bancas import adapter
+    from .pipeline import coletar
+    for cid in sorted({p[1] for p in problemas}):
+        banca, slug = cid.split(":", 1)
+        print(f"\n== recoletando {cid}")
+        db.con.execute("DELETE FROM coleta_vista WHERE concurso_id=?", (cid,))    # a próxima busca olha de novo
+        try:
+            for _ in range(PASSADAS):
+                coletar(adapter(banca), slug, db, data_dir, politica, cliente)
+                # as respostas do gabarito errado ainda estavam no banco e contradisseram os outros cargos: com elas já
+                # trocadas, a leitura seguinte limpa os avisos (TJ-RJ 2025: 6 dos 8 cargos)
+                if not db.con.execute("SELECT 1 FROM caderno WHERE concurso_id=? AND (qa_alertas LIKE '%por outros cargos%' "
+                                      "OR qa_alertas LIKE '%diverge de outro caderno%')", (cid,)).fetchone():
+                    break
+        except Exception as exc:        # um concurso fora do ar não impede os outros
+            print(f"  não deu agora ({type(exc).__name__}: {exc}); a próxima execução tenta de novo")
+    db.con.commit()
 
 
 def concordancia(caminho_db):

@@ -455,6 +455,8 @@ def _id_numerado(m):
                                                       "deliberacao") else []) + [num]
     if ano:
         partes.append(str(ano))
+        if tipo == "decreto" and f"dec:{num}:{ano}" in NOMES:
+            return f"dec:{num}:{ano}"       # o mesmo Pacto de São José, citado pelo nome ou pelo decreto
     elif (tipo, num) in _ID_POR_NUMERO:
         return _ID_POR_NUMERO[(tipo, num)]
     return ":".join(partes)

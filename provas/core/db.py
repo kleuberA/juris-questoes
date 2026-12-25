@@ -115,6 +115,11 @@ CREATE TABLE IF NOT EXISTS coleta_cargo (         -- como terminou a última ten
   situacao TEXT NOT NULL,                         -- ok | temporaria (tentar de novo) | definitiva (404, PDF inválido)
   PRIMARY KEY (concurso_id, cargo, fase)
 );
+CREATE TABLE IF NOT EXISTS coleta_vista (         -- como a página do concurso estava na última coleta (ver busca.py)
+  concurso_id TEXT PRIMARY KEY, pedido TEXT NOT NULL, assinatura TEXT NOT NULL,
+  situacao TEXT NOT NULL,                         -- completo | esperando | fora
+  em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 # remoções que o sistema refaz sozinho (exclusoes.PREFIXO, areas.MOTIVO, limpeza.MOTIVO_AUTO): não são decisão sobre a questão
 MOTIVOS_AUTOMATICOS = ("disciplina: ", "fora das áreas de interesse", "automática: ")
@@ -338,7 +343,10 @@ class Banco:
             elif len(enunciado) < 15 and not q.imagens:
                 motivos.add("enunciado")      # só uma questão ruim, não o caderno: sai do export padrão
                 rel.avisos.append(f"{rotulo}: enunciado quase vazio ({enunciado!r}): texto perdido na leitura?")
-            if not alternativas_validas(alts) or any(not v for v in alts.values()):
+            if alternativas_validas(alts) and q.imagens and not all(alts.values()):
+                motivos.add("alternativas")   # as alternativas são figuras: só esta questão não dá para ler
+                rel.avisos.append(f"{rotulo}: alternativas em imagem")
+            elif not alternativas_validas(alts) or any(not v for v in alts.values()):
                 alerta(f"{rotulo}: alternativas inválidas ({sorted(alts)})")
             else:
                 # Defeito de conteúdo de UMA questão: ela sai do export padrão (qa 'revisar'), mas o
@@ -416,10 +424,11 @@ class Banco:
                         letra, status = None, "ausente"
                         motivos.add("gabarito")
                     elif guardada["alt_correta_ordem"] is not None and guardada["alt_correta_ordem"] != mapa[letra]:
-                        if cad.gabarito_situacao == "definitivo" and not self._apoiada_por_definitivo(
-                                alvo, guardada["alt_correta_ordem"]):
-                            # a resposta guardada veio só de gabarito preliminar: o definitivo (que corrige
-                            # respostas após recursos) manda. Dois definitivos que discordam ainda alertam.
+                        if not self._apoiada(alvo, guardada["alt_correta_ordem"],
+                                             so_definitivo=cad.gabarito_situacao == "definitivo"):
+                            # a resposta guardada veio só de gabarito preliminar e o definitivo (que corrige respostas
+                            # após recursos) manda, ou nenhum caderno a sustenta mais (veio de um gabarito de outro
+                            # cargo, já trocado). Dois cadernos que discordam no mesmo nível ainda alertam.
                             self.con.execute(
                                 """UPDATE questao SET alt_correta_ordem=?, alt_correta_texto=(
                                    SELECT texto FROM alternativa WHERE questao_id=? AND ordem=?) WHERE id=?""",
@@ -490,11 +499,15 @@ class Banco:
         return saida
 
     # ----------------------------------------------- apoio à fusão / QA ---
-    def _apoiada_por_definitivo(self, qid, ordem):
-        """Algum caderno com gabarito DEFINITIVO já marca esta alternativa (ordem canônica) como certa?"""
+    def _apoiada(self, qid, ordem, so_definitivo):
+        """Algum outro caderno (com gabarito definitivo, se pedido) marca esta alternativa (ordem canônica) como certa?
+        Resposta corrigida à mão conta como apoiada."""
+        if self.con.execute("SELECT 1 FROM questao_corrigida WHERE questao_id=?", (qid,)).fetchone():
+            return True
+        situacao = "AND k.gabarito_situacao='definitivo'" if so_definitivo else ""
         for r in self.con.execute(
-                """SELECT a.letra, a.letras_json FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id
-                   WHERE a.questao_id=? AND k.gabarito_situacao='definitivo' AND a.letra IS NOT NULL
+                f"""SELECT a.letra, a.letras_json FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id
+                   WHERE a.questao_id=? {situacao} AND a.letra IS NOT NULL
                    AND a.gabarito_status IN ('valido','alterada')""", (qid,)):
             ordens = json.loads(r["letras_json"])
             i = ord(r["letra"]) - 65

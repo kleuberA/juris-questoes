@@ -241,6 +241,27 @@ class BancoRegressoes(unittest.TestCase):
         letra = self.db.con.execute("SELECT letra FROM aplicacao").fetchone()[0]
         self.assertEqual(letra, "A")
 
+    def test_resposta_que_nenhum_caderno_sustenta_mais_e_trocada(self):
+        """TJ-RJ 2025: um cargo teve o gabarito de outro; corrigido, a resposta errada seguia gravada na questão."""
+        def imp(cargo, letra):
+            cad = Caderno("x:c", f"u{cargo}", "sha" + cargo, cargo=cargo, tipo="1", gabarito_situacao="preliminar")
+            return self.db.importar_caderno(cad, self.q(), {1: GabaritoItem(letra)})
+        imp("Analista", "D")                                        # errado
+        self.assertIn("diverge", " ".join(imp("Contador", "A").alertas))
+        for _ in range(2):
+            ultimos = [imp("Analista", "A"), imp("Contador", "A")]
+        self.assertEqual([r.alertas for r in ultimos], [[], []])
+        self.assertEqual(self.db.con.execute("SELECT alt_correta_texto FROM questao").fetchone()[0], ALTS[0])
+        self.assertIn("diverge", " ".join(imp("Analista", "B").alertas))       # sustentada por outro: continua avisando
+
+    def test_alternativa_desenhada_marca_so_a_questao(self):
+        vazias = QuestaoLida(1, ENUN, dict.fromkeys("ABCD", ""), imagens=["a.png"])
+        r = self.imp([vazias, QuestaoLida(2, ENUN + " segunda", dict(zip("ABCD", ALTS)))],
+                     {1: GabaritoItem("A"), 2: GabaritoItem("A")})
+        self.assertEqual(r.status, "ok", r.alertas)
+        self.assertEqual(self.db.con.execute("SELECT q.qa_status FROM aplicacao a JOIN questao q ON q.id = a.questao_id "
+                                             "ORDER BY a.numero").fetchall()[0][0], "revisar")
+
     def test_reimportar_preserva_remocao_feita_a_mao(self):
         self.imp(self.q(), {1: GabaritoItem("A")})
         qid = self.db.con.execute("SELECT id FROM questao").fetchone()[0]

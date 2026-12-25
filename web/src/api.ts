@@ -91,7 +91,7 @@ export type Previa = { disciplina: string; questoes: number; de_legislacao: numb
 
 export type GrupoLimpeza = 'nao' | 'duvida' | 'juridica'
 export type VerLimpeza = 'candidatas' | 'removidas' | 'mantidas'
-export type ItemLimpeza = QuestaoResumo & { grupo: GrupoLimpeza; disciplina: string | null; automatica: boolean }
+export type ItemLimpeza = QuestaoResumo & { grupo: GrupoLimpeza; disciplina: string | null; automatica: boolean; figura: boolean }
 export type Limpeza = {
   automatica: boolean; grupos: Record<GrupoLimpeza, number>; removidas: number; mantidas: number
   total: number; pagina: number; por_pagina: number; questoes: ItemLimpeza[]

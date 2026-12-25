@@ -69,6 +69,8 @@ def classificar(titulo, rotulo, url):
             return "gabarito_def", None, "objetiva"
         if "preliminar" in rot:
             return "gabarito_prelim", None, "objetiva"
+        if re.fullmatch(r"\s*gabarito( oficial)?( da prova( escrita)?( objetiva)?)?\s*", rot):
+            return "gabarito_prelim", None, "objetiva"     # DPE-MS 2021 não diz qual é: vale como preliminar
         return "outro", None, "objetiva"
     if re.search(r"discursiv|pratic|sentenc|redacao", tit + " " + rot):
         fase = "pratica" if re.search(r"pratic|sentenc", tit + " " + rot) else "discursiva"
@@ -381,6 +383,35 @@ def pontuar_secao(rotulo, ev, codigo=None, comuns=frozenset(), ubiquos=frozenset
     return melhor[0], sum(por_fonte), melhor[1]
 
 
+FUNCOES = {"analista", "tecnico", "auxiliar", "assistente", "auditor", "professor", "juiz", "procurador", "defensor",
+           "promotor", "delegado", "escrivao", "investigador", "perito", "oficial", "soldado", "fiscal", "agente",
+           "advogado", "medico", "enfermeiro", "engenheiro", "notario"}
+NAO_DISTINGUE = NIVEIS_SOLTOS | {"area", "se", "sem"}
+NOTA_CONTRADIZ = 0.25       # abaixo de NOTA_MINIMA: a seção nunca é aceita
+
+
+def contradiz(rotulo, ev):
+    """O título da seção é de outro cargo, por mais que um pedaço dele case. Dois casos:
+    a função é outra ("Técnico de Atividade Judiciária - Sem Especialidade" para o "Analista Judiciário - Sem
+    Especialidade", TJ-RJ 2025: o final igual dava nota 0,95) e a especialidade é outra ("Auditor Interno - Ciência da
+    Computação" para o Auditor Interno - Direito, PBH 2023, quando só essa seção pôde ser lida)."""
+    titulo = [t for t in _tokens_cargo(rotulo) if t != "conteudo"]
+    fontes = [t for fonte in (ev.nomes, ev.capa) for e in fonte for t in e]
+    if not titulo or not fontes:
+        return False
+    if titulo[0] in FUNCOES and titulo[0] not in fontes and FUNCOES & set(fontes):
+        return True
+    sobra = [t for t in titulo if t not in NIVEIS_SOLTOS and not any(_parecidos(t, e) for e in fontes)]
+    if len(sobra) < 2:
+        return False
+    # sobra palavra no título: só é outro cargo se também falta nele uma palavra do nome do cargo (sem isto,
+    # "Auditor Federal de Finanças e Controle - Contábil" cairia para a "Área Contábil" da STN)
+    # ("direitocns103" é a palavra colada no código do cargo pelo nome do arquivo)
+    nomes = [[re.sub(r"(?:cn[sm]|cqd)\d+$", "", t) for t in e] for e in ev.nomes]
+    return bool(nomes) and all(any(not any(_parecidos(t, r) for r in titulo) for t in e
+                                   if t and t not in NAO_DISTINGUE and not re.search(r"\d", t)) for e in nomes)
+
+
 def pontuar_cargo(rotulo, alvo, capa=None):
     """Atalho: nota do título `rotulo` para os nomes `alvo` e o texto da capa."""
     return pontuar_secao(rotulo, evidencias_do_caderno(alvo, capa))[0]
@@ -568,6 +599,8 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
         cands = []
         for k, (rotulo, tipo_sec, turno, respostas, codigo) in base:
             nota, desempate, precisao = pontuar_secao(rotulo, ev, codigo, comuns, ubiquos)
+            if not (codigo and ev.codigos) and contradiz(rotulo, ev):
+                nota = min(nota, NOTA_CONTRADIZ)
             cands.append((nota, desempate, -k, respostas, rotulo, precisao))
         cands.sort(key=lambda c: c[:3], reverse=True)
         return cands

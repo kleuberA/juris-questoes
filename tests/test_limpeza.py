@@ -55,6 +55,33 @@ class TestLimpeza(unittest.TestCase):
     def removidas(self):
         return {r[0] for r in self.con.execute("SELECT questao_id FROM questao_removida")}
 
+    def test_imagem_ou_formula_sai_se_nao_cita_lei(self):
+        self.con.executescript("DROP TABLE IF EXISTS questao_norma; CREATE TABLE questao_norma (questao_id TEXT, norma_id TEXT);")
+        pasta = "fgv/a/cadernos/c1/imagens/"
+        self.con.executemany("INSERT INTO imagem VALUES (?, ?)", [
+            (self.id["ética"], pasta + "p2_300_80_9.png"),                          # figura de verdade
+            *[(self.id["doutrina"], f"{pasta}p{p}_16_266_27.png") for p in (3, 4, 5)],   # logotipo em toda página
+            (self.id["lei ok"], pasta + "p7_100_80_12.png")])
+        self.con.execute("INSERT INTO questao_norma VALUES (?, 'cf:1988')", (self.id["lei ok"],))
+        self.con.execute("UPDATE questao SET enunciado = 'Seja f(x) = 2x + 1' WHERE id = ?", (self.id["sem classe"],))
+        self.assertEqual(limpeza.aplicar(self.con), (2, 2))
+        self.assertTrue({self.id["ética"], self.id["sem classe"]} <= self.removidas())
+        self.assertFalse({self.id["doutrina"], self.id["lei ok"]} & self.removidas())
+        self.assertEqual({x["id"] for x in self.ver(ver="removidas")["questoes"] if x["figura"]},
+                         {self.id["ética"], self.id["sem classe"]})
+        self.post(acao="restaurar", ids=[self.id["ética"]])
+        self.assertEqual(limpeza.aplicar(self.con), (2, 1))         # a que a pessoa quis de volta fica
+
+    def test_o_que_e_formula(self):
+        from provas.figuras import tem_formula, tirar_logotipos
+        for t in ("Seja f(x) = 2x", "x ∈ A", "a ≥ 3", "log(10)"):
+            self.assertTrue(tem_formula(t), t)
+        for t in ("área de 200 m²", "art. 5º, § 1º, da CF/88", "R$ 1.000,00 a 45°", "site?id=3 e a+b", "20% de 3 x 4"):
+            self.assertFalse(tem_formula(t), t)
+        figuras = {f"p{p}_16_266_27.png": 27 for p in (3, 4, 5)} | {"p4_300_80_31.png": 31}
+        linhas = ["a", "[[IMG:p3_16_266_27.png]]", "[[IMG:p4_300_80_31.png]]"]
+        self.assertEqual(tirar_logotipos(linhas, figuras), (["a", "[[IMG:p4_300_80_31.png]]"], {"p4_300_80_31.png": 31}))
+
     def test_lista_so_o_que_nao_tem_lei_nem_artigo_separado_por_grupo(self):
         self.assertEqual(self.ver()["grupos"], {"nao": 2, "duvida": 2, "juridica": 1})
         self.assertEqual(self.nomes(grupos="nao"), {"crase", "planilha"})
@@ -103,18 +130,18 @@ class TestLimpeza(unittest.TestCase):
         self.assertEqual(dados_api.api_get(self.con, "/api/dados/limpeza", {"ver": "x"})[1], 400)
 
     def test_automatica_tira_so_as_nao_juridicas_e_respeita_o_que_voce_restaurou(self):
-        self.assertEqual(limpeza.aplicar(self.con), 2)
+        self.assertEqual(limpeza.aplicar(self.con)[0], 2)
         self.assertEqual(self.nomes(ver="removidas"), {"crase", "planilha"})
         self.assertTrue(all(q["automatica"] for q in self.ver(ver="removidas")["questoes"]))
         self.post(acao="restaurar", ids=[self.id["crase"]])
-        self.assertEqual(limpeza.aplicar(self.con), 1)                      # a próxima coleta não a tira de novo
+        self.assertEqual(limpeza.aplicar(self.con)[0], 1)                      # a próxima coleta não a tira de novo
         self.assertEqual((self.nomes(ver="removidas"), self.nomes(ver="mantidas")), ({"planilha"}, {"crase"}))
         self.assertEqual(areas.aplicar(self.con)["fora"], 0)
 
     def test_automatica_volta_atras_quando_a_classificacao_muda(self):
         limpeza.aplicar(self.con)
         self.con.execute("UPDATE questao_juridica SET nivel = 'sim' WHERE questao_id = ?", (self.id["planilha"],))
-        self.assertEqual(limpeza.aplicar(self.con), 1)
+        self.assertEqual(limpeza.aplicar(self.con)[0], 1)
         self.assertEqual(self.removidas(), {self.id["crase"]})
 
     def test_desfazer_logo_apos_remover_nao_marca_como_mantida(self):
@@ -129,7 +156,7 @@ class TestLimpeza(unittest.TestCase):
         self.assertEqual(self.post(acao="automatica", ligada=False), ({"afetadas": 0, "ligada": False}, 200))
         self.assertEqual(self.nomes(ver="removidas"), {"ética"})            # a remoção sua fica
         self.assertFalse(self.ver()["automatica"])
-        self.assertEqual(limpeza.aplicar(self.con), 0)
+        self.assertEqual(limpeza.aplicar(self.con)[0], 0)
         self.assertEqual(self.post(acao="automatica", ligada="sim")[1], 400)
 
     def test_automatica_respeita_area_escolhida_fora_do_direito(self):

@@ -104,10 +104,74 @@ class TestBuscar(unittest.TestCase):
                       gabarito_situacao="preliminar", extrator_versao=f"{VERSAO_EXTRATOR}-teste")
         self.db.importar_caderno(cad, [], {})
         self.assertTrue(pendente(self.db, "falsa:a26", 2026))          # só o preliminar
-        self.db.con.execute("UPDATE caderno SET gabarito_situacao='definitivo'")
+        self.db.con.execute("UPDATE caderno SET gabarito_situacao='definitivo', qa_status='ok'")
         self.assertFalse(pendente(self.db, "falsa:a26", 2026))
         self.db.con.execute("UPDATE caderno SET extrator_versao='v1-antigo'")      # lido antes das correções da 2.0
         self.assertTrue(pendente(self.db, "falsa:a26", 2026))
+        self.db.con.execute("UPDATE caderno SET extrator_versao=?, qa_status='revisar'", (f"{VERSAO_EXTRATOR}-teste",))
+        self.assertTrue(pendente(self.db, "falsa:a26", 2026))          # com defeito: o leitor novo pode salvar
+
+    def _buscar(self, banca, **k):
+        """Slugs coletados nesta rodada e quantas páginas foram abertas; a coleta é de mentira."""
+        from unittest import mock
+        from provas import busca
+        from provas.lote import ResumoConcurso
+        coletados, abertas = [], []
+        listar = banca.listar_documentos
+
+        def falsa(adapter, ref, db, *_, docs=None, **__):
+            coletados.append(ref.slug)
+            cid = f"falsa:{ref.slug}"
+            db.upsert_banca("falsa", "Falsa")
+            db.upsert_concurso(Concurso(cid, "falsa", ref.slug, "A", "u"))
+            db.anotar_coleta(cid, "A", "objetiva", self.situacao)
+            db.importar_caderno(Caderno(cid, docs[0].url, "0" * 64, "A", data_aplicacao=date(2026, 5, 1),
+                                        gabarito_situacao=self.gabarito, extrator_versao=f"{VERSAO_EXTRATOR}-t"), [], {})
+            db.con.execute("UPDATE caderno SET qa_status='ok'")
+            return ResumoConcurso("falsa", ref.slug, "A", "coletado")
+        with mock.patch.object(busca, "coletar_e_resumir", falsa), \
+                mock.patch.object(banca, "listar_documentos", lambda c, r: abertas.append(r.slug) or listar(c, r)):
+            busca.buscar_periodo(banca, self.db, self.tmp.name, {2026}, log=lambda *_: None, **k)
+        return coletados, sorted(abertas)
+
+    def test_repetir_a_busca_nao_rele_o_que_nao_mudou(self):
+        banca = Falso({"a26": [prova("A", date(2026, 5, 1))], "z24": [prova("Z", date(2024, 5, 1))]})
+        self.situacao, self.gabarito = "ok", "preliminar"
+        self.assertEqual(self._buscar(banca), (["a26"], ["a26", "z24"]))
+        # falta o definitivo: a página é aberta, mas os cadernos não são relidos; a de outro ano nem é aberta
+        self.assertEqual(self._buscar(banca), ([], ["a26"]))
+        banca.paginas["a26"].append(Documento("gabarito_def", "http://x/g.pdf", "Definitivo"))
+        self.gabarito = "definitivo"
+        self.assertEqual(self._buscar(banca), (["a26"], ["a26"]))           # saiu o definitivo
+        self.assertEqual(self._buscar(banca), ([], []))                     # completo
+        self.db.con.execute("UPDATE coleta_vista SET em = datetime('now', '-40 days')")
+        self.assertEqual(self._buscar(banca), ([], ["a26", "z24"]))         # de tempos em tempos a página é conferida
+        self.assertEqual(self._buscar(banca, refazer=True)[0], ["a26"])
+
+    def test_download_que_falhou_por_rede_e_tentado_mesmo_com_a_pagina_igual(self):
+        banca = Falso({"a26": [prova("A", date(2026, 5, 1))]})
+        self.situacao, self.gabarito = "temporaria", "definitivo"
+        self._buscar(banca)
+        self.assertEqual(self._buscar(banca), (["a26"], ["a26"]))
+
+    def test_corrigir_gabarito_repete_ate_limpar_os_avisos_do_errado(self):
+        from unittest import mock
+        from provas import bancas, pipeline, vinculo
+        self.db.upsert_banca("falsa", "Falsa")
+        self.db.upsert_concurso(Concurso("falsa:a26", "falsa", "a26", "A", "u"))
+        self.db.importar_caderno(Caderno("falsa:a26", "http://x/p.pdf", "0" * 64, "A"), [], {})
+        self.db.con.execute("INSERT INTO coleta_vista (concurso_id, pedido, assinatura, situacao) "
+                            "VALUES ('falsa:a26', 'p', 'a', 'completo')")
+        avisos, vezes = ['["acerta só 3 de 29 questões cuja resposta já estava no banco por outros cargos"]', "[]", "[]"], []
+
+        def coleta(*_):
+            self.db.con.execute("UPDATE caderno SET qa_alertas=?", (avisos[len(vezes)],))
+            vezes.append(1)
+        with mock.patch.object(pipeline, "coletar", coleta), mock.patch.object(bancas, "adapter", lambda b: b), \
+                mock.patch("builtins.print"):
+            vinculo.recoletar(self.db, self.tmp.name, [("recusar", "falsa:a26")], Politica(), None)
+        self.assertEqual(len(vezes), 2)
+        self.assertEqual(self.db.con.execute("SELECT COUNT(*) FROM coleta_vista").fetchone()[0], 0)
 
     def test_cargo_que_falhou_por_rede_e_tentado_de_novo(self):
         import requests
