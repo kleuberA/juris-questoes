@@ -12,6 +12,7 @@ Sai com código 1 se sobrou caderno com gabarito de outro cargo ou defeito fora 
 """
 import sqlite3
 import time
+from pathlib import Path
 
 from . import rodada
 from .bancas import adapter as obter_adapter
@@ -25,16 +26,18 @@ class _Etapas:
 
     def __init__(self):
         self.inicio = self.desde = time.monotonic()
-        self.aberta = False
+        self.aberta, self.tempos, self.nome = False, [], ""
 
     def __call__(self, nome):
         self._tempo()
+        self.nome = nome.split(":")[0]
         print(f"\n{'=' * 70}\n{nome}\n{'=' * 70}", flush=True)
 
     def _tempo(self):
         agora = time.monotonic()
         if self.aberta:
             print(f"  (esta etapa levou {_duracao(agora - self.desde)})")
+            self.tempos.append((self.nome, round(agora - self.desde, 1)))
         self.aberta, self.desde = True, agora
 
     def fim(self):
@@ -63,7 +66,7 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
     imprimir_relatorio(resumos)
 
     etapa("2. o gabarito é do cargo certo?")
-    novas, problemas, pior = 0, [], False
+    novas, problemas, pior, partes = 0, [], False, []
     igual = not refazer and rodada.igual_a_ultima(caminho)
     if igual:
         print("nada mudou no banco desde a última execução completa: não há o que conferir nem refazer")
@@ -91,7 +94,7 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
 
     if not igual or novas:
         etapa("5. lei e artigo de cada questão")      # uma vez só, já com o texto das leis
-        _inferir_e_aprender(caminho)
+        partes = _inferir_e_aprender(caminho)
 
         etapa("6. auditoria de leitura")
         _, pior = auditar(caminho)
@@ -114,5 +117,18 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
 
     from .painel import gerar
     print(f"  abra no navegador: {gerar(caminho, data, 'painel.html').resolve()}")
+    from . import diagnostico
+    destino = Path(diagnostico.ARQUIVO)
+    falhas = [(f"{r.banca}:{r.slug}", r.detalhe) for r in resumos if r.status == "erro"]
+    if igual and not novas and not falhas and destino.exists():
+        print(f"  nada mudou: vale o diagnóstico da última rodada completa: {destino.resolve()}")
+    else:
+        try:
+            tempos = [*etapa.tempos, *((f"   5. {nome}", round(s, 1)) for nome, s in partes or ())]
+            _, resumo = diagnostico.gerar(caminho, destino, tempos, falhas, gravar=not igual or bool(novas))
+            print("\n" + "\n".join(resumo))
+            print(f"\n  onde está cada dificuldade, com exemplos (é este o arquivo para mandar): {destino.resolve()}")
+        except Exception as exc:        # o relatório não pode derrubar uma rodada que terminou bem
+            print(f"  diagnóstico não gerado ({type(exc).__name__}: {exc})")
     etapa.fim()
     return 1 if problemas or pior else 0

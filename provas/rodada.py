@@ -10,7 +10,7 @@ from pathlib import Path
 
 ESQUEMA = "CREATE TABLE IF NOT EXISTS rodada (id INTEGER PRIMARY KEY CHECK (id = 1), digital TEXT NOT NULL, em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);"
 # controle da coleta: muda a cada busca e não entra em conta nenhuma
-CONTROLE = {"rodada", "coleta_vista", "coleta_cargo", "norma_sem_fonte"}
+CONTROLE = {"rodada", "rodada_historico", "coleta_vista", "coleta_cargo", "norma_sem_fonte"}
 PACOTE = Path(__file__).resolve().parent
 
 
@@ -34,7 +34,8 @@ def digital(caminho_db):
             for linha in con.execute(f"SELECT {','.join(colunas)} FROM {tabela}"):
                 soma += int.from_bytes(hashlib.blake2b(repr(linha).encode(), digest_size=16).digest(), "big")
                 n += 1
-            h.update(f"{tabela}:{n}:{soma % 2 ** 128};".encode())
+            if n:           # tabela vazia é igual a tabela que ainda não existe (cada tela cria as suas)
+                h.update(f"{tabela}:{n}:{soma % 2 ** 128};".encode())
         return h.hexdigest()
     finally:
         con.close()

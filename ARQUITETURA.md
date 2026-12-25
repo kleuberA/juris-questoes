@@ -1371,3 +1371,10 @@ própria prova nunca sai: a Câmara 2023 era lida 3 vezes. Agora para quando a l
 
 **Página-índice do Planalto** (`leis._links_da_norma`). Algumas leis (10.639/2003, 10.778/2003) respondem com uma página que só tem o link para o
 texto. O link com o número da lei, no mesmo site, passa a ser seguido (no máximo 6 por norma). Testado só com páginas simuladas.
+
+## 41. Diagnóstico de cada rodada (2026-12-25)
+
+O log dizia quanto faltava, não onde nem por quê. `diagnostico.py` (comando `diagnostico`, e no fim do `autopilot`) grava `diagnostico.txt`:
+comparação com a rodada anterior (`rodada_historico`), tempo de cada parte, cadernos com falha e em revisão por causa, respostas sem selo por
+motivo e concurso, o motivo de cada questão de Direito estar sem artigo, disciplinas e leis com mais falta, acerto medido de cada método e os
+erros do reordenador na validação cruzada (`reranker._erros`), com exemplos. Só lê o banco: gerar não faz a rodada seguinte refazer as contas.

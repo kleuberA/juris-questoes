@@ -29,6 +29,7 @@
     python -m provas mapa [--ano 2026] [--cargo juiz] [--disciplina penal] [--por norma] [--csv x.csv]
     python -m provas areas [--manter penal "direito civil" | --manter direito | --tudo]   # só as áreas que você quer
     python -m provas importar-pdf fcc --prova p.pdf --gabarito g.pdf --nome "TRT 2 - Analista" --ano 2024
+    python -m provas diagnostico                      # onde o sistema tem dificuldade e por quê, com exemplos
     python -m provas autopilot                        # todas as bancas, de 2019 até hoje, e tudo que vem depois
     python -m provas autopilot fgv --anos 2025-2026   # busca + classificação + leis + artigos + mapa + auditoria
 """
@@ -116,6 +117,7 @@ def _inferir_e_aprender(caminho_db, inferir=True):
     _filtrar_areas(caminho_db)
     partes("mapa e limpeza")
     print("tempo de cada parte:", partes)
+    return partes.tempos
 
 
 def _filtrar_areas(caminho_db):
@@ -347,6 +349,8 @@ def main(argv=None):
     s = sub.add_parser("painel", help="gera o painel HTML (mapa de artigos, qualidade, confiança medida)")
     s.add_argument("--out", default="painel.html")
     s.add_argument("--abrir", action="store_true", help="abre no navegador")
+    s = sub.add_parser("diagnostico", help="onde o sistema tem dificuldade e por quê, com exemplos (diagnostico.txt)")
+    s.add_argument("--out", default="diagnostico.txt")
     args = ap.parse_args(argv)
 
     data = Path(args.data)
@@ -591,6 +595,12 @@ def main(argv=None):
             # --amostra: amostra aleatória (fixa) de uma fonte `ok`, para medir a precisão real
             _abrir_app(data, args, "revisao", {"fonte": args.amostra, "status": "ok"} if args.amostra else {})
             return 0
+        elif args.cmd == "diagnostico":
+            from .diagnostico import gerar
+            db.con.commit()
+            linhas, _ = gerar(data / "provas.db", args.out)
+            print("\n".join(linhas))
+            print(f"\ngravado em {Path(args.out).resolve()}")
         elif args.cmd == "painel":
             from .painel import gerar
             db.con.commit()

@@ -309,7 +309,7 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
             m[f"{nome}_top{k}"] = topk(por(chave), k)
     # validação cruzada repetida com 3 divisões: o limiar do `ok` é o mais exigente entre elas (perto de 90% a
     # escolha oscila de uma divisão para outra; medido 2026-11-12: 0,75 a 0,85)
-    escolhas, top, disputas = [], {1: 0, 3: 0, 10: 0}, []
+    escolhas, top, disputas, errou = [], {1: 0, 3: 0, 10: 0}, [], []
     for semente in SEMENTES:
         ordem = list(range(len(dados)))
         random.Random(semente).shuffle(ordem)
@@ -327,6 +327,8 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
             for k in top:
                 top[k] += any(l in g for l, _ in lista[:k])
             if lista:
+                if semente == SEMENTES[0] and lista[0][0] not in g:
+                    errou.append((dados[i][0], sorted(g), lista[0], any(l in g for l, _ in c)))
                 tops.append((dobra[i], _disputa([p for _, p in lista], len(alvos[i][1])), lista[0][0] in g))
         disputas += [(x, int(certo)) for _, x, certo in tops]
         # a confiança também é medida em quem ela não viu
@@ -339,7 +341,7 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
     m["limiares_por_divisao"] = [e and e["limiar"] for e in escolhas]
     final = ajustar([(x, int(l in g)) for _, c, g in dados for l, x in c])
     segunda = ajustar(disputas, nomes=CONFIANCA)
-    final = {"confianca": segunda, "vies": round(final["vies"], 4), "pesos": {k: round(v, 4) for k, v in final["pesos"].items()},
+    final = {"confianca": segunda, "erros": _erros(errou, gold), "vies": round(final["vies"], 4), "pesos": {k: round(v, 4) for k, v in final["pesos"].items()},
              "limiar": escolha["limiar"] if escolha else None, "medicao": m}
     for k, v in m.items():
         log(f"  {k:22} {v}")
@@ -351,6 +353,17 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
                         (json.dumps(final, ensure_ascii=False), date.today().isoformat()))
         con.close()
     return final
+
+
+def _erros(errou, gold, n=12):
+    """Resumo dos erros da medição para o diagnóstico: em que leis, se o certo estava na disputa, e os mais convictos."""
+    por_lei = Counter(g[0][0] for _, g, _, _ in errou)
+    total = Counter(sorted(g)[0][0] for g in gold.values())
+    piores = sorted(errou, key=lambda e: (-e[2][1], e[0]))[:n]
+    return {"total": len(errou), "fora": sum(not dentro for *_, dentro in errou),
+            "por_lei": [[lei, k, total[lei]] for lei, k in sorted(por_lei.items(), key=lambda t: (-t[1], t[0]))[:n]],
+            "exemplos": [[q, " ou ".join(f"{a} art. {b}" for a, b in g[:3]), f"{l[0]} art. {l[1]}", round(p, 2)]
+                         for q, g, (l, p), _ in piores]}
 
 
 PESO_EXP = 0.5        # só para a linha de base "expansao" da medição; o reordenador aprende o peso
