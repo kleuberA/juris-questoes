@@ -9,6 +9,7 @@ parte de um trecho que bate por inteiro. Um trecho de outro cargo bater por acas
 questões de múltipla escolha, 1 em 1.024 com dez itens de certo ou errado.
 """
 import re
+from bisect import bisect_right
 from collections import defaultdict
 
 NUMERO = re.compile(r"0*(\d{1,3})[ºª.):]?")
@@ -74,15 +75,73 @@ def _trechos(pares):
     return saida
 
 
+# Provas que já trazem a resposta impressa em cada questão (Cebraspe): não há tabela nenhuma para ler pela posição
+NO_ITEM = re.compile(r"(?<!\S)(\d{1,3}) [A-Z]\d{5,} [-–] (CORRETO|ERRADO|ANULADO)\b(?: [-–] (ANULADO))?")
+CABECALHO_QUESTAO = re.compile(r"(?<!\S)(?:QUEST[ÃA]O|Quest[ãa]o) (\d{1,3})(?!\S)")
+ABRE_JUSTIFICATIVAS = re.compile(r"(?<!\S)(?:\|\|)?JUSTIFICATIVAS(?:\|\|)?(?!\S)")
+LETRA_JUSTIFICADA = re.compile(r"\|\|([A-E])\|\||(?:(?<=JUSTIFICATIVAS )|(?<=\*/)|(?<=\*/ ))([A-E]) ?[-–]")
+VEREDITO = re.compile(r"(?i)(?<![^\W\d_])(?:(incorret|errad)|corret|cert)[oa](?![^\W\d_])")
+JUSTIFICATIVA_CE = re.compile(r"(?<!\S)JUSTIFICATIVA ?[-–:] ?(?i:(cert)[oa]|(errad)[oa]|anulad[oa])")
+
+
+def _respostas_no_texto(texto):
+    """[(número, marca)] das respostas impressas junto de cada questão, na ordem em que o PDF foi gravado."""
+    itens = [(int(n), ANULADA if a or r == "ANULADO" else r[0]) for n, r, a in NO_ITEM.findall(texto)]
+    if itens:
+        return itens
+    cabecalhos = [(m.start(), m.end(), int(m.group(1))) for m in CABECALHO_QUESTAO.finditer(texto)]
+    anterior, blocos = -1, list(ABRE_JUSTIFICATIVAS.finditer(texto))
+    limites = sorted([c[0] for c in cabecalhos] + [j.start() for j in blocos] + [len(texto)])
+    for j in blocos:
+        antes = [c for c in cabecalhos if anterior < c[0] < j.start()]
+        anterior = j.start()
+        if not antes:
+            continue
+        corpo = texto[j.start():limites[bisect_right(limites, j.start())]]
+        letras = list(LETRA_JUSTIFICADA.finditer(corpo))
+        certas, julgadas = [], []
+        for a, b in zip(letras, [*letras[1:], None]):
+            v = VEREDITO.search(corpo, a.end(), b.start() if b else len(corpo))
+            if v:
+                julgadas.append(a.group(1) or a.group(2))
+                if not v.group(1):
+                    certas.append(julgadas[-1])
+        if len(certas) == 1 and len(julgadas) == len(letras) >= 4 and julgadas == list("ABCDE")[:len(julgadas)]:
+            itens.append((antes[-1][2], certas[0]))
+    if itens:
+        return itens
+    fim, ultimo = 0, None
+    for j in JUSTIFICATIVA_CE.finditer(texto):      # o número do item está entre a justificativa anterior e esta
+        numeros = [int(x) for x in re.findall(r"(?<!\S)(\d{1,3})(?!\S)", texto[fim:j.start()])]
+        ultimo = ultimo + 1 if ultimo and ultimo + 1 in numeros else (numeros[-1] if numeros and ultimo is None else None)
+        if ultimo:
+            itens.append((ultimo, "C" if j.group(1) else "E" if j.group(2) else ANULADA))
+        fim = j.end()
+    return itens
+
+
+def _janelas(itens):
+    """Trechos curtos (o mínimo para confirmar) e o inteiro: ao lado da própria questão, uma casa errada não desalinha as
+    outras, e só as janelas que passam por ela deixam de bater."""
+    if len({n for n, _ in itens}) != len(itens):
+        return []           # número repetido: não dá para saber qual é o certo
+    saida = [dict(itens)]
+    for tamanho in (MIN_TRECHO, MIN_TRECHO_CE):
+        saida += [dict(itens[i:i + tamanho]) for i in range(len(itens) - tamanho + 1)]
+    return saida
+
+
 def ler_trechos(pdf):
     """Todos os trechos de respostas do PDF: [{número: letra ou '*'}]."""
     import pymupdf
-    saida = []
+    saida, corrido = [], []
     with pymupdf.open(str(pdf)) as d:
         for pagina in d:
             for pares in _pares_da_pagina([w[:5] for w in pagina.get_text("words")]):
                 saida += _trechos(pares)
-    return saida
+            corrido += [w[4] for w in pagina.get_text("words", sort=False)]
+    itens = _respostas_no_texto(" ".join(corrido))
+    return saida + _janelas(itens) if len(itens) >= MIN_TRECHO else saida
 
 
 def conferir(guardadas, trechos):

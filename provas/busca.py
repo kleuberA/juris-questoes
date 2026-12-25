@@ -11,6 +11,7 @@ Repetir a busca é barato: a tabela coleta_vista guarda como cada página estava
              são relidos se a lista de documentos mudou, o leitor melhorou (VERSAO_LEITURA) ou um download falhou
 """
 import hashlib
+from collections import Counter
 from dataclasses import replace
 
 from .adiantar import JANELA, Adiantador, PaginasGuardadas
@@ -24,7 +25,8 @@ FOLGA_ANTES, FOLGA_DEPOIS = 4, 1
 DIAS_COMPLETO, DIAS_FORA = 7, 30
 # Some 1 quando uma correção pode salvar caderno com problema: só os que têm problema são relidos (mudar o
 # VERSAO_EXTRATOR relê TODOS). 1: capa de 2026 da FGV, gabarito de outra função, partes do gabarito no MP-CE 2019.
-VERSAO_LEITURA = 1
+# 2: gabarito da Cebraspe conferido pelo código do arquivo.
+VERSAO_LEITURA = 2
 
 
 def _conjunto(anos):
@@ -68,8 +70,39 @@ def pendente(db, concurso_id, ano):
     linhas = db.con.execute(
         "SELECT gabarito_situacao, extrator_versao, qa_status FROM caderno WHERE concurso_id=? "
         "AND (data_aplicacao IS NULL OR substr(data_aplicacao, 1, 4)=?)", (concurso_id, str(ano))).fetchall()
-    return not linhas or any(r["gabarito_situacao"] != "definitivo" or r["qa_status"] != "ok"
+    return not linhas or _leitura_suspeita(db, concurso_id) or any(r["gabarito_situacao"] != "definitivo" or r["qa_status"] != "ok"
                              or not (r["extrator_versao"] or "").startswith(f"{VERSAO_EXTRATOR}-") for r in linhas)
+
+
+def _leitura_suspeita(db, concurso_id):
+    """Algo que um leitor mais novo já sabe ler melhor: vale reler dos PDFs guardados."""
+    return _nada_provado(db, concurso_id) or _alternativa_sumiu(db, concurso_id)
+
+
+def _alternativa_sumiu(db, concurso_id):
+    """Questão dada como boa com menos alternativas do que as outras do caderno ("A)" sem o parêntese inicial)."""
+    por_caderno = {}
+    for cad, n, qa in db.con.execute(
+            """SELECT k.id, json_array_length(a.letras_json), q.qa_status FROM caderno k JOIN aplicacao a ON a.caderno_id = k.id
+               JOIN questao q ON q.id = a.questao_id WHERE k.concurso_id=?""", (concurso_id,)):
+        por_caderno.setdefault(cad, []).append((n, qa))
+    for lista in por_caderno.values():
+        usual, vezes = Counter(n for n, _ in lista).most_common(1)[0]
+        if vezes >= 10 and vezes >= 0.9 * len(lista) and any(0 < n < usual and qa == "ok" for n, qa in lista):
+            return True
+    return False
+
+
+def _nada_provado(db, concurso_id):
+    """Caderno em que a segunda leitura não achou no PDF nenhuma das respostas guardadas: quase sempre foi uma versão
+    antiga do leitor que errou o gabarito inteiro (PC-PE 2023, SEPLAD-DF 2022)."""
+    if not db.con.execute("SELECT 1 FROM sqlite_master WHERE name='caderno_conferencia'").fetchone():
+        return False
+    return db.con.execute(
+        """SELECT 1 FROM caderno k JOIN caderno_conferencia c ON c.caderno_id = k.id WHERE k.concurso_id=?
+           AND json_extract(c.resultado, '$.confirmadas') = '[]' AND json_extract(c.resultado, '$.falta') = '[]'
+           AND (SELECT COUNT(*) FROM aplicacao a WHERE a.caderno_id = k.id AND a.letra IS NOT NULL) >= 10""",
+        (concurso_id,)).fetchone() is not None
 
 
 def faltam_cargos(db, concurso_id, docs, politica):
@@ -81,6 +114,18 @@ def faltam_cargos(db, concurso_id, docs, politica):
     lidas = {r[0] for r in db.con.execute("SELECT url_prova FROM caderno WHERE concurso_id=?", (concurso_id,))}
     return any(anotado.get(chave) == "temporaria" or (chave not in anotado and not any(d.url in lidas for d in candidatos))
                for chave, candidatos in selecionar(docs, politica).items())
+
+
+def gabarito_trocado(db, concurso_id, docs):
+    """Algum caderno do banco usa um gabarito que hoje se sabe ser de outro (adapters que dizem os `donos` de cada um)?"""
+    provas = {d.url: (d.cargo, d.capa) for d in docs if d.tipo_doc == "prova_objetiva"}
+    donos = {}
+    for g in docs:
+        for dono in getattr(g, "donos", ()):
+            donos.setdefault(dono, set()).add(g.url)
+    return any(gab not in donos[provas[prova]] for prova, gab in db.con.execute(
+        "SELECT url_prova, url_gabarito FROM caderno WHERE concurso_id=? AND url_gabarito IS NOT NULL "
+        "AND COALESCE(gabarito_origem, '') != 'preliminar'", (concurso_id,)) if donos.get(provas.get(prova)))
 
 
 def _pedido(anos, politica):
@@ -121,7 +166,7 @@ def _igual_a_ultima(db, cid, anos, politica, docs):
 
 def _falta(db, cid, docs, anos, politica, sem_data):
     # sem data na página não dá para saber de que ano são os cadernos: basta um ano resolvido
-    return faltam_cargos(db, cid, docs, politica) or (all if sem_data else any)(
+    return faltam_cargos(db, cid, docs, politica) or gabarito_trocado(db, cid, docs) or (all if sem_data else any)(
         pendente(db, cid, a) for a in anos_das_provas(docs) & anos or anos)
 
 
@@ -198,7 +243,10 @@ def coletar_achados(descobertas, db, data_dir, anos, politica=None, cliente=None
         for a, r, _, d, _ in proximos if adiantador else ():
             adiantar(adiantador, a, r, d, data_dir, politica, com_leitura=True)
         log(f"\n[{adapter.id}] ({posicao}) {ref.slug}")
+        trocado = gabarito_trocado(db, f"{adapter.id}:{ref.slug}", docs)
         r = coletar_e_resumir(adapter, ref, db, data_dir, politica, paginas, log, adiantador=adiantador, docs=docs)
+        if trocado and r.status != "erro":      # as respostas erradas ainda contradisseram os outros cadernos: relê sem elas
+            r = coletar_e_resumir(adapter, ref, db, data_dir, politica, paginas, log, docs=docs)
         if aviso:
             r.detalhe = f"{r.detalhe} {aviso}".strip()
         resumos.append(r)

@@ -1281,3 +1281,45 @@ cada execução (789 cadernos). Agora cada página tem uma assinatura (documento
 **Imagem ou fórmula** (`figuras.py`, motivo "automática: imagem ou fórmula"). Questão com figura ou fórmula sai sozinha, com a mesma chave
 das não jurídicas, e pode ser restaurada na aba Limpeza. Ficam: a que cita uma lei e a jurídica com um símbolo solto. O logotipo repetido
 em 3 ou mais páginas do caderno não é figura da questão (`tirar_logotipos`).
+
+## 38. Repetir sem mudar, gabarito pelo código do arquivo e contas em bloco (2026-12-25)
+
+**Sem novidade, nada muda** (`rodada.py`). No fim de uma execução completa fica guardada a impressão digital do banco e do programa. Se a
+próxima coleta não trouxer nada, as etapas de conferir, classificar e inferir são puladas. Ela não depende da ordem das linhas nem das datas
+de gravação; revisão sua, área de interesse, lei baixada ou versão nova do programa mudam a impressão e refazem as contas. Para o resultado
+não depender da execução anterior, os empates são decididos por chave fixa e a mistura final aprende só com as transcrições da própria
+execução. Medido com 3 execuções seguidas (OAB e AOCP): 3 min, 7 s e 7 s, conteúdo idêntico.
+
+**Contas em bloco** (`enrich/vetores.py`, numpy). Lei provável, artigo pelo texto e questões parecidas somavam as notas palavra a palavra em
+Python. Agora cada palavra é um bloco de números, com o mesmo resultado (`tests/test_vetores.py`). A inferência roda uma vez por execução, não
+duas. Cada etapa do autopilot imprime quanto levou.
+
+Num banco de 154 mil questões, essas etapas foram de 1.362 s para 239 s, na mesma máquina.
+
+**Leitura dos PDFs da Cebraspe.** `get_text("dict")` extrai cada imagem da página por padrão. Sem elas o texto é o mesmo e a leitura de 80
+provas caiu de 72 s para 9 s (as 80 idênticas).
+
+**De quem é o gabarito (Cebraspe).** O nome do arquivo traz o código que a banca imprime na prova (`561_RM_004`). `_conferir_pelo_codigo`
+nunca usa o gabarito com o código de outra prova. No site havia 7 trocas em cerca de 560 pares (DEPEN 2020, HUB 2021, FUB 2022, COREN-SE,
+MCOM, Barra dos Coqueiros), parte delas sem alerta nenhum. `gabarito_trocado` recoleta os concursos já gravados com a troca. O gabarito
+único de básicos vale para todas as provas (`_parte_comum`); quando a página não diz de quem é cada parte, a questão fica sem gabarito.
+Tabela de língua estrangeira antes da principal (INPI 2023): vale a maior sequência.
+
+Prova "com justificativas" sem gabarito na página (PG-DF 2019) usa a resposta impressa nela, como preliminar.
+
+**Gabarito com os tipos lado a lado (FGV, PBH 2023).** `_tipos_lado_a_lado` separa "1 D 1 A 1 B 1 D" em uma tabela por tipo e segue na página
+seguinte.
+
+**Segunda leitura do gabarito** (`core/gabarito_posicional.py`). Passou a ler a resposta impressa junto da questão: "N B0702934 - CORRETO |",
+"JUSTIFICATIVAS ||A|| - Correta", "JUSTIFICATIVA - Certo". Só relê os cadernos em que algo ficou sem prova (`confianca.VERSAO_LEITURA`).
+
+**Alternativa perdida.** "A) I, apenas." sem o "(" entrava no enunciado e as letras seguintes andavam uma casa. O leitor repõe o parêntese
+quando a letra é a que falta, e questão com menos alternativas que o resto do caderno vai para revisão.
+
+**O que relê um concurso já completo** (`busca._leitura_suspeita`): caderno sem nenhuma resposta provada e alternativa sumida.
+
+**Nome da norma** (`enrich/normas.py`). "Lei 101/2000" é a LC 101; "Decreto 3.365/1941" é o Decreto-Lei; tribunal, assembleia e município
+citados por sigla ou por extenso são a mesma norma; estado fictício ("Alfa") não vira lei real.
+
+**O que não foi automatizado.** Remover por vocabulário (Excel, triângulo, tabela-verdade) as questões em que o classificador ficou em dúvida:
+o teste pegou 115 de 6.234, e entre elas havia questões de previdência e de ato administrativo. Sem 100% de certeza, continuam esperando você.

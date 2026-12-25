@@ -572,6 +572,29 @@ REGEX_QUESTAO_INLINE = re.compile(r"^\s*Quest[ãa]o\s+(\d{1,3})\s*[–—-]\s*(\
 REGEX_NUMERO_COLADO = re.compile(r"^\s*(\d{1,3})\s+([A-ZÁÀÂÃÉÊÍÓÔÕÚÇ“\"(].{15,})$")
 
 
+REGEX_PARENTESE_FALTANDO = re.compile(r"^\s*(?:([A-E])\s*\)|\(([A-E])(?=\s))\s*(\S.*)$")
+
+
+def _repor_parenteses(linhas):
+    """Erro de digitação da prova: "A) I, apenas." no meio de "(B) ... (C) ..." (CAGE-RS 2024, PC-AM 2021). Sem o "(" a
+    alternativa entrava no enunciado e as outras andavam uma letra. Só quando a letra é exatamente a que falta entre a
+    marca anterior e a seguinte."""
+    marca = lambda i: (m := REGEX_ALTERNATIVA.match(linhas[i])) and m.group(1)
+    saida = list(linhas)
+    for i, linha in enumerate(linhas):
+        m = REGEX_PARENTESE_FALTANDO.match(linha)
+        if not m:
+            continue
+        letra = m.group(1) or m.group(2)
+        depois = next((x for j in range(i + 1, min(i + 40, len(linhas))) if (x := marca(j))), None)
+        antes = next((x for j in range(i - 1, max(i - 40, -1), -1) if (x := marca(j))), None)
+        seguinte = None if letra == "E" else chr(ord(letra) + 1)
+        if (depois == seguinte or letra == "E" and depois in (None, "A")) and (letra == "A" and antes in (None, "D", "E")
+                                                                              or letra != "A" and antes == chr(ord(letra) - 1)):
+            saida[i] = f"({letra}) {m.group(3)}"
+    return saida
+
+
 def _desgrudar_numeros(linhas):
     """Separa o número da questão do começo do enunciado quando vêm na mesma linha, em dois formatos:
     'Questão 17 – Assinale a opção...' (sempre) e '40 A Norma Regulamentadora...' (só se for o número que
@@ -646,7 +669,7 @@ def _inicios_das_questoes(linhas):
 
 
 def parse_questoes(linhas):
-    linhas = alternativas_invertidas(linhas)
+    linhas = alternativas_invertidas(_repor_parenteses(linhas))
     linhas = _desgrudar_numeros(linhas)
     inicios = _inicios_das_questoes(linhas)
     primeiro_numero = int(REGEX_NUMERO.match(linhas[inicios[0]]).group(1)) if inicios else 1

@@ -25,6 +25,7 @@ Só as quatro primeiras dão `ok`: nas outras o artigo é de fato citado, mas a 
 """
 import json
 import re
+from re import _parser
 import sqlite3
 import unicodedata
 from collections import Counter, defaultdict
@@ -217,7 +218,7 @@ NOMES_POR_NUMERO = {
 # Famílias sem um texto único (cada estado/órgão tem o seu): "Constituição do Estado do Tocantins",
 # "Regimento Interno da Alerj", "Código de Ética Médica". O id leva o resto do nome.
 _CAUDA = (r"((?:(?:\s+(?:d[aoe]s?|para|sobre))?\s+(?!(?:Lei\b|C[óo]digo|Constitui|Estatuto|Regimento|Conven|Pacto))"
-          r"[A-ZÀ-Ú][\wÀ-ú/\-]*){0,6})")
+          r"[A-ZÀ-Ú][\wÀ-ú/\-]*){0,8})")
 # Nome próprio começa com maiúscula ("código de Hamming" não é norma).
 FAMILIAS = [
     ("ce", r"Constitui[çc][ãa]o\s+Estadual" + _CAUDA),
@@ -371,10 +372,84 @@ def _sem_acento(s):
     return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
 
 
+def _palavras_do_nome(s):
+    return [p for p in re.findall(r"[a-z0-9]+", _sem_acento(s).lower())
+            if p not in {"de", "da", "do", "das", "dos", "e", "para", "sobre"}]
+
+
 def _slug(s):
-    palavras = [p for p in re.findall(r"[a-z0-9]+", _sem_acento(s).lower())
-                if p not in {"de", "da", "do", "das", "dos", "e", "para", "sobre"}]
-    return "-".join(palavras[:6])
+    return "-".join(_palavras_do_nome(s)[:8])
+
+
+UFS = {"ac": "acre", "al": "alagoas", "ap": "amapa", "am": "amazonas", "ba": "bahia", "ce": "ceara", "es": "espirito-santo",
+       "go": "goias", "ma": "maranhao", "mt": "mato-grosso", "ms": "mato-grosso-sul", "mg": "minas-gerais", "pa": "para",
+       "pb": "paraiba", "pr": "parana", "pe": "pernambuco", "pi": "piaui", "rj": "rio-janeiro", "rn": "rio-grande-norte",
+       "rs": "rio-grande-sul", "ro": "rondonia", "rr": "roraima", "sc": "santa-catarina", "sp": "sao-paulo", "se": "sergipe",
+       "to": "tocantins"}
+_ESTADOS = sorted(UFS.values(), key=len, reverse=True)
+_ORGAOS = {"tce": "tribunal-contas-estado", "tj": "tribunal-justica-estado", "mp": "ministerio-publico-estado"}
+_ORGAOS_COM_ESTADO = ("tribunal-contas", "tribunal-justica", "ministerio-publico", "assembleia-legislativa")
+_ASSEMBLEIAS = {"alerj": "rj", "alema": "ma", "alesp": "sp", "alego": "go", "alesc": "sc", "almg": "mg", "alepe": "pe",
+                "alepa": "pa", "aleam": "am", "aleac": "ac", "alece": "ce", "alep": "pr", "aleto": "to", "alba": "ba"}
+# entes inventados pelas bancas ("a Constituição do Estado Alfa") e palavras que não são nome de ninguém
+_SEM_DONO = {"alfa", "beta", "gama", "delta", "omega", "sigma", "kappa", "x", "y", "z", "nesse", "neste", "desse", "deste"}
+_PROFISSOES = {"psicologo": "psicologo", "psicologos": "psicologo", "assistente-social": "assistente-social",
+               "assistentes-sociais": "assistente-social", "enfermagem": "enfermagem", "profissionais-enfermagem": "enfermagem",
+               "contador": "contador", "nutricionista": "nutricionista", "nutricionistas": "nutricionista"}
+
+
+def _dono(fam, nome):
+    """O dono do texto ("Tribunal de Contas do Estado de Santa Catarina", "TCE-SC") sempre com o mesmo nome, para a mesma
+    norma não aparecer dividida no mapa. '' se o dono é inventado."""
+    ps = _palavras_do_nome(nome)
+    if fam == "codigo-etica" and ps[:1] in (["etica"], ["conduta"]):
+        ps = ps[1:]                         # "Código de Conduta Ética dos..."
+    if set(ps) & _SEM_DONO and len(ps) <= 3:
+        return ""
+    if not ps:
+        return ""
+    sigla = re.fullmatch(r"(tce|tj|mp)([a-z]{2})?", ps[0])
+    uf = (sigla and sigla.group(2)) or (ps[1] if sigla and len(ps) > 1 else None)
+    if sigla and uf in UFS:
+        ps = [*_ORGAOS[sigla.group(1)].split("-"), *UFS[uf].split("-")]
+    elif ps[0] in _ASSEMBLEIAS:
+        ps = ["assembleia", "legislativa", "estado", *UFS[_ASSEMBLEIAS[ps[0]]].split("-")]
+    elif ps[0] in ("tcdf", "tcedf"):
+        ps = ["tribunal", "contas", "distrito", "federal"]
+    elif ps == ["df"]:
+        ps = ["distrito", "federal"]
+    dono = "-".join(ps)
+    for orgao in _ORGAOS_COM_ESTADO:
+        if dono.startswith(orgao + "-") and any(dono == f"{orgao}-{e}" for e in _ESTADOS):
+            return dono.replace(orgao, f"{orgao}-estado", 1)
+    if fam == "ce" and dono.startswith("estado-"):
+        dono = dono[7:]
+    if fam == "lo":
+        cidade = re.sub(r"^(?:(?:prefeitura-)?municipal|municipio)-", "", dono)
+        if cidade != dono and cidade:
+            cidade = re.sub(r"-(?:" + "|".join(UFS) + r")$", "", cidade)
+            return f"municipio-{cidade}"
+        if ps[-1] in UFS and len(ps) > 1:           # "Lei Orgânica de Macaé/RJ"
+            return "municipio-" + "-".join(ps[:-1])
+    if fam == "codigo-etica":
+        curto = re.sub(r"^(?:profissional|medico)-", "", dono)
+        dono = _PROFISSOES.get(curto, dono)
+    return "-".join(dono.split("-")[:8])
+
+
+# nome por extenso de lei que tem número
+_FAMILIA_E_LEI = {("lo", "seguridade-social"): "lei:8212:1991", ("lo", "assistencia-social"): "lei:8742:1993",
+                  ("codigo", "processual-civil"): "lei:13105:2015", ("codigo", "processual-penal"): "dl:3689:1941"}
+# o Código de Ética do servidor federal é o anexo do Decreto 1.171/1994
+_ETICA_FEDERAL = re.compile(r"(?i)profissional\s+do\s+servidor\s+p[úu]blico\s+civil\s+do\s+poder\s+executivo\s+federal")
+
+
+def _id_de_familia(fam, m):
+    cauda = m.group(1) or ""
+    if fam == "codigo-etica" and _ETICA_FEDERAL.search(cauda):
+        return "decreto:1171:1994"
+    dono = _dono(fam, cauda)
+    return _FAMILIA_E_LEI.get((fam, dono)) or (f"{fam}:{dono}" if dono else fam)
 
 
 def _ano4(ano):
@@ -416,8 +491,23 @@ def _romano_valido(r):
     return bool(r) and int_para_romano(romano_para_int(r)) == r
 
 
-_CAT_NOME = [(i, n, s, re.compile(rn, re.I), re.compile(rs) if rs else None) for i, n, s, rn, rs in CATALOGO]
-_FAM = [(f, re.compile(r)) for f, r in FAMILIAS]
+def _trecho_fixo(regex):
+    """O maior pedaço de letras que todo casamento de `regex` tem de conter ('' se não houver). Procurar esse pedaço no
+    texto é dezenas de vezes mais barato que rodar a regex, e quase nenhuma questão cita cada uma das ~100 normas."""
+    melhor, atual = "", ""
+    for op, valor in _parser.parse(regex.pattern, regex.flags):
+        atual = atual + chr(valor) if str(op) == "LITERAL" and valor < 128 else ""
+        melhor = max(melhor, atual, key=len)
+    return melhor.lower() if len(melhor) > 1 else ""
+
+
+def _com_trecho(regex):
+    return _trecho_fixo(regex), regex
+
+
+_CAT_NOME = [(i, [_com_trecho(re.compile(rn, re.I))] + ([_com_trecho(re.compile(rs))] if rs else []))
+             for i, _n, _s, rn, rs in CATALOGO]
+_FAM = [(f, *_com_trecho(re.compile(r))) for f, r in FAMILIAS]
 NOMES = NOMES_POR_NUMERO | {i: n for i, n, *_ in CATALOGO}
 SIGLAS = {i: s for i, _, s, *_ in CATALOGO if s}
 _ID_POR_NUMERO = {}
@@ -428,6 +518,7 @@ for _i in NOMES:
 
 
 # números das leis hipotéticas das bancas (sem ano): sequências 123, 1234, 12345... e repetições 111, 1111...
+_TEM_NUMERO = re.compile(r"\d")
 NUMEROS_FICTICIOS = {"123", "1234", "12345", "123456", "321", "4321", "54321"} | \
     {d * k for d in "123456789" for k in (3, 4, 5)}
 
@@ -439,7 +530,7 @@ def _id_numerado(m):
         tipo = "mp"
     esfera = next((e for e in ("estadual", "municipal", "distrital") if e in tipo_txt), None)
     orgao = _slug(m.group("orgao") or "").replace("-", "")
-    num = _num(m.group("num")) + (f"-{m.group('suf')}" if m.group("suf") else "")
+    num = _num(m.group("num")).lstrip("0") + (f"-{m.group('suf')}" if m.group("suf") else "")
     ano = _ano4(m.group("ano1") or m.group("ano2"))
     sigla_curta = m.group("tipo") in ("LC", "DL", "MP", "MPV", "EC")
     # descarta o que não é citação: "Lei 2" (lei fictícia/enumeração), "MP 3" (Ministério Público)
@@ -465,15 +556,16 @@ def _id_numerado(m):
 def mencoes_de_normas(texto):
     """Normas citadas no texto, sem sobreposição: catálogo > numeradas > súmulas > famílias genéricas."""
     candidatas = []          # (inicio, prioridade, -tamanho, Mencao)
-    for i, _n, _s, rn, rs in _CAT_NOME:
-        for r in (rn, rs):
-            if r is None:
+    baixo = texto.lower()
+    for i, regexes in _CAT_NOME:
+        for trecho, r in regexes:
+            if trecho not in baixo:
                 continue
             for m in r.finditer(texto):
                 fraca = re.sub(r"\s*/.*", "", m.group(0)) in SIGLAS_AMBIGUAS
                 candidatas.append((m.start(), 0, -(m.end() - m.start()),
                                    Mencao(i, m.start(), m.end(), m.group(0), fraca=fraca)))
-    for m in REGEX_NORMA_NUMERADA.finditer(texto):
+    for m in REGEX_NORMA_NUMERADA.finditer(texto) if _TEM_NUMERO.search(texto) else ():
         nid = _id_numerado(m)
         if nid:
             fim = m.end()
@@ -481,12 +573,13 @@ def mencoes_de_normas(texto):
     for m in REGEX_SUMULA.finditer(texto):
         for nid in _ids_sumula(m):
             candidatas.append((m.start(), 1, -(m.end() - m.start()), Mencao(nid, m.start(), m.end(), m.group(0))))
-    for fam, r in _FAM:
+    for fam, trecho, r in _FAM:
+        if trecho not in baixo:
+            continue
         for m in r.finditer(texto):
-            cauda = _slug(m.group(1) or "")
-            if fam in ("codigo", "estatuto", "tratado") and not cauda:
+            nid = _id_de_familia(fam, m)
+            if nid == fam and fam in FAMILIAS_FRACAS:
                 continue          # "o Código", "um Estatuto": não identifica nada
-            nid = f"{fam}:{cauda}" if cauda else fam
             candidatas.append((m.start(), 2, -(m.end() - m.start()),
                                Mencao(nid, m.start(), m.end(), m.group(0).strip(), nome=m.group(0).strip(),
                                       fraca=fam in FAMILIAS_FRACAS)))
@@ -826,6 +919,36 @@ def _anos_dominantes(resultados):
     return anos
 
 
+# decretos-leis muito cobrados e quase sempre chamados pelo número: "Decreto 3.365/41" é a desapropriação
+CONHECIDOS = {"dl:200:1967", "dl:3365:1941", "dl:201:1967", "dl:25:1937", "dl:9760:1946", "dl:911:1969", "dl:37:1966"}
+
+
+def _mesma_norma_outro_tipo(ids):
+    """{id: id certo} de quem foi citado com o tipo incompleto: "Lei 101/2000" é a LC 101/2000; "LC 840/2011" é a do DF.
+    Só quando o número e o ano são os mesmos e a numeração federal prova que a norma citada não existe."""
+    from .leis import CAMINHOS, plausivel
+    certos = defaultdict(set)
+    for i in ids | set(NOMES):
+        p = i.split(":")
+        if len(p) == 3 and p[1].isdigit() and (i in NOMES or "-" in p[0]):
+            certos[(p[1], p[2])].add(i)
+    saida = {}
+    for i in ids:
+        p = i.split(":")
+        # "Decreto 3.365/1941" é o Decreto-Lei: os decretos com esse número são de outros anos
+        dl = f"dl:{p[1]}:{p[2]}" if len(p) == 3 and p[0] == "decreto" else None
+        if dl and i not in NOMES and i not in CAMINHOS and (dl in NOMES or dl in CONHECIDOS or dl in ids and not plausivel(i)):
+            saida[i] = dl
+            continue
+        if len(p) != 3 or p[0] not in ("lei", "lc", "dl", "decreto") or i in NOMES or plausivel(i):
+            continue
+        # a federal com nome próprio vence; estadual, distrital ou municipal só do mesmo tipo e se houver uma só
+        opcoes = [c for c in certos[(p[1], p[2])] if c in NOMES] or [c for c in certos[(p[1], p[2])] if c.startswith(p[0] + "-")]
+        if len(opcoes) == 1:
+            saida[i] = opcoes[0]
+    return saida
+
+
 def _detectar_item(args):
     return detectar(*args)
 
@@ -846,12 +969,13 @@ def classificar_banco(caminho_db, log=print):
     resultados = dict(zip([q["id"] for q in qs], mapear(_detectar_item, [
         (q["enunciado"], alts.get(q["id"], {}), q["texto_apoio"], q["alt_correta_ordem"]) for q in qs])))
     anos = _anos_dominantes(resultados)
+    mesma = _mesma_norma_outro_tipo({nid for res in resultados.values() for nid in res.normas})
 
     def com_ano(nid):
         p = (nid or "").split(":")
         if len(p) == 2 and (p[0], p[1]) in anos:
-            return f"{nid}:{anos[(p[0], p[1])]}"
-        return nid
+            nid = f"{nid}:{anos[(p[0], p[1])]}"
+        return mesma.get(nid, nid)
 
     con.execute("DELETE FROM questao_dispositivo")
     con.execute("DELETE FROM questao_norma")

@@ -25,8 +25,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
+
 from ..core.normalize import _SemMarcas
+from ..paralelo import mapear
 from .normas import REGEX_ARTIGO, mencoes_de_normas
+from .vetores import Postos
 
 VERSAO = 1
 LIMIAR_LITERAL = 0.5           # sobreposição mínima (fração das trincas do lado menor) para `ok`
@@ -153,7 +157,7 @@ class Indice:
             for i, t in enumerate(tf):
                 for w, f in t.items():
                     postos[w].append((i, idf[w] * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
-            self.bm25[nid] = (nomes, dict(postos))
+            self.bm25[nid] = (nomes, Postos(postos, n))
 
     @property
     def normas(self):
@@ -167,7 +171,7 @@ class Indice:
         melhor, chave = None, (0, 0)
         for nid in sorted(normas & self.normas):          # ordem fixa: empate não depende do hash do Python
             hits = Counter(k for s in qsh for k in self.por_trinca[nid].get(s, ()))
-            for k, h in hits.items():
+            for k, h in sorted(hits.items()):         # idem: entre dispositivos empatados, o primeiro da lei
                 if h < MIN_TRINCAS:
                     continue
                 art, ush, txt = self.unidades[nid][k]
@@ -181,22 +185,37 @@ class Indice:
         """Artigos por BM25 com o peso de quantas vezes cada um já foi cobrado (`excluir`: rótulos que não
         contam no peso, para a avaliação não usar a resposta da própria questão)."""
         q = sorted(set(palavras(texto)))       # soma sempre na mesma ordem (resultado reprodutível)
+        achados = [(nid, s) for nid in sorted(normas & self.unidades.keys())
+                   if (s := self.bm25[nid][1].somar(q)) is not None]
+        topo = max((float(s.max()) for _, s in achados), default=0) or 1
+        partes = []             # nota aproximada de cada artigo, só para descartar quem não tem chance
+        for nid, s in achados:
+            idx = np.flatnonzero(s)
+            partes.append((nid, s, idx, s[idx] / topo + self._peso(nid)[idx]))
+        if not partes:
+            return []
+        notas = np.concatenate([p[3] for p in partes])
+        # folga: o arredondamento (0,0005 para cada lado) e o desconto da própria questão (`excluir`)
+        corte = np.partition(notas, len(notas) - n - len(excluir))[len(notas) - n - len(excluir)] - 0.0011 \
+            if len(notas) > n + len(excluir) else -1
         out = []
-        for nid in sorted(normas & self.normas):
-            nomes, postos = self.bm25[nid]
-            notas = defaultdict(float)
-            for w in q:
-                for i, x in postos.get(w, ()):
-                    notas[i] += x
-            for i, s in sorted(notas.items()):
-                if s:
-                    out.append(Sugestao(nid, nomes[i], "bm25", s, self.rubrica.get((nid, nomes[i]))))
-        topo = max((x.score for x in out), default=0) or 1
-        for x in out:
-            vezes = self.prior.get((x.norma_id, x.artigo), 0) - ((x.norma_id, x.artigo) in excluir)
-            x.score = round(x.score / topo + PESO_PRIOR * math.log1p(max(vezes, 0)), 3)
-        out.sort(key=lambda x: (-x.score, x.norma_id, x.artigo))
-        return out[:n]
+        for nid, s, idx, nota in partes:
+            nomes = self.bm25[nid][0]
+            for i in idx[nota >= corte]:
+                rot = (nid, nomes[i])
+                vezes = self.prior.get(rot, 0) - (rot in excluir)
+                out.append((-round(float(s[i]) / topo + PESO_PRIOR * math.log1p(max(vezes, 0)), 3), *rot))
+        return [Sugestao(nid, art, "bm25", -s, self.rubrica.get((nid, art))) for s, nid, art in sorted(out)[:n]]
+
+    def _peso(self, nid):
+        """Vetor com o peso de quantas vezes cada artigo da lei já foi cobrado."""
+        prontos = self.__dict__.setdefault("_pesos", (None, {}))
+        if prontos[0] is not self.prior:                # trocaram o `prior` (testes): refaz
+            prontos = self._pesos = (self.prior, {})
+        if nid not in prontos[1]:
+            prontos[1][nid] = np.array([PESO_PRIOR * math.log1p(max(self.prior.get((nid, a), 0), 0))
+                                        for a in self.bm25[nid][0]])
+        return prontos[1][nid]
 
 
 def _so_cobrado(con):
@@ -275,8 +294,15 @@ def _carregar(con, polaridade=None):
     return quest, normas_q
 
 
-def classificar_banco(caminho_db, log=print):
-    """Sugere o artigo das questões que citam norma com texto baixado mas não citam (ok) o artigo."""
+def _sugerir(d, alvo):
+    q, normas = alvo
+    sugestoes = inferir(d["indice"], *d["quest"][q], normas)
+    return _com_reordenacao(d["ctx"], q, normas, d["modelo"], sugestoes) if d["ctx"] is not None else sugestoes
+
+
+def classificar_banco(caminho_db, log=print, so_texto=False):
+    """Sugere o artigo das questões que citam norma com texto baixado mas não citam (ok) o artigo.
+    `so_texto`: sem o reordenador (é dele que o reordenador aprende)."""
     con = sqlite3.connect(str(caminho_db))
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(ESQUEMA)
@@ -294,17 +320,20 @@ def classificar_banco(caminho_db, log=print):
         if normas_q.get(q, set()) - ns:
             normas_q[q] = normas_q[q] - ns
     from . import reranker
-    modelo_rr = reranker.modelo(con)
+    modelo_rr = None if so_texto else reranker.modelo(con)
     ctx = reranker.Contexto(con, indice) if modelo_rr else None
     con.execute("DELETE FROM questao_artigo_inferido")
     contagem = Counter()
-    for q, (enun, correta) in quest.items():
-        normas = normas_q.get(q, set()) & indice.normas
-        if not normas or q in com_artigo:
-            continue
-        sugestoes = inferir(indice, enun, correta, normas)
+    com_texto = indice.normas
+    alvos = [(q, normas) for q in quest if q not in com_artigo and (normas := normas_q.get(q, set()) & com_texto)]
+    if ctx is not None:
+        ctx.alts = {q: ctx.alts.get(q, []) for q, _ in alvos}       # só o que as contas usam vai para os outros processos
+        ctx.quest = ctx.textos = ctx.normas_q = None
+    dados = {"indice": indice, "ctx": ctx, "modelo": modelo_rr, "quest": {q: quest[q] for q, _ in alvos}}
+    if ctx is not None:
+        ctx.quest = dados["quest"]
+    for (q, _), sugestoes in zip(alvos, mapear(_sugerir, dados, alvos)):
         if ctx is not None:
-            sugestoes = _com_reordenacao(ctx, q, normas, modelo_rr, sugestoes)
             contagem["questoes_com_rerank_ok"] += any(s.metodo == "rerank" and s.status == "ok" for s in sugestoes)
         con.executemany("INSERT INTO questao_artigo_inferido VALUES (?,?,?,?,?,?,?,?,?)",
                         [(q, k, s.norma_id, s.artigo, s.metodo, s.score, s.status, s.evidencia, VERSAO)

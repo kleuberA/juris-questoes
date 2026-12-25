@@ -42,7 +42,7 @@ class TestNormas(unittest.TestCase):
 
     def test_familias_genericas(self):
         ids = [m.norma_id for m in mencoes_de_normas("Constituição do Estado do Tocantins e Regimento Interno da Alerj")]
-        self.assertEqual(ids, ["ce:tocantins", "ri:alerj"])
+        self.assertEqual(ids, ["ce:tocantins", "ri:assembleia-legislativa-estado-rio-janeiro"])
 
     def test_sigla_ambigua_so_vale_com_artigo(self):
         for texto in ("A Curva de Possibilidades de Produção (CPP) representa", "Em um diagrama PERT/CPM, o caminho",

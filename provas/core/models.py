@@ -15,7 +15,9 @@ OPCOES_CERTO_ERRADO = {"C": "Certo", "E": "Errado"}     # item Certo/Errado (Ceb
 def alternativas_validas(alts):
     """Múltipla escolha com 4-5 alternativas, ou item Certo/Errado (C/E)."""
     letras = set(alts.keys()) if isinstance(alts, dict) else None
-    return len(alts) in (4, 5) or letras == set(OPCOES_CERTO_ERRADO) or (letras is None and len(alts) == 2)
+    if letras is None:
+        return len(alts) in (2, 4, 5)
+    return letras in ({*"ABCD"}, {*"ABCDE"}, set(OPCOES_CERTO_ERRADO))      # "B, C, D, E": a A sumiu na leitura
 
 
 def letra_posicional(letra, letras):

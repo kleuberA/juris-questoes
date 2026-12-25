@@ -16,6 +16,7 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 
+from .core.paralelo import mapear
 from .pipeline import cargo_oficial, destino_pdf
 
 
@@ -25,9 +26,19 @@ def _texto(caminho, so_capa=False):
         return d[0].get_text() if so_capa else "\n".join(p.get_text() for p in d)
 
 
+def _reler(tarefa):
+    """(gabarito, [(caderno, prova, tipo, cargo, url da prova)]) -> [(caderno, (vínculo, capa))]. Roda em outro processo."""
+    from .bancas import fgv
+    gab, cadernos = tarefa
+    texto, saida = _texto(gab), []
+    for cad, prova, tipo, cargo, url in cadernos:
+        capa = _texto(prova, so_capa=True)
+        saida.append((cad, (fgv.vincular_gabarito(texto, tipo, [cargo], capa, url), capa)))
+    return saida
+
+
 def conferir(caminho_db, data_dir, gravar=True, log=print):
     """{situação: n} e a lista de (caderno, concurso, cargo, situação, detalhe) dos que não estão ok."""
-    from .bancas import fgv
     con = sqlite3.connect(str(caminho_db))
     if "gabarito_origem" not in {r[1] for r in con.execute("PRAGMA table_info(caderno)")}:
         con.execute("ALTER TABLE caderno ADD COLUMN gabarito_origem TEXT")
@@ -38,19 +49,26 @@ def conferir(caminho_db, data_dir, gravar=True, log=print):
            WHERE k.concurso_id LIKE 'fgv:%' AND k.url_gabarito IS NOT NULL
              AND COALESCE(k.gabarito_origem, '') != 'preliminar'   -- a seção definitiva foi achada pelas respostas, não pelo título
            ORDER BY k.concurso_id, g.nome""").fetchall()
-    textos, contagem, problemas = {}, Counter(), []
+    contagem, problemas, por_gabarito = Counter(), [], {}
     for c in cadernos:
         pasta = Path(data_dir) / "raw" / "fgv" / c["concurso_id"].split(":", 1)[1] / "pdfs"
         prova, gab = destino_pdf(pasta, c["url_prova"]), destino_pdf(pasta, c["url_gabarito"])
-        if not (prova.exists() and gab.exists()):
+        if prova.exists() and gab.exists():
+            por_gabarito.setdefault(str(gab), []).append((c["id"], str(prova), c["tipo"], c["cargo"], c["url_prova"]))
+        else:
             contagem["sem_pdf"] += 1
+    lidos = {}
+    for parte in mapear(_reler, por_gabarito.items(), minimo=12, bloco=2):      # um PDF por vez, em vários núcleos
+        lidos.update(parte)
+    guardadas = {}
+    for cad, n, letra in con.execute("SELECT caderno_id, numero, letra FROM aplicacao WHERE gabarito_status != 'ausente'"):
+        if cad in lidos:
+            guardadas.setdefault(cad, {})[n] = letra
+    for c in cadernos:
+        if c["id"] not in lidos:
             continue
-        if gab not in textos:
-            textos[gab] = _texto(gab)
-        capa = _texto(prova, so_capa=True)
-        v = fgv.vincular_gabarito(textos[gab], c["tipo"], [c["cargo"]], capa, c["url_prova"])
-        guardado = {r["numero"]: r["letra"] for r in con.execute(
-            "SELECT numero, letra FROM aplicacao WHERE caderno_id=? AND gabarito_status != 'ausente'", (c["id"],))}
+        v, capa = lidos[c["id"]]
+        guardado = guardadas.get(c["id"], {})
         novo = {n: it.letra for n, it in (v.respostas or {}).items() if n in guardado} if v else {}
         if not v or not v.respostas:
             situacao = "recusar" if guardado else "ok"

@@ -4,62 +4,98 @@
     python -m provas autopilot fgv --anos 2025-2026
 
 Na ordem: coleta (por período) -> conferência do gabarito x cargo (recoleta o que estiver errado) -> selo de confiança,
-disciplina, jurídica, normas, artigos, mapa -> texto das leis citadas (Planalto) e nova inferência com ele -> auditoria ->
-resumo -> painel.html.
+disciplina, jurídica e leis citadas -> texto das leis (Planalto) -> lei provável e artigo de cada questão, mapa, limpeza ->
+auditoria -> resumo e painel.html.
+Rodar de novo sem nada novo não refaz conta nenhuma nem muda o banco (rodada.py); no fim de cada etapa sai o tempo dela.
 Cada etapa é a mesma do comando avulso; rodar de novo só coleta o que falta (use --refazer para recoletar).
 Sai com código 1 se sobrou caderno com gabarito de outro cargo ou defeito fora da fila de revisão.
 """
 import sqlite3
+import time
 
+from . import rodada
 from .bancas import adapter as obter_adapter
 from .core.http import Cliente
 from .lote import imprimir_relatorio
 from .pipeline import Politica
 
 
-def _etapa(nome):
-    print(f"\n{'=' * 70}\n{nome}\n{'=' * 70}")
+class _Etapas:
+    """Título de cada etapa e quanto tempo a anterior levou."""
+
+    def __init__(self):
+        self.inicio = self.desde = time.monotonic()
+        self.aberta = False
+
+    def __call__(self, nome):
+        self._tempo()
+        print(f"\n{'=' * 70}\n{nome}\n{'=' * 70}", flush=True)
+
+    def _tempo(self):
+        agora = time.monotonic()
+        if self.aberta:
+            print(f"  (esta etapa levou {_duracao(agora - self.desde)})")
+        self.aberta, self.desde = True, agora
+
+    def fim(self):
+        self._tempo()
+        print(f"tempo total: {_duracao(time.monotonic() - self.inicio)}")
+
+
+def _duracao(s):
+    return f"{s:.0f} s" if s < 90 else f"{s / 60:.0f} min" if s < 5400 else f"{s // 3600:.0f} h {s % 3600 // 60:02.0f} min"
 
 
 def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None, conexoes=4, processos=None):
     from .busca import buscar_bancas
-    from .cli import _enriquecer, _imprimir_mapa, _inferir_e_aprender
+    from .cli import _classificar, _imprimir_mapa, _inferir_e_aprender
     from .enrich.leis import coletar as coletar_leis, frase
     from .enrich.mapa import ranking
     from .auditoria import auditar
     from .vinculo import conferir, recoletar
 
     caminho = data / "provas.db"
-    _etapa(f"1. coleta: {', '.join(bancas)} | anos {min(anos)}-{max(anos)}")
+    etapa = _Etapas()
+    etapa(f"1. coleta: {', '.join(bancas)} | anos {min(anos)}-{max(anos)}")
     resumos = buscar_bancas([obter_adapter(b) for b in bancas], db, data, anos, Politica(), cliente, refazer,
                             conexoes=conexoes, processos=processos)
     db.con.commit()
     imprimir_relatorio(resumos)
 
-    _etapa("2. o gabarito é do cargo certo?")
-    contagem, problemas = conferir(caminho, data)
-    print("cadernos:", contagem)
-    if problemas:
-        recoletar(db, data, problemas, Politica(anos=frozenset(anos)), cliente or Cliente())
+    etapa("2. o gabarito é do cargo certo?")
+    novas, problemas, pior = 0, [], False
+    igual = not refazer and rodada.igual_a_ultima(caminho)
+    if igual:
+        print("nada mudou no banco desde a última execução completa: não há o que conferir nem refazer")
+    else:
         contagem, problemas = conferir(caminho, data)
-        print("depois da recoleta:", contagem)
+        print("cadernos:", contagem)
+        if problemas:
+            recoletar(db, data, problemas, Politica(anos=frozenset(anos)), cliente or Cliente())
+            contagem, problemas = conferir(caminho, data)
+            print("depois da recoleta:", contagem)
 
-    _etapa("3. enriquecimento: disciplina, jurídica, normas, artigos, mapa")
-    _enriquecer(caminho, aprender=not com_leis)      # com as leis, a etapa 4 aprende depois de baixá-las
+        etapa("3. confiança, disciplina, jurídica e leis citadas")
+        _classificar(caminho)
 
     if com_leis:
-        _etapa("4. texto das leis citadas (Planalto) e nova inferência de artigos")
+        etapa("4. texto das leis citadas (Planalto)")
         try:
             r = coletar_leis(caminho, data, cliente, 2, False, None)
+            novas = r["novas"]
             print(frase(r))
         except Exception as exc:
             print(f"leis não atualizadas ({type(exc).__name__}: {exc}); a inferência usa o texto já baixado")
+
+    if not igual or novas:
+        etapa("5. lei e artigo de cada questão")      # uma vez só, já com o texto das leis
         _inferir_e_aprender(caminho)
 
-    _etapa("5. auditoria de leitura")
-    _, pior = auditar(caminho)
+        etapa("6. auditoria de leitura")
+        _, pior = auditar(caminho)
+        rodada.concluir(caminho)
 
-    _etapa("6. resumo")
+    etapa("7. resumo e painel")
     con = sqlite3.connect(str(caminho))
     for rotulo, sql in (
             ("questões", "SELECT COUNT(*) FROM questao"),
@@ -74,7 +110,7 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
     print("\n  artigos mais cobrados (status ok) nos anos pedidos:")
     _imprimir_mapa(ranking(caminho, "artigo", anos=anos, top=10), "artigo")
 
-    _etapa("7. painel")
     from .painel import gerar
     print(f"  abra no navegador: {gerar(caminho, data, 'painel.html').resolve()}")
+    etapa.fim()
     return 1 if problemas or pior else 0

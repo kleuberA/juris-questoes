@@ -51,43 +51,30 @@ def _resumo_normas(contagem):
     return {k: v for k, v in contagem.items() if k.startswith("questoes_") or k.startswith("artigo:")}
 
 
-def _normas_e_artigos(caminho_db, aprender=True):
-    """Normas citadas, o artigo provável de quem cita só a lei e o mapa de incidência
-    (ver enrich/normas.py, enrich/alinhamento.py e enrich/mapa.py)."""
-    print("normas citadas:", _resumo_normas(detectar_normas(caminho_db)))
-    _inferir_e_aprender(caminho_db, aprender=aprender)
-
-
-def _inferir_e_aprender(caminho_db, inferir=True, aprender=True):
-    """Artigo pelo texto da lei (transcrição e BM25), mapa, artigo pelas questões parecidas já rotuladas
+def _inferir_e_aprender(caminho_db, inferir=True):
+    """Lei provável, artigo pelo texto da lei (transcrição e BM25), mapa, artigo pelas questões parecidas já rotuladas
     (aprende com as revisões; precisa do mapa pronto) e o mapa de novo com elas."""
-    from .enrich import interpretacao, lei_provavel, vizinhos
+    from .enrich import desatualizada, interpretacao, lei_provavel, vizinhos
     from .enrich.alinhamento import classificar_banco as inferir_artigos
     from .enrich.mapa import construir as construir_mapa
+    from .exclusoes import aplicar_banco
     # o artigo citado é o cobrado ou só contexto do caso? (antes de tudo: as etapas seguintes usam a resposta)
     print("função das citações:", interpretacao.executar(caminho_db))
-    if aprender:      # a lei provável vem antes: a busca do artigo procura nela
-        print("lei provável de quem não cita lei:", lei_provavel.executar(caminho_db, log=lambda m: print(m)))
+    # a lei provável vem antes: a busca do artigo procura nela
+    print("lei provável de quem não cita lei:", lei_provavel.executar(caminho_db, log=lambda m: print(m)))
     if inferir:
         from .enrich import reranker
+        # o reordenador aprende com as transcrições DESTA rodada; com as da anterior, repetir o comando mudava o resultado
+        inferir_artigos(caminho_db, so_texto=True)
+        construir_mapa(caminho_db)
         print("reordenador do artigo (validação cruzada nas questões que citam o artigo cobrado):")
         reranker.avaliar(caminho_db, log=lambda m: print(m))
         print("artigos inferidos:", inferir_artigos(caminho_db))
-    if not aprender:
-        print("mapa de artigos:", construir_mapa(caminho_db))
-        from .enrich import desatualizada
-        print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
-        from .exclusoes import aplicar_banco
-        print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
-        _filtrar_areas(caminho_db)
-        return
     construir_mapa(caminho_db)
     print("questões parecidas já rotuladas (calibração deixando um de fora):")
     print("artigos por vizinhos:", vizinhos.executar(caminho_db, log=lambda m: print(m)))
     print("mapa de artigos:", construir_mapa(caminho_db))
-    from .enrich import desatualizada
     print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
-    from .exclusoes import aplicar_banco
     print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
     _filtrar_areas(caminho_db)
 
@@ -110,12 +97,17 @@ def conferir_confianca(caminho_db, refazer=False):
     return contagem
 
 
-def _enriquecer(caminho_db, aprender=True):
+def _enriquecer(caminho_db):
     """Tudo que roda sozinho depois de uma coleta: selo de confiança, disciplina, jurídica, normas, artigos e mapa."""
+    _classificar(caminho_db)
+    _inferir_e_aprender(caminho_db)
+
+
+def _classificar(caminho_db):
     conferir_confianca(caminho_db)
     print("disciplinas (novas questões):", classificar_disciplinas(caminho_db, refazer=False))
     print("classificação jurídica (novas questões):", classificar_banco(caminho_db, refazer=False))
-    _normas_e_artigos(caminho_db, aprender)
+    print("normas citadas:", _resumo_normas(detectar_normas(caminho_db)))
 
 
 def _imprimir_mapa(linhas, por):

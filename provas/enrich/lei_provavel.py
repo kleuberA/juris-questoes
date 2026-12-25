@@ -33,7 +33,8 @@ from datetime import date
 from ..paralelo import mapear
 from .alinhamento import esconder_citacoes, palavras
 from .texto_juridico import contexto
-from .vizinhos import MIN_CASOS, MIN_SUGERIR, Base, _escolher, maiores, termos
+from .vetores import Postos, maiores
+from .vizinhos import MIN_CASOS, MIN_SUGERIR, Base, _escolher, termos
 
 VERSAO = 2
 EXCLUIR = ("sv:", "sumula")       # súmula não é lei: não vira rótulo de "lei da questão"
@@ -103,17 +104,21 @@ def concorda_disciplina(disc, q, rotulo, tirar=()):
     return lab == rotulo and frac >= FRACAO_DISCIPLINA
 
 
+def _caso(d, q):
+    p = d["base"].prever(d["base"].vetores[q], excluir=q)
+    if not p or p[1] < MIN_SUGERIR / 2:
+        return None
+    disc = d["disc"]
+    conc = bool(disc) and concorda_disciplina(disc, q, p[0], tirar=d["base"].rotulos[q])
+    return p[2], conc, p[0] in d["base"].rotulos[q]
+
+
 def calibrar(base, disc=None):
     """A confiança é a soma das similaridades dos vizinhos (entre os K) que têm a lei: vários vizinhos
     concordando valem mais que um só muito parecido. Medido 2026-11-08 (6.503 exemplos): votos >= 0,5 dá 91,1%
     em 1.905; a similaridade do melhor vizinho >= 0,35 dava 90,9% em só 618.
     Devolve {'votos': medição, 'disciplina': medição}; a de disciplina é só dos casos que a de votos não cobre."""
-    casos = []          # (votos, disciplina concorda, acertou)
-    for q, vet in base.vetores.items():
-        p = base.prever(vet, excluir=q)
-        if p and p[1] >= MIN_SUGERIR / 2:
-            conc = bool(disc) and concorda_disciplina(disc, q, p[0], tirar=base.rotulos[q])
-            casos.append((p[2], conc, p[0] in base.rotulos[q]))
+    casos = [c for c in mapear(_caso, {"base": base, "disc": disc}, base.vetores) if c]
     votos = _escolher(casos, lambda c: True, GRADE_VOTOS)
     lim = votos["limiar"] if votos["limiar"] is not None else float("inf")
     resto = [c for c in casos if c[0] < lim]
@@ -141,21 +146,18 @@ class TextoDasLeis:
         total = len(tf)
         media = sum(tam) / max(total, 1)
         df = Counter(w for t in tf for w in t)
-        self.invertido = defaultdict(list)
+        listas = defaultdict(list)
         for i, t in enumerate(tf):
             for w, f in t.items():
                 if df[w] <= MAX_DF_LEI * total + 5:      # palavra que está em todo artigo só custa tempo
                     idf = math.log(1 + (total - df[w] + 0.5) / (df[w] + 0.5))
-                    self.invertido[w].append((i, idf * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
+                    listas[w].append((i, idf * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
+        self.postos = Postos(listas, total)
 
     def notas(self, ws, n=20):
         """{lei: (nota do melhor artigo, soma das notas dela entre os n primeiros)}."""
-        s = defaultdict(float)
-        for w in ws:
-            for i, x in self.invertido.get(w, ()):
-                s[i] += x
         saida = {}
-        for i, x in maiores(s, n):
+        for i, x in maiores(self.postos.somar(ws), n):
             m, soma = saida.get(self.artigos[i][0], (0.0, 0.0))
             saida[self.artigos[i][0]] = (max(m, x), soma + x)
         return saida

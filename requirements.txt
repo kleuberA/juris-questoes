@@ -5,3 +5,4 @@ pymupdf>=1.24  # leitor alternativo para PDFs com texto corrompido
 wordfreq>=3.0  # verifica se uma junção de palavras partidas é palavra real
 certifi>=2025.1.31  # lista de autoridades de certificado: as antigas não conhecem raízes novas (MPRS)
 truststore>=0.10  # confere certificados também com a lista do Windows/macOS/Linux
+numpy>=1.26  # contas em bloco nas etapas depois da coleta (provas/enrich/vetores.py)

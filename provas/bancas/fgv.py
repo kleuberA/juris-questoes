@@ -516,11 +516,41 @@ def _turnos_da_pagina(L):
     return saida
 
 
+REGEX_TIPOS_LADO_A_LADO = re.compile(r"(?i)^Conte[úu]do - Tipo \d$")
+
+
+def _tipos_lado_a_lado(L):
+    """Tabela com os tipos em colunas ("Conteúdo - Tipo 1 ... Tipo 4", PBH 2023): o texto sai "1 D 1 A 1 B 1 D 2 A ...",
+    com o cargo só no começo e a tabela seguindo na outra página. Devolve uma tabela por tipo, no formato de sempre. O
+    cargo em que a contagem 1, 2, 3... se quebra fica de fora."""
+    if not any(REGEX_TIPOS_LADO_A_LADO.match(x) for x in L):
+        return L
+    marca = lambda x: "*" if x.lower() == "anulada" else x if REGEX_MARCA.fullmatch(x) else None
+    pares = [(i, int(L[i]), marca(L[i + 1])) for i in range(len(L) - 1) if L[i].isdigit() and marca(L[i + 1])]
+    saida, k = [], 0
+    while k < len(pares):
+        colunas = 0
+        while k + colunas < len(pares) and pares[k + colunas][1] == 1:
+            colunas += 1
+        if not colunas:
+            k += 1
+            continue
+        partes, linhas, n = _cabecalho_antes(L, pares[k][0]), [], 1
+        while k + colunas <= len(pares) and all(x[1] == n for x in pares[k:k + colunas]):
+            linhas.append([x[2] for x in pares[k:k + colunas]])
+            k, n = k + colunas, n + 1
+        if partes and (k == len(pares) or pares[k][1] == 1):
+            for c in range(colunas):
+                saida += [f"{' '.join(partes).rstrip(' :')} – Tipo {c + 1}"]
+                saida += [x for q, linha in enumerate(linhas, 1) for x in (str(q), linha[c])]
+    return saida
+
+
 def secoes_do_gabarito(texto):
     """[(cargo, tipo, turno, {número: GabaritoItem}, código)] de um PDF de gabarito, nos dois layouts:
     "Cargo – Tipo 1" com as respostas em blocos, e "Cargo - 1 - Turno Manhã" com número e letra
     intercalados. O cargo e o tipo vêm do título acima de cada tabela."""
-    L = _linhas_do_gabarito(texto)
+    L = _tipos_lado_a_lado(_linhas_do_gabarito(texto))
     turnos = _turnos_da_pagina(L)
     achadas = []
     for i in range(len(L)):

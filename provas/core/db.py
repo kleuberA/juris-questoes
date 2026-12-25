@@ -2,12 +2,13 @@
 import json
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import dedupe
 from .instituicao import ano_da_capa, nivel_da_capa
 from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio, alternativas_validas, letra_posicional
+from .pdf import ligaduras_perdidas
 from .normalize import glifos_perdidos, hash_questao, limpar, normalizar
 from .simbolos import residuos
 
@@ -321,6 +322,11 @@ class Banco:
         if not questoes:
             alerta("nenhuma questão lida")
 
+        # quase todas com 5 alternativas e uma com 4: uma sumiu na leitura, e as letras seguintes andaram
+        tamanhos = Counter(len(q.alternativas) for q in questoes)
+        usual, vezes = tamanhos.most_common(1)[0] if tamanhos else (0, 0)
+        usual = usual if vezes >= 10 and vezes >= 0.9 * len(questoes) else None
+
         candidatas = self._candidatas(cad.concurso_id, caderno_id)
         vistos = {}
         for q in questoes:
@@ -338,6 +344,12 @@ class Banco:
             if perdidos or residuo:
                 motivos.add("simbolos")       # fórmula/símbolo que a leitura não conseguiu: o texto está incompleto
                 rel.avisos.append(f"{rotulo}: {perdidos + len(residuo)} símbolo(s) não lido(s) (fórmula?)")
+            if usual and alternativas_validas(alts) and len(alts) != usual:
+                motivos.add("alternativas")
+                rel.avisos.append(f"{rotulo}: {len(alts)} alternativas num caderno de {usual} (uma se perdeu na leitura?)")
+            if ligaduras_perdidas(" ".join([enunciado, apoio or "", *alts.values()])):
+                motivos.add("simbolos")
+                rel.avisos.append(f"{rotulo}: palavra com letras perdidas (ligadura da fonte)")
             if not enunciado:
                 alerta(f"{rotulo}: enunciado vazio")
             elif len(enunciado) < 15 and not q.imagens:
@@ -643,6 +655,25 @@ class Banco:
     def anotar_coleta(self, concurso_id, cargo, fase, situacao):
         with self.con:
             self.con.execute("INSERT OR REPLACE INTO coleta_cargo VALUES (?,?,?,?)", (concurso_id, cargo, fase, situacao))
+
+    def tirar_renomeados(self, concurso_id, urls, cargos, recem_lidos):
+        """A mesma prova ficou no banco com o nome antigo do cargo (a banca corrigiu a página, ou a troca foi desfeita pelo
+        código do arquivo): sai o caderno antigo, se a prova dele acabou de ser lida sob outro nome e o cargo antigo não
+        existe mais na página. Caderno com questão corrigida à mão fica."""
+        novos = {r[0]: r[1] for r in self.con.execute("SELECT id, url_prova FROM caderno WHERE concurso_id=?", (concurso_id,))}
+        lidas = {novos[i] for i in recem_lidos if i in novos} & urls
+        nomes = {normalizar(c) for c in cargos}
+        for cid, url, nome in self.con.execute(
+                """SELECT k.id, k.url_prova, g.nome_norm FROM caderno k JOIN cargo g ON g.id = k.cargo_id
+                   WHERE k.concurso_id=?""", (concurso_id,)).fetchall():
+            if cid in recem_lidos or url not in lidas or nome in nomes:
+                continue
+            if self.con.execute("SELECT 1 FROM aplicacao a JOIN questao_corrigida c ON c.questao_id = a.questao_id "
+                                "WHERE a.caderno_id=?", (cid,)).fetchone():
+                continue
+            with self.con:
+                self.con.execute("DELETE FROM aplicacao WHERE caderno_id=?", (cid,))
+                self.con.execute("DELETE FROM caderno WHERE id=?", (cid,))
 
     def limpar_orfas(self):
         """Apaga questão que nenhum caderno usa mais (leitura antiga que uma recoleta substituiu).

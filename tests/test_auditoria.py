@@ -348,9 +348,9 @@ class Auditoria(unittest.TestCase):
             db.fechar()
 
     def test_camel_case_de_codigo_nao_e_ligadura_perdida(self):
-        from provas.auditoria import LIGADURA
-        self.assertIsNone(LIGADURA.search("CREATE TABLE #VendaLivro (PrecoVenda DECIMAL)"))
-        self.assertIsNotNone(LIGADURA.search("a invesVgação"))
+        from provas.core.pdf import ligaduras_perdidas
+        self.assertEqual(ligaduras_perdidas("CREATE TABLE #VendaLivro (PrecoVenda DECIMAL); idVenda, ofVirtual"), 0)
+        self.assertEqual(ligaduras_perdidas("a invesVgação e a cer\ufffddão"), 2)
 
 
 class ClassificacaoJuridicaNormasEFalsosNegativos(unittest.TestCase):

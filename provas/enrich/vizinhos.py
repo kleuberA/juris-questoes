@@ -19,7 +19,6 @@ difícil). Em cada grupo há duas regras:
 Se nenhuma regra atinge a meta, tudo fica `revisar` e o resultado é só sugestão na página de revisão. A medição fica
 na tabela `calibracao_vizinho`, e o painel a mostra.
 """
-import heapq
 import math
 import sqlite3
 from collections import Counter, defaultdict
@@ -27,6 +26,7 @@ from datetime import date
 
 from ..paralelo import mapear
 from .alinhamento import Indice, _carregar, esconder_citacoes, palavras
+from .vetores import Postos, maiores
 
 VERSAO = 1
 K = 5                       # vizinhos que votam
@@ -62,20 +62,13 @@ def wilson(acertos, n, z=1.96):
     return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
 
 
-def maiores(notas, n):
-    """Os `n` pares (chave, nota) de maior nota, empate pela chave: o mesmo que ordenar tudo e cortar, sem ordenar
-    dezenas de milhares de itens por questão."""
-    if len(notas) > n:
-        corte = heapq.nlargest(n, notas.values())[-1]
-        itens = [kv for kv in notas.items() if kv[1] >= corte]
-    else:
-        itens = notas.items()
-    return sorted(itens, key=lambda kv: (-kv[1], kv[0]))[:n]
-
-
 def termos(texto):
     ws = palavras(esconder_citacoes(texto))
     return Counter(ws + [a + "_" + b for a, b in zip(ws, ws[1:])])
+
+
+def _termos_de(_, texto):
+    return termos(texto)
 
 
 class Base:
@@ -83,17 +76,21 @@ class Base:
 
     def __init__(self, textos, rotulos):
         self.rotulos = rotulos                          # q -> {(norma, artigo)}
-        brutos = {q: termos(textos[q]) for q in rotulos if q in textos}
+        qs = [q for q in rotulos if q in textos]
+        brutos = dict(zip(qs, mapear(_termos_de, None, [textos[q] for q in qs])))
         self.n = len(brutos)
         self.df = Counter(w for v in brutos.values() for w in v)
         self.idf = {w: math.log((self.n + 1) / (d + 1)) + 1 for w, d in self.df.items()}
         self.vetores = {q: self.pesar(v) for q, v in brutos.items()}
         self._prontos = {}                              # vizinhas de cada exemplo: mais de uma calibração as usa
-        self.invertido = defaultdict(list)
-        for q, p in self.vetores.items():
+        self.nomes = list(self.vetores)
+        self.posicao = {q: i for i, q in enumerate(self.nomes)}
+        listas = defaultdict(list)
+        for i, p in enumerate(self.vetores.values()):
             for w, x in p.items():
                 if self.df[w] <= MAX_DF * self.n:
-                    self.invertido[w].append((q, x))
+                    listas[w].append((i, x))
+        self.postos = Postos(listas, self.n)
 
     def pesar(self, contagem):
         novo = math.log(self.n + 1) + 1
@@ -104,12 +101,10 @@ class Base:
     def vizinhos(self, vetor, excluir=None):
         if excluir in self._prontos and vetor is self.vetores.get(excluir):
             return self._prontos[excluir]
-        s = defaultdict(float)
-        for w, x in vetor.items():
-            for q2, y in self.invertido.get(w, ()):
-                s[q2] += x * y
-        s.pop(excluir, None)
-        saida = maiores(s, K)
+        s = self.postos.somar(vetor, list(vetor.values()))
+        if s is not None and excluir in self.posicao:
+            s[self.posicao[excluir]] = 0
+        saida = [(self.nomes[i], x) for i, x in maiores(s, K, self.nomes.__getitem__)]
         if excluir is not None and vetor is self.vetores.get(excluir):
             self._prontos[excluir] = saida
         return saida
@@ -153,21 +148,27 @@ def _escolher(casos, filtro, grade=GRADE):
             "wilson": round(wilson(ac, len(sel)), 3)}
 
 
+def _caso(d, item):
+    """(similaridade, concorda, acertou) de um exemplo previsto pelos outros, ou None."""
+    grupo, q = item
+    base, indice = d["base"], d["indice"]
+    normas = (d["normas_q"].get(q, set()) & indice.normas) if grupo == "com_lei" else None
+    if grupo == "com_lei" and not normas:
+        return None
+    p = base.prever(base.vetores[q], normas, excluir=q)
+    if not p or p[1] < MIN_SUGERIR:
+        return None
+    return p[1], concorda_bm25(indice, d["textos"][q], p[0], normas, excluir=base.rotulos[q]), p[0] in base.rotulos[q]
+
+
 def calibrar(base, indice, textos, normas_q):
     """Validação deixando um de fora, em dois grupos, cada um como a previsão roda de verdade:
     com_lei  a questão cita a lei: vizinhos só dessa lei e BM25 nas leis citadas;
     sem_lei  simula a questão que não cita lei: vizinhos de qualquer lei e BM25 na lei do vizinho (mais difícil)."""
     regras = {}
     for grupo in ("com_lei", "sem_lei"):
-        casos = []          # (similaridade, concorda, acertou)
-        for q, vet in base.vetores.items():
-            normas = (normas_q.get(q, set()) & indice.normas) if grupo == "com_lei" else None
-            if grupo == "com_lei" and not normas:
-                continue
-            p = base.prever(vet, normas, excluir=q)
-            if p and p[1] >= MIN_SUGERIR:
-                casos.append((p[1], concorda_bm25(indice, textos[q], p[0], normas, excluir=base.rotulos[q]),
-                              p[0] in base.rotulos[q]))
+        dados = {"base": base, "indice": indice, "normas_q": normas_q, "textos": {q: textos[q] for q in base.vetores}}
+        casos = [c for c in mapear(_caso, dados, [(grupo, q) for q in base.vetores]) if c]
         regras[f"{grupo}:concorda"] = _escolher(casos, lambda c: c[1])
         regras[f"{grupo}:forte"] = _escolher(casos, lambda c: True)
     return regras
