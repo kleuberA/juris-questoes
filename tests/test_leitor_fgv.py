@@ -120,6 +120,20 @@ class GabaritoDeOutroCargo(unittest.TestCase):
         v = self.vincular(["Analista Legislativo-Consultoria - Consultor Legislativo - Área XIII - Tipo 1"], cargo, capa, url)
         self.assertEqual(v.confianca, "alta")
 
+    def test_so_o_comeco_do_titulo_igual_nao_basta(self):      # Câmara 2023: nota 0,9 no gabarito de outro edital
+        capa = "CÂMARA DOS DEPUTADOS\nTARDE\nANALISTA LEGISLATIVO\nMÉDICO - ÁREA MEDICINA DE\nEMERGÊNCIA\nTIPO 1 – BRANCA"
+        cargo, url = "Analista Legislativo - Médico – Área Medicina de Emergência (Tarde)", "http://x/medico-area-medicina-de-emergencia.pdf"
+        for outro in ("Técnica Legislativa", "Contador"):
+            self.assertIsNone(self.vincular([f"Analista Legislativo - {outro} - Tipo 1"], cargo, capa, url).respostas, outro)
+        v = self.vincular(["Analista Legislativo - Médico - Área Medicina de Emergência - Tipo 1",
+                           "Analista Legislativo - Médico - Área Medicina do Trabalho - Tipo 1"], cargo, capa, url)
+        self.assertEqual(v.rotulo, "Analista Legislativo - Médico - Área Medicina de Emergência")
+
+    def test_mesma_area_com_outra_terminacao_serve(self):       # TJ-MS 2025: a prova diz "Enfermagem"
+        v = self.vincular(["Técnico de Nível Superior - Enfermeiro - Tipo 1"], "Técnico de Nível Superior - Enfermagem",
+                          "TRIBUNAL DE JUSTIÇA\nTÉCNICO DE NÍVEL SUPERIOR\nENFERMAGEM\nTIPO 1", "http://x/tecnico-enfermagem.pdf")
+        self.assertTrue(v.respostas)
+
     def test_letra_minuscula_no_meio_das_respostas(self):
         from provas.bancas.fgv import secoes_do_gabarito
         letras = list("ABCDEABCDEABCDEABCDE")
@@ -147,6 +161,19 @@ class GabaritoDoOutroTurno(unittest.TestCase):
         self.assertIsNone(outro_turno("http://x/edital-4-manha.pdf", "Consultor", self.CAPA))
         self.assertIsNone(outro_turno("http://x/edital-4.pdf", "Consultor", self.CAPA))
         self.assertIsNone(outro_turno("http://x/edital-4-tarde.pdf", "Consultor", "CONSULTOR"))
+
+    def test_nota_maior_vence_confianca_quando_as_respostas_sao_de_outra_prova(self):
+        from provas.core.models import GabaritoItem, QuestaoLida, VinculoGabarito
+        from provas.pipeline import escolher_gabarito
+        qs = [QuestaoLida(n, f"e{n}", {l: f"{l}{n}" for l in "ABCDE"}) for n in range(1, 21)]
+        gabs = [SimpleNamespace(url=u, tipo_doc="gabarito_def", v=(letras, nota, conf)) for u, letras, nota, conf in
+                (("certo", "ABCDE" * 4, 1.0, "media"), ("outro", "BCDEA" * 4, 0.9, "alta"))]
+
+        class Banca:
+            def vincular_gabarito(self, doc, cargo, textos):
+                letras, nota, conf = textos[0][0].v
+                return VinculoGabarito({n: GabaritoItem(letras[n - 1]) for n in range(1, 21)}, "Cargo", nota, None, conf)
+        self.assertEqual(escolher_gabarito(Banca(), SimpleNamespace(cargo="Cargo"), qs, gabs, lambda g: None)[0][2], "certo")
 
     def test_dois_gabaritos_iguais_no_titulo_e_diferentes_nas_respostas_avisam(self):
         from provas.core.models import GabaritoItem, QuestaoLida, VinculoGabarito

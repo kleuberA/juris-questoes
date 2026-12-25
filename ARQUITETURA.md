@@ -1344,3 +1344,8 @@ o gabarito de "Informática Legislativa" porque um "c" minúsculo fazia a seçã
 **Medido.** Banco da Câmara 2023 feito com o código anterior e consertado pelo autopilot novo: cadernos em revisão 23 -> 3 (de 68), questões em
 revisão 84 -> 16, cadernos que concordam entre si 13 -> 34 (de 35). Em 272 pares caderno x gabarito de 22 concursos da FGV, a regra nova só
 mudou 2, os dois vínculos errados da EBSERH 2024.
+
+**Só o começo do título** (`fgv.especialidade_alheia`, `pipeline._discordam`). O médico de Emergência da Câmara (tarde) ficava com o gabarito da
+"Técnica Legislativa": "Analista Legislativo" casava com uma linha da capa (nota 0,9, "alta") e vencia a seção certa (nota 1,0, "média"). Agora
+o que vem depois do travessão precisa aparecer na página, no arquivo ou na capa, e nota menor só vence quando as respostas são as mesmas.
+Em 520 pares caderno x gabarito de 58 concursos da FGV só um mudou, para melhor (SEADAP 2022: Bioquímico tinha o gabarito de Agrimensura).
