@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 from provas.core import extrator_fgv as L
 
@@ -105,6 +106,62 @@ class GabaritoDeOutroCargo(unittest.TestCase):
         v = self.vincular(["AUDITOR FEDERAL DE FINANÇAS E CONTROLE - CONTÁBIL - Tipo 1"], "Área Contábil",
                           "SECRETARIA DO TESOURO NACIONAL\nÁREA CONTÁBIL\nTIPO 1", "http://x/area-contabilcns103-tipo-1.pdf")
         self.assertTrue(v.respostas)
+
+    def test_degrau_da_carreira_nao_e_outra_especialidade(self):    # PC-RJ 2021: a capa não diz "de 3ª Classe"
+        capa, url = "TARDE\nPERITO LEGISTA\nPROVA ESCRITA OBJETIVA - NÍVEL SUPERIOR\nTIPO 1", "http://x/perito_legista_tipo_1.pdf"
+        self.assertTrue(self.vincular(["Perito Legista de 3ª Classe - Tipo 1"], "Edital nº 05 - Perito Legista", capa, url).respostas)
+        v = self.vincular(["Técnico Policial de Necropsia de 3ª Classe - Tipo 1"], "Edital nº 05 - Perito Legista", capa, url)
+        self.assertIsNone(v.respostas)
+
+    def test_metade_do_titulo_igual_nao_basta(self):       # Câmara 2023: a seção da Área XIII não pôde ser lida
+        capa = "CÂMARA DOS DEPUTADOS\nTARDE\nCONSULTOR LEGISLATIVO\nÁREA XIII\nTIPO 1 – BRANCA"
+        cargo, url = "Analista Legislativo / Consultoria - Consultor Legislativo Área XIII (Tarde)", "http://x/area-xiii-t1-tarde.pdf"
+        self.assertIsNone(self.vincular(["Analista Legislativo - Informática Legislativa - Tipo 1"], cargo, capa, url).respostas)
+        v = self.vincular(["Analista Legislativo-Consultoria - Consultor Legislativo - Área XIII - Tipo 1"], cargo, capa, url)
+        self.assertEqual(v.confianca, "alta")
+
+    def test_letra_minuscula_no_meio_das_respostas(self):
+        from provas.bancas.fgv import secoes_do_gabarito
+        letras = list("ABCDEABCDEABCDEABCDE")
+        letras[5] = "a"
+        texto = "Cargo X - TIPO 1\n" + "\n".join(map(str, range(1, 21))) + "\n" + "\n".join(letras)
+        (secao,) = secoes_do_gabarito(texto)
+        self.assertEqual((len(secao[3]), secao[3][6].letra), (20, "A"))
+
+
+class GabaritoDoOutroTurno(unittest.TestCase):
+    """Câmara dos Deputados 2023: mesmo cargo de manhã e à tarde, e o turno só aparece no nome do PDF de gabarito."""
+    CAPA = "CÂMARA DOS DEPUTADOS\nMANHÃ\nCONSULTOR LEGISLATIVO ÁREA I\nTIPO 1 – BRANCA"
+
+    def test_turno_no_nome_do_arquivo(self):
+        from provas.bancas.fgv import turno_do_arquivo
+        for nome, turno in (("tardecamara-edital-4-tarde.pdf", "tarde"), ("manhacamara-edital-4.pdf", "manha"),
+                            ("gabarito-manh%C3%A3.pdf", "manha"), ("gabarito-manha-e-tarde.pdf", None),
+                            ("lingua-alemanha.pdf", None), ("gabarito.pdf", None)):
+            self.assertEqual(turno_do_arquivo("http://x/" + nome), turno, nome)
+
+    def test_recusa_so_o_turno_contrario(self):
+        from provas.bancas.fgv import outro_turno
+        self.assertTrue(outro_turno("http://x/edital-4-tarde.pdf", "Consultor", self.CAPA).conflito)
+        self.assertTrue(outro_turno("http://x/edital-4-tarde.pdf", "Consultor (Manhã)", ""))
+        self.assertIsNone(outro_turno("http://x/edital-4-manha.pdf", "Consultor", self.CAPA))
+        self.assertIsNone(outro_turno("http://x/edital-4.pdf", "Consultor", self.CAPA))
+        self.assertIsNone(outro_turno("http://x/edital-4-tarde.pdf", "Consultor", "CONSULTOR"))
+
+    def test_dois_gabaritos_iguais_no_titulo_e_diferentes_nas_respostas_avisam(self):
+        from provas.core.models import GabaritoItem, QuestaoLida, VinculoGabarito
+        from provas.pipeline import escolher_gabarito
+        qs = [QuestaoLida(n, f"e{n}", {l: f"{l}{n}" for l in "ABCDE"}) for n in range(1, 21)]
+
+        def escolher(*letras):
+            gabs = [SimpleNamespace(url=f"http://x/{k}.pdf", tipo_doc="gabarito_def", letras=x) for k, x in enumerate(letras)]
+
+            class Banca:
+                def vincular_gabarito(self, doc, cargo, textos):
+                    return VinculoGabarito({n: GabaritoItem(textos[0][0].letras[n - 1]) for n in range(1, 21)}, "Cargo", 0.95, None, "alta")
+            return escolher_gabarito(Banca(), SimpleNamespace(cargo="Cargo"), qs, gabs, lambda g: None)[1]
+        self.assertEqual(len(escolher("ABCDE" * 4, "BCDEA" * 4)), 1)
+        self.assertEqual(escolher("ABCDE" * 4, "BBCDE" + "ABCDE" * 3), [], "retificação de uma questão não é outra prova")
 
 
 if __name__ == "__main__":

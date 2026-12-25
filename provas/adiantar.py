@@ -8,6 +8,7 @@ isso o resultado é o mesmo da coleta em fila (tests/test_adiantar.py compara os
   `JANELA` concursos são lidos antes da hora.
 - Ler PDF é conta pura: threads não ajudam em Python, processos sim (um por núcleo, menos o que grava o banco).
 """
+import pickle
 import threading
 import time
 from concurrent.futures import CancelledError, Future, ProcessPoolExecutor, ThreadPoolExecutor
@@ -43,7 +44,15 @@ def _ler_no_processo(banca, doc, caminho, saida):
     """Roda no processo auxiliar. O adapter preenche a capa do documento e pode guardar algo para o gabarito: volta junto."""
     from .pipeline import ler
     adapter = ADAPTERS[banca]()
-    lido, alertas = ler(adapter, doc, caminho, saida)
+    try:
+        lido, alertas = ler(adapter, doc, caminho, saida)
+    except Exception as exc:
+        # os erros do PyMuPDF não atravessam processos: o log dizia "cannot pickle SwigPyObject" em vez do motivo
+        try:
+            pickle.loads(pickle.dumps(exc))
+        except Exception:
+            raise RuntimeError(f"{type(exc).__name__}: {exc}") from None
+        raise
     return lido, alertas, doc.capa, adapter.estado_da_leitura(doc)
 
 

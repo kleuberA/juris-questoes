@@ -390,19 +390,22 @@ NAO_DISTINGUE = NIVEIS_SOLTOS | {"area", "se", "sem"}
 NOTA_CONTRADIZ = 0.25       # abaixo de NOTA_MINIMA: a seção nunca é aceita
 
 
-def contradiz(rotulo, ev):
+def contradiz(rotulo, ev, minimo=2):
     """O título da seção é de outro cargo, por mais que um pedaço dele case. Dois casos:
     a função é outra ("Técnico de Atividade Judiciária - Sem Especialidade" para o "Analista Judiciário - Sem
     Especialidade", TJ-RJ 2025: o final igual dava nota 0,95) e a especialidade é outra ("Auditor Interno - Ciência da
-    Computação" para o Auditor Interno - Direito, PBH 2023, quando só essa seção pôde ser lida)."""
+    Computação" para o Auditor Interno - Direito, PBH 2023, quando só essa seção pôde ser lida).
+    `minimo`: quantas palavras alheias no título acusam outra especialidade."""
     titulo = [t for t in _tokens_cargo(rotulo) if t != "conteudo"]
     fontes = [t for fonte in (ev.nomes, ev.capa) for e in fonte for t in e]
     if not titulo or not fontes:
         return False
     if titulo[0] in FUNCOES and titulo[0] not in fontes and FUNCOES & set(fontes):
         return True
-    sobra = [t for t in titulo if t not in NIVEIS_SOLTOS and not any(_parecidos(t, e) for e in fontes)]
-    if len(sobra) < 2:
+    # "de 3ª Classe" é o degrau da carreira, não outra especialidade: a capa diz só "PERITO LEGISTA" (PC-RJ 2021)
+    sobra = [t for t in titulo if t not in NIVEIS_SOLTOS and t != "classe" and not re.fullmatch(r"\d+[ªºa]", t)
+             and not any(_parecidos(t, e) for e in fontes)]
+    if len(sobra) < minimo:
         return False
     # sobra palavra no título: só é outro cargo se também falta nele uma palavra do nome do cargo (sem isto,
     # "Auditor Federal de Finanças e Controle - Contábil" cairia para a "Área Contábil" da STN)
@@ -447,6 +450,11 @@ def _linhas_do_gabarito(texto):
             continue
         m = re.fullmatch(r"(\d+) ([A-E]\*{0,2}|\*)", linha)
         saida.extend(m.groups() if m else [linha])
+    # um "c" minúsculo no meio das respostas (Câmara 2023, Área XIII) fazia a seção inteira se perder
+    marca = [bool(REGEX_MARCA.fullmatch(x)) or x.isdigit() for x in saida]
+    for i in range(1, len(saida) - 1):
+        if marca[i - 1] and marca[i + 1] and re.fullmatch(r"[a-e]\*{0,2}", saida[i]):
+            saida[i] = saida[i].upper()
     return saida
 
 
@@ -591,6 +599,7 @@ def _secoes_pelo_regex(texto):
 NOTA_MINIMA = 0.30      # abaixo disso, com outras seções no gabarito, nenhuma é deste cargo
 NOTA_SEGURA = 0.50      # abaixo disso, se a capa fala de outro cargo, a seção é de outro cargo
 NOTA_ALTA = 0.75
+NOTA_FRACA = 0.60       # casou pela metade: qualquer especialidade alheia no título derruba
 MARGEM_EMPATE = 0.03
 MARGEM_SOMA = 0.2       # diferença na soma das fontes (página + capa) que desfaz um empate de nota
 PRECISAO_MINIMA = 0.66  # o título tem palavra demais que nenhuma evidência traz ("Procurador Municipal" para
@@ -606,6 +615,24 @@ def tipo_da_capa(capa):
 def turno_da_capa(capa):
     m = REGEX_TURNO_CAPA.search(REGEX_FIM_CAPA.split(capa or "", 1)[0][:1200])
     return _sem_acento(m.group(1)) if m else None
+
+
+def turno_do_arquivo(url):
+    """Turno no nome do PDF de gabarito ("...-edital-4-tarde.pdf", "manhacamara-dos-deputados..."), ou None se o nome não
+    diz ou cita mais de um."""
+    nome = _sem_acento(unquote(str(url or "")).rsplit("/", 1)[-1])
+    turnos = set(re.findall(r"(?<!ale)manha|tarde|noite", nome))
+    return turnos.pop() if len(turnos) == 1 else None
+
+
+def outro_turno(url_gabarito, cargo, capa):
+    """Recusa (VinculoGabarito) quando o PDF de gabarito é do outro turno. Câmara dos Deputados 2023: o cargo é o mesmo de
+    manhã e à tarde, o turno só aparece no nome do arquivo, e o caderno da manhã recebia as respostas da tarde."""
+    do_nome = re.search(r"(?i)\((manh[ãa]|tarde|noite)\)\s*$", cargo or "")
+    prova, gabarito = turno_da_capa(capa) or (_sem_acento(do_nome.group(1)) if do_nome else None), turno_do_arquivo(url_gabarito)
+    if not prova or not gabarito or prova == gabarito:
+        return None
+    return VinculoGabarito(None, motivo=f"o gabarito é do turno '{gabarito}' e a prova é do turno '{prova}'", conflito=True)
 
 
 def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
@@ -629,7 +656,9 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
         cands = []
         for k, (rotulo, tipo_sec, turno, respostas, codigo) in base:
             nota, desempate, precisao = pontuar_secao(rotulo, ev, codigo, comuns, ubiquos)
-            if not (codigo and ev.codigos) and contradiz(rotulo, ev):
+            # nota fraca: uma palavra alheia já basta ("Analista Legislativo - Informática Legislativa" para o "Analista
+            # Legislativo / Consultoria - Consultor Legislativo Área XIII", nota 0,5)
+            if not (codigo and ev.codigos) and contradiz(rotulo, ev, 1 if nota < NOTA_FRACA else 2):
                 nota = min(nota, NOTA_CONTRADIZ)
             cands.append((nota, desempate, -k, respostas, rotulo, precisao))
         cands.sort(key=lambda c: c[:3], reverse=True)
@@ -798,7 +827,11 @@ class Fgv(BancaAdapter):
         informativa (conflito com a capa vem antes de "nenhuma casa")."""
         import pymupdf
         recusa = None
-        for _, pdf in textos:
+        for g, pdf in textos:
+            errado = outro_turno(g.url, doc.cargo or cargo, doc.capa) if g is not None else None
+            if errado:
+                recusa = recusa or errado
+                continue
             with pymupdf.open(str(pdf)) as d:
                 texto = "\n".join(p.get_text() for p in d)
             v = vincular_gabarito(texto, doc.caderno_tipo, [cargo, doc.cargo or cargo], doc.capa, doc.url)

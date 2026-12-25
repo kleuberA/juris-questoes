@@ -581,40 +581,22 @@ class Banco:
             (concurso_id, caderno_id)).fetchall()
         return {r["id"]: (r["texto_norm"], set(r["texto_norm"].split())) for r in linhas}
 
-    def decodificar_simbolos(self):
-        """Traduz, nas questões já gravadas, os símbolos Symbol/Wingdings (U+F0xx) para Unicode e marca `simbolos`
-        onde sobrou algum sem tradução. O id da questão não muda; o hash novo do texto vira alias do id, para a
-        próxima coleta achar a questão (e não criar outra). Devolve (questões traduzidas, marcadas)."""
-        from .simbolos import REGEX_RESIDUO
-        traduzidas = marcadas = 0
-        textos = defaultdict(list)
-        for r in self.con.execute("SELECT questao_id, ordem, texto FROM alternativa ORDER BY questao_id, ordem"):
-            textos[r["questao_id"]].append((r["ordem"], r["texto"]))
-        com_imagem = {r[0] for r in self.con.execute("SELECT DISTINCT questao_id FROM imagem")}
-        for q in self.con.execute("SELECT id, enunciado, texto_apoio, alt_correta_ordem FROM questao").fetchall():
-            qid, alts = q["id"], textos.get(q["id"], [])
-            todos = " ".join([q["enunciado"] or "", q["texto_apoio"] or "", *(t for _, t in alts)])
-            if not REGEX_RESIDUO.search(todos):
-                continue
-            enun, apoio = limpar(q["enunciado"]), (limpar(q["texto_apoio"]) or None)
-            novas = {o: limpar(t) for o, t in alts}
-            if (enun, apoio, novas) != (q["enunciado"], q["texto_apoio"], dict(alts)):
-                traduzidas += 1
-                self.con.execute("UPDATE questao SET enunciado=?, texto_apoio=?, texto_norm=? WHERE id=?",
-                                 (enun, apoio, dedupe.texto_norm(enun, apoio, novas), qid))
-                for o, t in novas.items():
-                    self.con.execute("UPDATE alternativa SET texto=? WHERE questao_id=? AND ordem=?", (t, qid, o))
-                if q["alt_correta_ordem"] in novas:
-                    self.con.execute("UPDATE questao SET alt_correta_texto=? WHERE id=?",
-                                     (novas[q["alt_correta_ordem"]], qid))
-                if qid not in com_imagem:       # com figura o hash inclui o conteúdo dela: não dá para refazer aqui
-                    self.con.execute("INSERT OR IGNORE INTO questao_alias VALUES (?,?)",
-                                     (hash_questao(enun, {str(o): t for o, t in novas.items()}, apoio), qid))
-            if REGEX_RESIDUO.search(" ".join([enun, apoio or "", *novas.values()])):
-                marcadas += 1
-                self._marcar(qid, {"simbolos"})
+    def marcar_defeitos_soltos(self):
+        """Marca para revisão a questão dada como boa cujo texto guardado tem palavra com letras perdidas (entrou antes da
+        regra, ou o defeito é de outro caderno com a mesma questão). A que você corrigiu ou conferiu fica como está."""
+        alts = defaultdict(list)
+        for r in self.con.execute("SELECT questao_id, texto FROM alternativa"):
+            alts[r["questao_id"]].append(r["texto"])
+        suas = {r[0] for r in self.con.execute("SELECT questao_id FROM conferencia WHERE estado = 'ok'")}
+        if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_corrigida'").fetchone():
+            suas |= {r[0] for r in self.con.execute("SELECT questao_id FROM questao_corrigida")}
+        ruins = [q["id"] for q in self.con.execute("SELECT id, enunciado, texto_apoio FROM questao WHERE qa_status = 'ok'")
+                 if q["id"] not in suas
+                 and ligaduras_perdidas(" ".join([q["enunciado"] or "", q["texto_apoio"] or "", *alts[q["id"]]]))]
+        for qid in ruins:
+            self._marcar(qid, {"simbolos"})
         self.con.commit()
-        return traduzidas, marcadas
+        return len(ruins)
 
     def _alternativas(self, qid):
         return [r["texto"] for r in self.con.execute(
@@ -628,7 +610,9 @@ class Banco:
         """Se a nova leitura tem menos defeitos que a guardada, passa a ser a guardada
         (o id da questão não muda; os hashes antigos continuam apontando para ela)."""
         atual = self._carregar(qid)
-        if dedupe.defeitos(enunciado, alts) >= dedupe.defeitos(atual["enunciado"], atual["alts"]):
+        def falhas(e, ap, a):
+            return dedupe.defeitos(e, a), ligaduras_perdidas(" ".join([e, ap or "", *(a.values() if isinstance(a, dict) else a)]))
+        if falhas(enunciado, apoio, alts) >= falhas(atual["enunciado"], atual["apoio"], atual["alts"]):
             return
         self.con.execute("UPDATE questao SET enunciado=?, texto_apoio=?, texto_norm=? WHERE id=?",
                          (enunciado, apoio, tnorm, qid))
@@ -649,6 +633,10 @@ class Banco:
         conjunto.discard("enunciado")
         conjunto.discard("simbolos")        # sai sozinho se uma leitura melhor passar a trazer o símbolo
         conjunto |= set(motivos)
+        # o que vai para o export é o texto GUARDADO, que pode ter vindo de outro caderno com a fonte defeituosa
+        g = self._carregar(qid)
+        if ligaduras_perdidas(" ".join([g["enunciado"], g["apoio"] or "", *g["alts"]])):
+            conjunto.add("simbolos")
         self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
                          (",".join(sorted(conjunto)), "revisar" if conjunto else "ok", qid))
 
