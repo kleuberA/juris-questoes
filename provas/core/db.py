@@ -2,12 +2,13 @@
 import json
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import dedupe
 from .instituicao import ano_da_capa, nivel_da_capa
 from .models import Caderno, Concurso, GabaritoItem, QuestaoLida, Relatorio, alternativas_validas, letra_posicional
+from .pdf import ligaduras_perdidas
 from .normalize import glifos_perdidos, hash_questao, limpar, normalizar
 from .simbolos import residuos
 
@@ -114,6 +115,11 @@ CREATE TABLE IF NOT EXISTS coleta_cargo (         -- como terminou a última ten
   concurso_id TEXT NOT NULL, cargo TEXT NOT NULL, fase TEXT NOT NULL,
   situacao TEXT NOT NULL,                         -- ok | temporaria (tentar de novo) | definitiva (404, PDF inválido)
   PRIMARY KEY (concurso_id, cargo, fase)
+);
+CREATE TABLE IF NOT EXISTS coleta_vista (         -- como a página do concurso estava na última coleta (ver busca.py)
+  concurso_id TEXT PRIMARY KEY, pedido TEXT NOT NULL, assinatura TEXT NOT NULL,
+  situacao TEXT NOT NULL,                         -- completo | esperando | fora
+  em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
 # remoções que o sistema refaz sozinho (exclusoes.PREFIXO, areas.MOTIVO, limpeza.MOTIVO_AUTO): não são decisão sobre a questão
@@ -316,6 +322,11 @@ class Banco:
         if not questoes:
             alerta("nenhuma questão lida")
 
+        # quase todas com 5 alternativas e uma com 4: uma sumiu na leitura, e as letras seguintes andaram
+        tamanhos = Counter(len(q.alternativas) for q in questoes)
+        usual, vezes = tamanhos.most_common(1)[0] if tamanhos else (0, 0)
+        usual = usual if vezes >= 10 and vezes >= 0.9 * len(questoes) else None
+
         candidatas = self._candidatas(cad.concurso_id, caderno_id)
         vistos = {}
         for q in questoes:
@@ -333,12 +344,21 @@ class Banco:
             if perdidos or residuo:
                 motivos.add("simbolos")       # fórmula/símbolo que a leitura não conseguiu: o texto está incompleto
                 rel.avisos.append(f"{rotulo}: {perdidos + len(residuo)} símbolo(s) não lido(s) (fórmula?)")
+            if usual and alternativas_validas(alts) and len(alts) != usual:
+                motivos.add("alternativas")
+                rel.avisos.append(f"{rotulo}: {len(alts)} alternativas num caderno de {usual} (uma se perdeu na leitura?)")
+            if ligaduras_perdidas(" ".join([enunciado, apoio or "", *alts.values()])):
+                motivos.add("simbolos")
+                rel.avisos.append(f"{rotulo}: palavra com letras perdidas (ligadura da fonte)")
             if not enunciado:
                 alerta(f"{rotulo}: enunciado vazio")
             elif len(enunciado) < 15 and not q.imagens:
                 motivos.add("enunciado")      # só uma questão ruim, não o caderno: sai do export padrão
                 rel.avisos.append(f"{rotulo}: enunciado quase vazio ({enunciado!r}): texto perdido na leitura?")
-            if not alternativas_validas(alts) or any(not v for v in alts.values()):
+            if alternativas_validas(alts) and q.imagens and not all(alts.values()):
+                motivos.add("alternativas")   # as alternativas são figuras: só esta questão não dá para ler
+                rel.avisos.append(f"{rotulo}: alternativas em imagem")
+            elif not alternativas_validas(alts) or any(not v for v in alts.values()):
                 alerta(f"{rotulo}: alternativas inválidas ({sorted(alts)})")
             else:
                 # Defeito de conteúdo de UMA questão: ela sai do export padrão (qa 'revisar'), mas o
@@ -416,10 +436,11 @@ class Banco:
                         letra, status = None, "ausente"
                         motivos.add("gabarito")
                     elif guardada["alt_correta_ordem"] is not None and guardada["alt_correta_ordem"] != mapa[letra]:
-                        if cad.gabarito_situacao == "definitivo" and not self._apoiada_por_definitivo(
-                                alvo, guardada["alt_correta_ordem"]):
-                            # a resposta guardada veio só de gabarito preliminar: o definitivo (que corrige
-                            # respostas após recursos) manda. Dois definitivos que discordam ainda alertam.
+                        if not self._apoiada(alvo, guardada["alt_correta_ordem"],
+                                             so_definitivo=cad.gabarito_situacao == "definitivo"):
+                            # a resposta guardada veio só de gabarito preliminar e o definitivo (que corrige respostas
+                            # após recursos) manda, ou nenhum caderno a sustenta mais (veio de um gabarito de outro
+                            # cargo, já trocado). Dois cadernos que discordam no mesmo nível ainda alertam.
                             self.con.execute(
                                 """UPDATE questao SET alt_correta_ordem=?, alt_correta_texto=(
                                    SELECT texto FROM alternativa WHERE questao_id=? AND ordem=?) WHERE id=?""",
@@ -490,11 +511,15 @@ class Banco:
         return saida
 
     # ----------------------------------------------- apoio à fusão / QA ---
-    def _apoiada_por_definitivo(self, qid, ordem):
-        """Algum caderno com gabarito DEFINITIVO já marca esta alternativa (ordem canônica) como certa?"""
+    def _apoiada(self, qid, ordem, so_definitivo):
+        """Algum outro caderno (com gabarito definitivo, se pedido) marca esta alternativa (ordem canônica) como certa?
+        Resposta corrigida à mão conta como apoiada."""
+        if self.con.execute("SELECT 1 FROM questao_corrigida WHERE questao_id=?", (qid,)).fetchone():
+            return True
+        situacao = "AND k.gabarito_situacao='definitivo'" if so_definitivo else ""
         for r in self.con.execute(
-                """SELECT a.letra, a.letras_json FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id
-                   WHERE a.questao_id=? AND k.gabarito_situacao='definitivo' AND a.letra IS NOT NULL
+                f"""SELECT a.letra, a.letras_json FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id
+                   WHERE a.questao_id=? {situacao} AND a.letra IS NOT NULL
                    AND a.gabarito_status IN ('valido','alterada')""", (qid,)):
             ordens = json.loads(r["letras_json"])
             i = ord(r["letra"]) - 65
@@ -630,6 +655,25 @@ class Banco:
     def anotar_coleta(self, concurso_id, cargo, fase, situacao):
         with self.con:
             self.con.execute("INSERT OR REPLACE INTO coleta_cargo VALUES (?,?,?,?)", (concurso_id, cargo, fase, situacao))
+
+    def tirar_renomeados(self, concurso_id, urls, cargos, recem_lidos):
+        """A mesma prova ficou no banco com o nome antigo do cargo (a banca corrigiu a página, ou a troca foi desfeita pelo
+        código do arquivo): sai o caderno antigo, se a prova dele acabou de ser lida sob outro nome e o cargo antigo não
+        existe mais na página. Caderno com questão corrigida à mão fica."""
+        novos = {r[0]: r[1] for r in self.con.execute("SELECT id, url_prova FROM caderno WHERE concurso_id=?", (concurso_id,))}
+        lidas = {novos[i] for i in recem_lidos if i in novos} & urls
+        nomes = {normalizar(c) for c in cargos}
+        for cid, url, nome in self.con.execute(
+                """SELECT k.id, k.url_prova, g.nome_norm FROM caderno k JOIN cargo g ON g.id = k.cargo_id
+                   WHERE k.concurso_id=?""", (concurso_id,)).fetchall():
+            if cid in recem_lidos or url not in lidas or nome in nomes:
+                continue
+            if self.con.execute("SELECT 1 FROM aplicacao a JOIN questao_corrigida c ON c.questao_id = a.questao_id "
+                                "WHERE a.caderno_id=?", (cid,)).fetchone():
+                continue
+            with self.con:
+                self.con.execute("DELETE FROM aplicacao WHERE caderno_id=?", (cid,))
+                self.con.execute("DELETE FROM caderno WHERE id=?", (cid,))
 
     def limpar_orfas(self):
         """Apaga questão que nenhum caderno usa mais (leitura antiga que uma recoleta substituiu).

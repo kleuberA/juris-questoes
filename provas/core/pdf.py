@@ -56,6 +56,13 @@ def reparar_ligaduras(texto):
     return REGEX_LIGADURA_PERDIDA.sub(conserta, texto)
 
 
+def ligaduras_perdidas(texto):
+    """Quantas palavras seguem com a ligadura perdida. "idVenda" e "ofVirtual" são nomes de código, não defeito: o que
+    vem a partir do V já é palavra."""
+    return sum(1 for m in REGEX_LIGADURA_PERDIDA.finditer(texto)
+               if not (i := m.group(0).find("V")) > 0 or _frequencia(m.group(0)[i:].lower()) < 3.0)
+
+
 def reparar_palavras(texto, vocab):
     tokens = texto.split(" ")
     saida, i = [], 0

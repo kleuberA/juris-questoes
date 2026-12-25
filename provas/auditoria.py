@@ -12,11 +12,11 @@ import sqlite3
 from collections import defaultdict
 
 from .core.models import alternativas_validas
+from .core.pdf import ligaduras_perdidas
 
 CONTROLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f�]")
 CABECALHO = re.compile(r"(?i)(?:EXAME\s+D[EO]\s+ORDEM\s+UNIFICADO[^.?!]{0,40}?(?:TIPO|P[áa]gina)|\bTipo\s+\w+\s*[–-]\s*P[áa]gina\s+\d+|PROVA\s+APLICADA\s+EM|"
                        r"P[áa]gina\s+\d+\s+de\s+\d+)")
-LIGADURA = re.compile(r"\b[a-zà-ÿ]{2,}[V�][a-zà-ÿ]{2,}\b")     # mesmo critério de core.pdf.reparar_ligaduras
 LIMITE_ALTERNATIVA = 1500
 
 # nome do defeito -> função(questão) -> bool
@@ -28,7 +28,7 @@ CHECAGENS = {
     f"alternativa > {LIMITE_ALTERNATIVA} caracteres": lambda q: any(len(v) > LIMITE_ALTERNATIVA for v in q["alts"]),
     "caractere de controle / U+FFFD": lambda q: bool(CONTROLE.search(q["texto"])),
     "cabeçalho/rodapé dentro do texto": lambda q: bool(CABECALHO.search(q["texto"])),
-    "ligadura perdida (V no meio da palavra)": lambda q: bool(LIGADURA.search(q["texto"])),
+    "ligadura perdida (V no meio da palavra)": lambda q: ligaduras_perdidas(q["texto"]) > 0,
     "gabarito válido sem letra": lambda q: q["status"] == "valido" and not q["letra"],
 }
 

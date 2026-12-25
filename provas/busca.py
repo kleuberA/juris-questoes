@@ -3,7 +3,15 @@
 O ano vem da DATA DE APLICAÇÃO de cada prova na página do concurso, não do nome: o nome engana
 nos dois sentidos ("dnit23" teve prova em 2026; a página do CPNU 2 está cheia de editais de 2026,
 mas as provas foram em 2025). O nome só serve para descartar de antemão o que é antigo demais.
+
+Repetir a busca é barato: a tabela coleta_vista guarda como cada página estava na última vez (`_o_que_falta`).
+  completo   tudo no banco com gabarito definitivo: a página só é reaberta depois de DIAS_COMPLETO
+  fora       só tem prova de outros anos: depois de DIAS_FORA
+  esperando  falta algo que o site não publicou ou que não dá para ler: a página é aberta toda vez, mas os cadernos só
+             são relidos se a lista de documentos mudou, o leitor melhorou (VERSAO_LEITURA) ou um download falhou
 """
+import hashlib
+from collections import Counter
 from dataclasses import replace
 
 from .adiantar import JANELA, Adiantador, PaginasGuardadas
@@ -14,6 +22,11 @@ from .pipeline import VERSAO_EXTRATOR, Politica, adiantar, pasta_do_concurso, se
 # um concurso costuma aplicar a prova até ~3 anos depois do ano do slug ('dnit23' -> 2026),
 # e processos seletivos usam o ano de ingresso ('fempar27' faz prova em 2026)
 FOLGA_ANTES, FOLGA_DEPOIS = 4, 1
+DIAS_COMPLETO, DIAS_FORA = 7, 30
+# Some 1 quando uma correção pode salvar caderno com problema: só os que têm problema são relidos (mudar o
+# VERSAO_EXTRATOR relê TODOS). 1: capa de 2026 da FGV, gabarito de outra função, partes do gabarito no MP-CE 2019.
+# 2: gabarito da Cebraspe conferido pelo código do arquivo.
+VERSAO_LEITURA = 2
 
 
 def _conjunto(anos):
@@ -51,13 +64,45 @@ def classificar_concurso(ref, docs, anos):
 
 def pendente(db, concurso_id, ano):
     """Concurso já no banco precisa ser revisitado? Sim se algum caderno do ano está sem gabarito, só com o
-    preliminar (a banca publica o definitivo semanas depois) ou foi lido por uma versão anterior do leitor: quem
-    atualiza o programa recebe as correções sem precisar de --refazer (os PDFs já baixados são reaproveitados)."""
+    preliminar (a banca publica o definitivo semanas depois), com defeito de leitura ou foi lido por uma versão anterior
+    do leitor: quem atualiza o programa recebe as correções sem precisar de --refazer (os PDFs já baixados são
+    reaproveitados). `coleta_vista` evita reler à toa o que segue pendente com a página igual."""
     linhas = db.con.execute(
-        "SELECT gabarito_situacao, extrator_versao FROM caderno WHERE concurso_id=? "
+        "SELECT gabarito_situacao, extrator_versao, qa_status FROM caderno WHERE concurso_id=? "
         "AND (data_aplicacao IS NULL OR substr(data_aplicacao, 1, 4)=?)", (concurso_id, str(ano))).fetchall()
-    return not linhas or any(r["gabarito_situacao"] != "definitivo"
+    return not linhas or _leitura_suspeita(db, concurso_id) or any(r["gabarito_situacao"] != "definitivo" or r["qa_status"] != "ok"
                              or not (r["extrator_versao"] or "").startswith(f"{VERSAO_EXTRATOR}-") for r in linhas)
+
+
+def _leitura_suspeita(db, concurso_id):
+    """Algo que um leitor mais novo já sabe ler melhor: vale reler dos PDFs guardados."""
+    return _nada_provado(db, concurso_id) or _alternativa_sumiu(db, concurso_id)
+
+
+def _alternativa_sumiu(db, concurso_id):
+    """Questão dada como boa com menos alternativas do que as outras do caderno ("A)" sem o parêntese inicial)."""
+    por_caderno = {}
+    for cad, n, qa in db.con.execute(
+            """SELECT k.id, json_array_length(a.letras_json), q.qa_status FROM caderno k JOIN aplicacao a ON a.caderno_id = k.id
+               JOIN questao q ON q.id = a.questao_id WHERE k.concurso_id=?""", (concurso_id,)):
+        por_caderno.setdefault(cad, []).append((n, qa))
+    for lista in por_caderno.values():
+        usual, vezes = Counter(n for n, _ in lista).most_common(1)[0]
+        if vezes >= 10 and vezes >= 0.9 * len(lista) and any(0 < n < usual and qa == "ok" for n, qa in lista):
+            return True
+    return False
+
+
+def _nada_provado(db, concurso_id):
+    """Caderno em que a segunda leitura não achou no PDF nenhuma das respostas guardadas: quase sempre foi uma versão
+    antiga do leitor que errou o gabarito inteiro (PC-PE 2023, SEPLAD-DF 2022)."""
+    if not db.con.execute("SELECT 1 FROM sqlite_master WHERE name='caderno_conferencia'").fetchone():
+        return False
+    return db.con.execute(
+        """SELECT 1 FROM caderno k JOIN caderno_conferencia c ON c.caderno_id = k.id WHERE k.concurso_id=?
+           AND json_extract(c.resultado, '$.confirmadas') = '[]' AND json_extract(c.resultado, '$.falta') = '[]'
+           AND (SELECT COUNT(*) FROM aplicacao a WHERE a.caderno_id = k.id AND a.letra IS NOT NULL) >= 10""",
+        (concurso_id,)).fetchone() is not None
 
 
 def faltam_cargos(db, concurso_id, docs, politica):
@@ -69,6 +114,60 @@ def faltam_cargos(db, concurso_id, docs, politica):
     lidas = {r[0] for r in db.con.execute("SELECT url_prova FROM caderno WHERE concurso_id=?", (concurso_id,))}
     return any(anotado.get(chave) == "temporaria" or (chave not in anotado and not any(d.url in lidas for d in candidatos))
                for chave, candidatos in selecionar(docs, politica).items())
+
+
+def gabarito_trocado(db, concurso_id, docs):
+    """Algum caderno do banco usa um gabarito que hoje se sabe ser de outro (adapters que dizem os `donos` de cada um)?"""
+    provas = {d.url: (d.cargo, d.capa) for d in docs if d.tipo_doc == "prova_objetiva"}
+    donos = {}
+    for g in docs:
+        for dono in getattr(g, "donos", ()):
+            donos.setdefault(dono, set()).add(g.url)
+    return any(gab not in donos[provas[prova]] for prova, gab in db.con.execute(
+        "SELECT url_prova, url_gabarito FROM caderno WHERE concurso_id=? AND url_gabarito IS NOT NULL "
+        "AND COALESCE(gabarito_origem, '') != 'preliminar'", (concurso_id,)) if donos.get(provas.get(prova)))
+
+
+def _pedido(anos, politica):
+    """Identifica o que foi pedido: mudar os anos, os cargos ou o leitor invalida o que se viu antes."""
+    base = repr((sorted(_conjunto(anos)), replace(politica or Politica(), ano=None, anos=None), VERSAO_EXTRATOR, VERSAO_LEITURA))
+    return hashlib.sha256(base.encode()).hexdigest()[:12]
+
+
+def _assinatura(docs):
+    return hashlib.sha256(repr(sorted((d.tipo_doc, d.url, d.cargo or "", d.caderno_tipo or "", str(d.data or "")) for d in docs))
+                          .encode()).hexdigest()[:24]
+
+
+def paginas_dispensadas(db, adapter, anos, politica, refazer=False):
+    """{slug: situação} dos concursos cuja página não precisa ser aberta desta vez."""
+    if refazer:
+        return {}
+    return {r[0].split(":", 1)[1]: r[1] for r in db.con.execute(
+        """SELECT concurso_id, situacao FROM coleta_vista WHERE concurso_id LIKE ? AND pedido = ? AND
+           (situacao = 'completo' AND em > datetime('now', ?) OR situacao = 'fora' AND em > datetime('now', ?))""",
+        (f"{adapter.id}:%", _pedido(anos, politica), f"-{DIAS_COMPLETO} days", f"-{DIAS_FORA} days"))}
+
+
+def _anotar(db, cid, anos, politica, docs, situacao):
+    with db.con:
+        db.con.execute("INSERT OR REPLACE INTO coleta_vista (concurso_id, pedido, assinatura, situacao) VALUES (?,?,?,?)",
+                       (cid, _pedido(anos, politica), _assinatura(docs), situacao))
+
+
+def _igual_a_ultima(db, cid, anos, politica, docs):
+    """A página está como na última coleta, que terminou sem falha de rede?"""
+    return db.con.execute(
+        "SELECT 1 FROM coleta_vista WHERE concurso_id=? AND pedido=? AND assinatura=? "
+        "AND NOT EXISTS (SELECT 1 FROM coleta_cargo c WHERE c.concurso_id = coleta_vista.concurso_id "
+        "AND c.situacao = 'temporaria')",
+        (cid, _pedido(anos, politica), _assinatura(docs))).fetchone() is not None
+
+
+def _falta(db, cid, docs, anos, politica, sem_data):
+    # sem data na página não dá para saber de que ano são os cadernos: basta um ano resolvido
+    return faltam_cargos(db, cid, docs, politica) or gabarito_trocado(db, cid, docs) or (all if sem_data else any)(
+        pendente(db, cid, a) for a in anos_das_provas(docs) & anos or anos)
 
 
 def buscar_ano(adapter, db, data_dir, ano, politica=None, cliente=None, refazer=False,
@@ -84,7 +183,8 @@ def buscar_periodo(adapter, db, data_dir, anos, politica=None, cliente=None, ref
     """Como `buscar_ano`, para vários anos de uma vez: abre a página de cada concurso UMA vez só (buscar ano a
     ano relê centenas de páginas por ano pedido). Serve a qualquer banca, inclusive a OAB: o ano vem da data da
     prova na página do exame."""
-    descoberta = descobrir(adapter, cliente or Cliente(), _conjunto(anos))
+    descoberta = descobrir(adapter, cliente or Cliente(), _conjunto(anos),
+                           dispensadas=paginas_dispensadas(db, adapter, anos, politica, refazer or so_listar))
     return coletar_achados([descoberta], db, data_dir, anos, politica, cliente, refazer, so_listar, log)
 
 
@@ -93,7 +193,8 @@ def buscar_bancas(adapters, db, data_dir, anos, politica=None, cliente=None, ref
     """`buscar_periodo` de várias bancas com o trabalho adiantado em paralelo (provas/adiantar.py). Mesmo resultado."""
     cliente = cliente or Cliente()
     with Adiantador(cliente, conexoes, processos, log) as adi:
-        bancas = [(a, adi.na_rede(f"//lista-{a.id}", descobrir, a, cliente, _conjunto(anos), adi)) for a in adapters]
+        bancas = [(a, adi.na_rede(f"//lista-{a.id}", descobrir, a, cliente, _conjunto(anos), adi,
+                                 paginas_dispensadas(db, a, anos, politica, refazer or so_listar))) for a in adapters]
         return coletar_achados((_esperar_banca(adi, a, f, log) for a, f in bancas), db, data_dir, anos, politica,
                                cliente, refazer, so_listar, log, adi)
 
@@ -107,11 +208,11 @@ def _esperar_banca(adi, adapter, futuro, log):
         return adapter, [], []
 
 
-def descobrir(adapter, cliente, anos, adiantador=None):
+def descobrir(adapter, cliente, anos, adiantador=None, dispensadas=None):
     """(banca, concursos do site, [(concurso, documentos ou o erro, páginas já abertas)]) dos que podem ser do período.
     Só rede, sem banco: pode rodar em outra thread."""
     refs = adapter.listar_concursos(cliente)
-    candidatos = [r for r in refs if any(candidato(r, a) for a in anos)]
+    candidatos = [r for r in refs if any(candidato(r, a) for a in anos) and r.slug not in (dispensadas or ())]
 
     def abrir(ref):
         paginas = PaginasGuardadas(cliente)
@@ -142,11 +243,17 @@ def coletar_achados(descobertas, db, data_dir, anos, politica=None, cliente=None
         for a, r, _, d, _ in proximos if adiantador else ():
             adiantar(adiantador, a, r, d, data_dir, politica, com_leitura=True)
         log(f"\n[{adapter.id}] ({posicao}) {ref.slug}")
+        trocado = gabarito_trocado(db, f"{adapter.id}:{ref.slug}", docs)
         r = coletar_e_resumir(adapter, ref, db, data_dir, politica, paginas, log, adiantador=adiantador, docs=docs)
+        if trocado and r.status != "erro":      # as respostas erradas ainda contradisseram os outros cadernos: relê sem elas
+            r = coletar_e_resumir(adapter, ref, db, data_dir, politica, paginas, log, docs=docs)
         if aviso:
             r.detalhe = f"{r.detalhe} {aviso}".strip()
         resumos.append(r)
         db.con.commit()
+        if r.status != "erro":
+            cid = f"{adapter.id}:{ref.slug}"
+            _anotar(db, cid, anos, politica, docs, "esperando" if _falta(db, cid, docs, anos, politica, aviso) else "completo")
         fila[i] = None
         if adiantador:
             adiantador.esquecer(pasta_do_concurso(data_dir, adapter, ref))
@@ -157,7 +264,13 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
     """(resumos do que não precisa de coleta, [(banca, concurso, aviso, documentos, (páginas, posição))] do que precisa)."""
     log(f"[{adapter.id}] {len(refs)} concursos no site; {len(abertos)} podem ter prova em {periodo} "
         "(conferindo a data de aplicação na página de cada um)")
-    achados, resumos = [], []
+    achados, resumos, vistos = [], [], paginas_dispensadas(db, adapter, anos, politica, refazer or so_listar)
+    abertas = {r.slug for r, *_ in abertos}
+    completos = [r for r in refs if vistos.get(r.slug) == "completo" and r.slug not in abertas]
+    if completos:
+        log(f"[{adapter.id}] {len(completos)} concurso(s) já completos, conferidos há menos de {DIAS_COMPLETO} dias: "
+            "páginas não reabertas")
+        resumos += [ResumoConcurso(adapter.id, r.slug, r.nome, "pulado", detalhe="já coletado") for r in completos]
     for i, (ref, docs, paginas) in enumerate(abertos, 1):
         if isinstance(docs, Exception):
             erro = f"{type(docs).__name__}: {docs}"
@@ -171,6 +284,8 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
         elif situacao == "sem_prova" and ano_do_concurso(ref) in anos:
             # concurso do período cuja prova ainda não saiu: entra no relatório para não sumir em silêncio
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "vazio", detalhe=detalhe))
+        elif situacao == "nao" and not so_listar:
+            _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, docs, "fora")
     log(f"[{adapter.id}] {len(achados)} concurso(s) com prova em {periodo}: "
         f"{', '.join(r.slug for r, *_ in achados) or 'nenhum'}")
     if so_listar:
@@ -179,12 +294,14 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
     fila = []
     for i, (ref, aviso, docs, paginas) in enumerate(achados, 1):
         cid = f"{adapter.id}:{ref.slug}"
-        # sem data na página não dá para saber de que ano são os cadernos: basta um ano resolvido
-        falta = faltam_cargos(db, cid, docs, politica) or (all if aviso else any)(
-            pendente(db, cid, a) for a in anos_das_provas(docs) & anos or anos)
-        if refazer or falta:
+        falta = refazer or _falta(db, cid, docs, anos, politica, aviso)
+        if falta and not refazer and _igual_a_ultima(db, cid, anos, politica, docs):
+            log(f"[{adapter.id}] ({i}/{len(achados)}) {ref.slug}: nada novo na página desde a última coleta")
+            resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "pulado", detalhe="nada novo na página"))
+        elif falta:
             fila.append((adapter, ref, aviso, docs, (paginas, f"{i}/{len(achados)}")))
         else:
             log(f"[{adapter.id}] ({i}/{len(achados)}) {ref.slug}: já no banco, com gabarito definitivo")
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "pulado", detalhe="já coletado"))
+            _anotar(db, cid, anos, politica, docs, "completo")
     return resumos, fila

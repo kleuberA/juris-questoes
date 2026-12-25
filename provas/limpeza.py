@@ -12,7 +12,8 @@ nas desta tela. "Manter" tira a questão desta lista e a protege do filtro de á
 
 Remoção automática (`aplicar`, ligada por padrão): depois de cada coleta, as do grupo `nao` saem sozinhas com o
 MOTIVO_AUTO. Só elas: "em dúvida" e "jurídica sem lei" sempre esperam você. É refeita do zero a cada vez, então a questão
-volta se a classificação mudar. Restaurar uma questão equivale a mandar manter: a próxima coleta não a tira de novo.
+volta se a classificação mudar. Pela mesma chave saem, com o MOTIVO_FIGURA, as questões com imagem ou fórmula que não
+citam lei (ver figuras.py), mesmo as em dúvida. Restaurar uma questão equivale a mandar manter: a próxima coleta não a tira de novo.
 """
 import sqlite3
 
@@ -21,6 +22,8 @@ from .exclusoes import garantir as _garantir_removida
 
 MOTIVO = "limpeza: sem lei nem artigo"
 MOTIVO_AUTO = "automática: não jurídica"
+MOTIVO_FIGURA = "automática: imagem ou fórmula"
+MOTIVOS = (MOTIVO, MOTIVO_AUTO, MOTIVO_FIGURA)      # os que esta tela mostra e restaura
 GRUPOS = ("nao", "duvida", "juridica")
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_mantida (
@@ -57,8 +60,8 @@ def _origem(con, q, ver):
     sql, args = _escopo(q, removidas=ver == "removidas")
     mantida = "EXISTS (SELECT 1 FROM questao_mantida m WHERE m.questao_id = a.questao_id)"
     if ver == "removidas":
-        return (sql + " AND EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id AND r.motivo IN (?, ?))",
-                [*args, MOTIVO, MOTIVO_AUTO])
+        return (sql + " AND EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id AND r.motivo IN (?, ?, ?))",
+                [*args, *MOTIVOS])
     if ver == "mantidas":
         return f"{sql} AND {mantida}", args
     for tabela in ("questao_lei", "questao_artigo", "questao_norma"):
@@ -110,7 +113,7 @@ def listar(con, q):
         (*args, POR_PAGINA, (pagina - 1) * POR_PAGINA)).fetchall()
     itens = resumo_das_questoes(con, [r[0] for r in linhas])
     for item, r in zip(itens, linhas):
-        item.update(grupo=r[1], disciplina=r[2], automatica=r[3] == MOTIVO_AUTO)
+        item.update(grupo=r[1], disciplina=r[2], automatica=r[3] in (MOTIVO_AUTO, MOTIVO_FIGURA), figura=r[3] == MOTIVO_FIGURA)
     return {**contagens, "total": total, "pagina": pagina, "por_pagina": POR_PAGINA, "questoes": itens}
 
 
@@ -147,7 +150,7 @@ def restaurar(con, corpo, proteger=True):
     `proteger=False` é o "Desfazer" logo após remover: volta ao que era."""
     garantir(con)
     voltam = [i for i in _ids(corpo) if con.execute(
-        "DELETE FROM questao_removida WHERE questao_id = ? AND motivo IN (?, ?)", (i, MOTIVO, MOTIVO_AUTO)).rowcount]
+        "DELETE FROM questao_removida WHERE questao_id = ? AND motivo IN (?, ?, ?)", (i, *MOTIVOS)).rowcount]
     if proteger:
         marcar_mantidas(con, voltam)
     con.commit()
@@ -168,23 +171,36 @@ def automatica_ligada(con):
 
 
 def aplicar(con):
-    """Refaz a remoção automática das não jurídicas sem lei nem artigo. Devolve quantas estão fora por ela.
+    """Refaz a remoção automática: não jurídicas sem lei nem artigo e as com imagem ou fórmula que não citam lei.
+    Devolve (quantas estão fora por não serem jurídicas, quantas por imagem ou fórmula).
     Disciplina de fora do Direito que você escolheu nas áreas de interesse não sai."""
     from . import areas
     garantir(con)
     # as fora das áreas voltam por um instante: a não jurídica sai por aqui, onde você a vê e restaura; áreas pega o resto
-    con.execute("DELETE FROM questao_removida WHERE motivo IN (?, ?)", (MOTIVO_AUTO, areas.MOTIVO))
+    con.execute("DELETE FROM questao_removida WHERE motivo IN (?, ?, ?)",
+                (MOTIVO_AUTO, MOTIVO_FIGURA, areas.MOTIVO))
     if automatica_ligada(con) and _existe(con, "questao_juridica"):
+        from . import figuras
         sql, args = _origem(con, {}, "candidatas")
+        escolhida = ""
         quero = sorted((areas.escolhidas(con) or set()) - areas.JURIDICAS)
         if quero and _existe(con, "questao_disciplina"):
-            sql += (" AND NOT EXISTS (SELECT 1 FROM questao_disciplina qx WHERE qx.questao_id = a.questao_id "
-                    f"AND qx.disciplina_id IN ({','.join('?' * len(quero))}))")
-            args = [*args, *quero]
+            escolhida = (" AND NOT EXISTS (SELECT 1 FROM questao_disciplina qx WHERE qx.questao_id = a.questao_id "
+                         f"AND qx.disciplina_id IN ({','.join('?' * len(quero))}))")
+            sql, args = sql + escolhida, [*args, *quero]
         con.execute(f"""INSERT OR IGNORE INTO questao_removida (questao_id, motivo)
                         SELECT DISTINCT a.questao_id, '{MOTIVO_AUTO}' {sql} {_no_grupo(con, ['nao'])}""", (*args, "nao"))
+        restam = [r[0] for r in con.execute(
+            "SELECT a.id FROM (SELECT id, id AS questao_id FROM questao) a "
+            "WHERE NOT EXISTS (SELECT 1 FROM questao_removida r WHERE r.questao_id = a.questao_id) "
+            "AND NOT EXISTS (SELECT 1 FROM questao_mantida m WHERE m.questao_id = a.questao_id) "
+            "AND NOT EXISTS (SELECT 1 FROM conferencia h WHERE h.questao_id = a.questao_id AND h.estado = 'ok')"
+            + escolhida, quero if escolhida else ())]
+        con.executemany("INSERT OR IGNORE INTO questao_removida (questao_id, motivo) VALUES (?, ?)",
+                        [(q, MOTIVO_FIGURA) for q in figuras.questoes(con, restam)])
     areas.aplicar(con)
-    return con.execute("SELECT COUNT(*) FROM questao_removida WHERE motivo = ?", (MOTIVO_AUTO,)).fetchone()[0]
+    return tuple(con.execute("SELECT COUNT(*) FROM questao_removida WHERE motivo = ?", (m,)).fetchone()[0]
+                 for m in (MOTIVO_AUTO, MOTIVO_FIGURA))
 
 
 def aplicar_banco(caminho_db):
@@ -201,7 +217,7 @@ def definir_automatica(con, corpo):
         raise ValueError("ligada deve ser true ou false")
     garantir(con)
     con.execute("INSERT OR REPLACE INTO limpeza_automatica (id, ligada) VALUES (1, ?)", (int(corpo["ligada"]),))
-    return {"afetadas": aplicar(con), "ligada": corpo["ligada"]}
+    return {"afetadas": sum(aplicar(con)), "ligada": corpo["ligada"]}
 
 
 def manter(con, corpo, manter=True):

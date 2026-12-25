@@ -32,6 +32,7 @@ from .core import gabarito_posicional
 from .core.paralelo import mapear
 
 VERSAO = "3"
+VERSAO_LEITURA = "b"      # muda quando a leitura melhora: só relê os cadernos em que algo ficou sem prova
 LOTE = 240
 SELOS = ("confirmada", "preliminar", "conferir", "anulada", "sem_gabarito")
 ROTULOS = {"confirmada": "Confirmada", "preliminar": "Gabarito preliminar", "conferir": "A conferir",
@@ -75,6 +76,7 @@ def _so_letras(t):
 
 
 RE_NUMERO = re.compile(r"0*(\d{1,3})[.)ºª:]?")
+RE_RESPOSTA_IMPRESSA = re.compile(r"[A-Z]\d{5,}|CORRETO|ERRADO|ANULADO|[-–|]")
 RE_ROTULO = re.compile(r"^\(?([A-Ea-e])[).:]?$|^\(([A-Ea-e])\)|^([A-E])\)")
 
 
@@ -111,7 +113,10 @@ def conferir_prova(pdf, questoes):
         if chave:
             for m in re.finditer(re.escape(chave), corrido):
                 j = palavra_em(m.start())
-                perto = {int(z.group(1)) for t in palavras[max(0, j - 3):j] if (z := RE_NUMERO.fullmatch(t))}
+                k = j
+                while k and RE_RESPOSTA_IMPRESSA.fullmatch(palavras[k - 1]):    # "9 B0702934 - CORRETO | Para fins..."
+                    k -= 1
+                perto = {int(z.group(1)) for t in palavras[max(0, k - 3):k] if (z := RE_NUMERO.fullmatch(t))}
                 numeros |= perto
                 if numero in perto:
                     ondes.append(j)
@@ -165,6 +170,12 @@ def _conferir_caderno(tarefa):
     return r
 
 
+def _tudo_provado(r, aps):
+    """Não sobrou nada que um leitor melhor pudesse provar."""
+    return not r["falta"] and not r["divergentes"] and len(r["confirmadas"]) == sum(1 for a in aps if a[2] or a[3] == "anulada") \
+        and all(v == ["ok", "ok"] for v in r["prova"].values())
+
+
 def conferir_cadernos(con, data_dir, refazer=False, log=print):
     """Confere os cadernos novos ou que mudaram desde a última vez. Devolve quantos foram lidos."""
     from .pipeline import destino_pdf
@@ -174,13 +185,15 @@ def conferir_cadernos(con, data_dir, refazer=False, log=print):
                                    q.alt_correta_ordem FROM aplicacao a JOIN questao q ON q.id = a.questao_id
                             ORDER BY a.caderno_id, a.numero"""):
         linhas[r[0]].append(r)
-    feitos = dict(con.execute("SELECT caderno_id, chave FROM caderno_conferencia"))
+    feitos = {r[0]: r[1:] for r in con.execute("SELECT caderno_id, chave, resultado FROM caderno_conferencia")}
     pendentes = []
     for cad, concurso, prova, gab, gabs in con.execute(
             "SELECT id, concurso_id, url_prova, url_gabarito, gabarito_urls FROM caderno").fetchall():
         aps = linhas.get(cad, [])
-        chave = hashlib.sha256(json.dumps([VERSAO, prova, gab, gabs, [tuple(r)[1:7] for r in aps]]).encode()).hexdigest()
-        if feitos.get(cad) == chave and not refazer:
+        base = [prova, gab, gabs, [tuple(r)[1:7] for r in aps]]
+        antiga, chave = (hashlib.sha256(json.dumps([v, *base]).encode()).hexdigest() for v in (VERSAO, VERSAO + VERSAO_LEITURA))
+        feito = feitos.get(cad, ("", None))
+        if not refazer and (feito[0] == chave or feito[0] == antiga and _tudo_provado(json.loads(feito[1]), aps)):
             continue
         pendentes.append((cad, concurso, prova, json.loads(gabs) if gabs else [gab] if gab else [], aps, chave))
     if not pendentes:

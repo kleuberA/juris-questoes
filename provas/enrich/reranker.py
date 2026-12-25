@@ -34,7 +34,11 @@ import sqlite3
 from collections import Counter, defaultdict
 from datetime import date
 
+import numpy as np
+
+from ..paralelo import mapear
 from .alinhamento import Indice, _carregar, esconder_citacoes, palavras, trincas
+from .vetores import Postos, ajustar_logistica
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS calibracao_reranker (   -- o modelo medido neste banco (refeito a cada rodada)
@@ -80,12 +84,20 @@ class Expansao:
         for lab in self.tf:
             self.por_norma[lab[0]].append(lab)
         self.tam = {lab: sum(c.values()) for lab, c in self.tf.items()}
-        self.media, self.idf = {}, {}
+        self.media, self.idf, self.postos = {}, {}, {}
         for n, labs in self.por_norma.items():
             self.media[n] = sum(self.tam[l] for l in labs) / len(labs)
             df = Counter(w for l in labs for w in self.tf[l])
             total = len(labs)
             self.idf[n] = {w: math.log(1 + (total - d + 0.5) / (d + 0.5)) for w, d in df.items()}
+            postos = defaultdict(list)
+            for i, l in enumerate(labs):
+                for w, f in self.tf[l].items():
+                    postos[w].append((i, self._nota(n, w, f, self.tam[l])))
+            self.postos[n] = Postos(postos, total)
+
+    def _nota(self, n, w, f, tam):
+        return self.idf[n][w] * f * (K1 + 1) / (f + K1 * (1 - B + B * tam / self.media[n]))
 
     def pontuar(self, texto, normas, excluir_questao=None):
         """{(norma, artigo): nota} no campo expandido; sem a contribuição da própria questão."""
@@ -93,20 +105,20 @@ class Expansao:
         tirar_labs, tirar = self.contrib.get(excluir_questao, (set(), Counter()))
         saida = {}
         for n in sorted(normas):
-            idf = self.idf.get(n)
-            if not idf:
+            notas = self.postos[n].somar(q) if n in self.postos else None
+            if notas is None:
                 continue
-            for lab in self.por_norma[n]:
-                tf = self.tf[lab]
-                menos = tirar if lab in tirar_labs else None
-                tam = self.tam[lab] - (sum(tirar.values()) if menos else 0)
-                if tam <= 0:
+            labs = self.por_norma[n]
+            for i in np.flatnonzero(notas):
+                lab = labs[i]
+                if not tirar or lab not in tirar_labs:
+                    saida[lab] = float(notas[i])
                     continue
-                s = 0.0
-                for w in q:
-                    f = tf.get(w, 0) - (menos.get(w, 0) if menos else 0)
-                    if f > 0 and w in idf:
-                        s += idf[w] * f * (K1 + 1) / (f + K1 * (1 - B + B * tam / self.media[n]))
+                tf, tam, s = self.tf[lab], self.tam[lab] - sum(tirar.values()), 0.0
+                for w in q if tam > 0 else ():
+                    f = tf.get(w, 0) - tirar.get(w, 0)
+                    if f > 0:
+                        s += self._nota(n, w, f, tam)
                 if s:
                     saida[lab] = s
         return saida
@@ -195,55 +207,10 @@ def _termos(texto):
     return ws + [a + "_" + b for a, b in zip(ws, ws[1:])]
 
 
-# ------------------------------------------------------------------ regressão logística (Newton / IRLS) ---
-def _resolver(a, b):
-    """Resolve a·x = b (eliminação de Gauss com pivô)."""
-    n = len(b)
-    m = [row[:] + [b[i]] for i, row in enumerate(a)]
-    for c in range(n):
-        p = max(range(c, n), key=lambda r: abs(m[r][c]))
-        m[c], m[p] = m[p], m[c]
-        if abs(m[c][c]) < 1e-12:
-            continue
-        for r in range(n):
-            if r != c:
-                f = m[r][c] / m[c][c]
-                for k in range(c, n + 1):
-                    m[r][k] -= f * m[c][k]
-    return [m[i][n] / m[i][i] if abs(m[i][i]) > 1e-12 else 0.0 for i in range(n)]
-
-
 def ajustar(linhas, l2=1.0, iteracoes=25, nomes=None):
-    """[(sinais, 0/1)] -> {'vies', 'pesos'}. Newton com regularização L2 (rápido: 12 sinais)."""
+    """[(sinais, 0/1)] -> {'vies', 'pesos'}: regressão logística."""
     nomes = list(nomes or SINAIS)
-    d = len(nomes) + 1
-    w = [0.0] * d
-    xs = [[(i, v) for i, v in enumerate([1.0] + [x[k] for k in nomes]) if v] for x, _ in linhas]
-    ys = [y for _, y in linhas]
-    for _ in range(iteracoes):
-        g = [0.0] * d
-        h = [[0.0] * d for _ in range(d)]
-        for x, y in zip(xs, ys):
-            z = 0.0
-            for i, xi in x:
-                z += w[i] * xi
-            p = 1 / (1 + math.exp(-max(min(z, 35), -35)))
-            r = p * (1 - p)
-            for k, (i, xi) in enumerate(x):
-                g[i] += (p - y) * xi
-                hi, rx = h[i], r * xi
-                for j, xj in x[k:]:
-                    hi[j] += rx * xj
-        for i in range(d):
-            for j in range(i):
-                h[i][j] = h[j][i]
-            if i:
-                g[i] += l2 * w[i]
-                h[i][i] += l2
-        passo = _resolver(h, g)
-        w = [wi - si for wi, si in zip(w, passo)]
-        if max(abs(s) for s in passo) < 1e-6:
-            break
+    w = ajustar_logistica(linhas, nomes, l2, iteracoes)
     return {"vies": w[0], "pesos": dict(zip(nomes, w[1:]))}
 
 
@@ -283,17 +250,20 @@ def ouro(con, indice):
     return g
 
 
+def _de_ouro(ctx, alvo):
+    q, normas, g = alvo
+    return ctx.candidatos(q, normas, excluir=g)
+
+
 def avaliar(caminho_db, log=print, dobras=5, gravar=True):
     """Mede BM25, BM25 + expansão e o reordenador (validação cruzada por questão) e grava o modelo e o limiar."""
     con = sqlite3.connect(str(caminho_db))
     ctx = Contexto(con)
     gold = ouro(con, ctx.indice)
     con.close()
-    dados = []                       # (q, [(rótulo, sinais)], gold)
-    for q, g in gold.items():
-        normas = ctx.normas_q.get(q, set()) & ctx.indice.normas
-        cands = ctx.candidatos(q, normas, excluir=g)
-        dados.append((q, cands, g))
+    alvos = [(q, ctx.normas_q.get(q, set()) & ctx.indice.normas, g) for q, g in gold.items()]
+    # (q, [(rótulo, sinais)], gold)
+    dados = [(q, cands, g) for (q, _, g), cands in zip(alvos, mapear(_de_ouro, ctx, alvos, minimo=1000))]
     n = len(dados) or 1
 
     def topk(ordenar, k):

@@ -69,6 +69,8 @@ def classificar(titulo, rotulo, url):
             return "gabarito_def", None, "objetiva"
         if "preliminar" in rot:
             return "gabarito_prelim", None, "objetiva"
+        if re.fullmatch(r"\s*gabarito( oficial)?( da prova( escrita)?( objetiva)?)?\s*", rot):
+            return "gabarito_prelim", None, "objetiva"     # DPE-MS 2021 não diz qual é: vale como preliminar
         return "outro", None, "objetiva"
     if re.search(r"discursiv|pratic|sentenc|redacao", tit + " " + rot):
         fase = "pratica" if re.search(r"pratic|sentenc", tit + " " + rot) else "discursiva"
@@ -381,6 +383,35 @@ def pontuar_secao(rotulo, ev, codigo=None, comuns=frozenset(), ubiquos=frozenset
     return melhor[0], sum(por_fonte), melhor[1]
 
 
+FUNCOES = {"analista", "tecnico", "auxiliar", "assistente", "auditor", "professor", "juiz", "procurador", "defensor",
+           "promotor", "delegado", "escrivao", "investigador", "perito", "oficial", "soldado", "fiscal", "agente",
+           "advogado", "medico", "enfermeiro", "engenheiro", "notario"}
+NAO_DISTINGUE = NIVEIS_SOLTOS | {"area", "se", "sem"}
+NOTA_CONTRADIZ = 0.25       # abaixo de NOTA_MINIMA: a seção nunca é aceita
+
+
+def contradiz(rotulo, ev):
+    """O título da seção é de outro cargo, por mais que um pedaço dele case. Dois casos:
+    a função é outra ("Técnico de Atividade Judiciária - Sem Especialidade" para o "Analista Judiciário - Sem
+    Especialidade", TJ-RJ 2025: o final igual dava nota 0,95) e a especialidade é outra ("Auditor Interno - Ciência da
+    Computação" para o Auditor Interno - Direito, PBH 2023, quando só essa seção pôde ser lida)."""
+    titulo = [t for t in _tokens_cargo(rotulo) if t != "conteudo"]
+    fontes = [t for fonte in (ev.nomes, ev.capa) for e in fonte for t in e]
+    if not titulo or not fontes:
+        return False
+    if titulo[0] in FUNCOES and titulo[0] not in fontes and FUNCOES & set(fontes):
+        return True
+    sobra = [t for t in titulo if t not in NIVEIS_SOLTOS and not any(_parecidos(t, e) for e in fontes)]
+    if len(sobra) < 2:
+        return False
+    # sobra palavra no título: só é outro cargo se também falta nele uma palavra do nome do cargo (sem isto,
+    # "Auditor Federal de Finanças e Controle - Contábil" cairia para a "Área Contábil" da STN)
+    # ("direitocns103" é a palavra colada no código do cargo pelo nome do arquivo)
+    nomes = [[re.sub(r"(?:cn[sm]|cqd)\d+$", "", t) for t in e] for e in ev.nomes]
+    return bool(nomes) and all(any(not any(_parecidos(t, r) for r in titulo) for t in e
+                                   if t and t not in NAO_DISTINGUE and not re.search(r"\d", t)) for e in nomes)
+
+
 def pontuar_cargo(rotulo, alvo, capa=None):
     """Atalho: nota do título `rotulo` para os nomes `alvo` e o texto da capa."""
     return pontuar_secao(rotulo, evidencias_do_caderno(alvo, capa))[0]
@@ -485,11 +516,41 @@ def _turnos_da_pagina(L):
     return saida
 
 
+REGEX_TIPOS_LADO_A_LADO = re.compile(r"(?i)^Conte[úu]do - Tipo \d$")
+
+
+def _tipos_lado_a_lado(L):
+    """Tabela com os tipos em colunas ("Conteúdo - Tipo 1 ... Tipo 4", PBH 2023): o texto sai "1 D 1 A 1 B 1 D 2 A ...",
+    com o cargo só no começo e a tabela seguindo na outra página. Devolve uma tabela por tipo, no formato de sempre. O
+    cargo em que a contagem 1, 2, 3... se quebra fica de fora."""
+    if not any(REGEX_TIPOS_LADO_A_LADO.match(x) for x in L):
+        return L
+    marca = lambda x: "*" if x.lower() == "anulada" else x if REGEX_MARCA.fullmatch(x) else None
+    pares = [(i, int(L[i]), marca(L[i + 1])) for i in range(len(L) - 1) if L[i].isdigit() and marca(L[i + 1])]
+    saida, k = [], 0
+    while k < len(pares):
+        colunas = 0
+        while k + colunas < len(pares) and pares[k + colunas][1] == 1:
+            colunas += 1
+        if not colunas:
+            k += 1
+            continue
+        partes, linhas, n = _cabecalho_antes(L, pares[k][0]), [], 1
+        while k + colunas <= len(pares) and all(x[1] == n for x in pares[k:k + colunas]):
+            linhas.append([x[2] for x in pares[k:k + colunas]])
+            k, n = k + colunas, n + 1
+        if partes and (k == len(pares) or pares[k][1] == 1):
+            for c in range(colunas):
+                saida += [f"{' '.join(partes).rstrip(' :')} – Tipo {c + 1}"]
+                saida += [x for q, linha in enumerate(linhas, 1) for x in (str(q), linha[c])]
+    return saida
+
+
 def secoes_do_gabarito(texto):
     """[(cargo, tipo, turno, {número: GabaritoItem}, código)] de um PDF de gabarito, nos dois layouts:
     "Cargo – Tipo 1" com as respostas em blocos, e "Cargo - 1 - Turno Manhã" com número e letra
     intercalados. O cargo e o tipo vêm do título acima de cada tabela."""
-    L = _linhas_do_gabarito(texto)
+    L = _tipos_lado_a_lado(_linhas_do_gabarito(texto))
     turnos = _turnos_da_pagina(L)
     achadas = []
     for i in range(len(L)):
@@ -568,6 +629,8 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
         cands = []
         for k, (rotulo, tipo_sec, turno, respostas, codigo) in base:
             nota, desempate, precisao = pontuar_secao(rotulo, ev, codigo, comuns, ubiquos)
+            if not (codigo and ev.codigos) and contradiz(rotulo, ev):
+                nota = min(nota, NOTA_CONTRADIZ)
             cands.append((nota, desempate, -k, respostas, rotulo, precisao))
         cands.sort(key=lambda c: c[:3], reverse=True)
         return cands

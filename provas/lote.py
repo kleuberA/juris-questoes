@@ -147,7 +147,7 @@ def imprimir_relatorio(resumos, log=print):
     for r in resumos:
         por_banca.setdefault(r.banca, []).append(r)
     for banca, lista in por_banca.items():
-        if len(lista) >= 3 and all(r.cadernos == 0 and r.status != "listado" for r in lista):
+        if len(lista) >= 3 and all(r.cadernos == 0 and r.status != "listado" and r.detalhe != "já coletado" for r in lista):
             log(f"ATENÇÃO: nenhum caderno coletado em {len(lista)} concursos de '{banca}': provável "
                 "problema no adapter (listar_documentos/classificação), não nos concursos.")
     log("Cadernos em 'revisar' ficam fora do export padrão (use exportar --incluir-revisar).")

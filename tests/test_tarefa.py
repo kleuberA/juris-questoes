@@ -59,7 +59,7 @@ class TestAtualizacao(unittest.TestCase):
 
     def test_etapas_sao_as_do_autopilot(self):
         fonte = (Path(tarefa.__file__).parent / "autopilot.py").read_text("utf-8")
-        self.assertIn(f'_etapa("{tarefa.ETAPAS}. ', fonte)
+        self.assertIn(f'etapa("{tarefa.ETAPAS}. ', fonte)
         self.assertNotIn(f'_etapa("{tarefa.ETAPAS + 1}. ', fonte)
 
 

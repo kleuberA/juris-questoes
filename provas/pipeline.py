@@ -409,6 +409,8 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
             log(f"  [{'depois ' if depois else 'erro   '}] {cargo}: "
                 + (f"{exc} (a próxima coleta tenta de novo)" if depois else f"{type(exc).__name__}: {exc}"))
 
+    db.tirar_renomeados(concurso.id, {d.url for d in docs if d.tipo_doc == "prova_objetiva"},
+                        {c for c, _ in selecionar(docs, Politica(anos=politica.anos))}, [r.relatorio.caderno_id for r in resultados if r.relatorio])
     if anos and concurso.ano is None:
         concurso.ano = min(anos)
         db.upsert_concurso(concurso)

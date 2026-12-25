@@ -219,6 +219,17 @@ class Caderno(unittest.TestCase):
         self.assertEqual(definitivos(prova, p1, p2, outro), ["g1.pdf", "g2.pdf"])
         self.assertEqual(definitivos(prova, p1, outro), [])          # falta a P2 deste cargo: fica o preliminar
 
+    def test_caderno_de_provas_objetivas_e_discursiva_com_gabarito_em_partes(self):       # MP-CE 2019
+        arq = lambda d, n: {"nomeArquivo": n, "descricaoArquivo": d, "tipoExtensaoArquivo": "_.pdf"}
+        docs = C.documentos_do_evento({"eventoURL": "X", "arquivosGabarito": [
+            arq("CADERNO DE PROVAS OBJETIVAS E DISCURSIVA - CARGO 5", "p5.pdf"),
+            arq("CADERNO DE PROVAS OBJETIVAS E DISCURSIVA - CARGO 9", "p9.pdf"),
+            arq("GABARITO DEFINITIVO - CONHECIMENTOS BÁSICOS - CARGOS 1 A 8", "gb.pdf"),
+            arq("GABARITO DEFINITIVO - CONHECIMENTOS ESPECÍFICOS - CARGO 5", "g5.pdf"),
+            arq("GABARITO DEFINITIVO - CONHECIMENTOS ESPECÍFICOS - CARGO 9", "g9.pdf")]})
+        p5 = next(d for d in docs if d.url.endswith("p5.pdf"))
+        self.assertEqual(sorted(d.url[-6:] for d in docs if (p5.cargo, p5.capa) in getattr(d, "donos", ())), ["g5.pdf", "gb.pdf"])
+
     def test_definitivo_que_contradiz_as_justificativas_e_recusado(self):
         from unittest import mock
         banca, doc = C.Cebraspe(), C.Documento(tipo_doc="prova_objetiva", url="u", rotulo="r", cargo="c", capa="k")

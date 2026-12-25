@@ -56,7 +56,8 @@ def _descricao(t):
     """Descrição normalizada em que "PROVA ESCRITA OBJETIVA" (defensor, procurador, juiz) e "PROVAS OBJETIVAS E
     DISCURSIVA" (Codevasf 2020: um caderno só) dizem o mesmo que "PROVA OBJETIVA"."""
     t = re.sub(r"\bPROVAS? (?:ESCRITAS? )?OBJETIVAS? E (?:PROVAS? )?DISCURSIVAS?\b", "PROVA OBJETIVA", _norm(t))
-    return re.sub(r"\bPROVAS? ESCRITAS? OBJETIVAS?\b|\bPROVAS OBJETIVAS\b", "PROVA OBJETIVA", t)
+    t = re.sub(r"\bPROVAS? ESCRITAS? OBJETIVAS?\b|\bPROVAS OBJETIVAS\b", "PROVA OBJETIVA", t)
+    return re.sub(r"^CADERNO DE (?=PROVA OBJETIVA\b)", "", t)      # MP-CE 2019: "CADERNO DE PROVAS OBJETIVAS E DISCURSIVA"
 
 
 def chave(descricao):
@@ -216,6 +217,81 @@ def _dono(g, p):
     g.donos = getattr(g, "donos", set()) | {(p.cargo, p.capa)}
 
 
+def _partes_do_cargo_sem_numero(provas, gabs):
+    """Prova "CARGO DE ANALISTA I.1" com os gabaritos "CONHECIMENTOS BÁSICOS PARA O CARGO DE ANALISTA I.1" e
+    "... ESPECÍFICOS ..." (ApexBrasil 2021): só com o nome idêntico e exatamente um gabarito de cada parte."""
+    com_gabarito = {d for g in gabs for d in getattr(g, "donos", ())}
+    for p in provas:
+        nome = _norm(p.cargo or "")
+        if (p.cargo, p.capa) in com_gabarito or not nome.startswith("CARGO DE "):
+            continue
+        meus = [g for g in gabs if g.tipo_doc == "gabarito_def" and _norm(g.rotulo).endswith(f" PARA O {nome}")]
+        if len(meus) == 2 and sum("CONHECIMENTOS BASICOS" in _norm(g.rotulo) for g in meus) == 1 \
+                and sum("CONHECIMENTOS ESPECIFICOS" in _norm(g.rotulo) for g in meus) == 1:
+            for g in meus:
+                _dono(g, p)
+
+
+REGEX_CODIGO_ARQUIVO = re.compile(r"(?:^|_)(\d{3})_?(?:[A-Z0-9]*_)*?[A-Z]*?((?:CB|CC|CG|CE|PB)\d{1,2}|\d{3})(?:_\d{2})?$")
+REGEX_SOBRA_DO_NOME = re.compile(r"(?:_PAG_?\d+|_MATRIZ|_ATUALIZAD[OA]|_RETIFICAD[OA]|_COM_?JUSTIFICATIVAS?|_OK)+$")
+
+
+def codigo_do_arquivo(url):
+    """(evento, caderno) do nome do PDF: '561_RM_004_01.PDF' e 'GAB_DEFINITIVO_561_RM_004_01.PDF' -> ('561', '004'). É o
+    código que a banca imprime dentro da prova e do gabarito. None nos nomes sem código (PDFs de 2025 em diante)."""
+    nome = url.rsplit("/", 1)[-1].upper().rsplit(".", 1)[0]
+    m = REGEX_CODIGO_ARQUIVO.search(REGEX_SOBRA_DO_NOME.sub("", nome))
+    return m and m.groups()
+
+
+def _conferir_pelo_codigo(provas, gabs, cargos):
+    """A descrição às vezes está no arquivo errado: na HUB 2021 a prova 561_RM_004 foi publicada como "Pediatria", mas é a
+    de Ginecologia, e o gabarito dela é o 561_RM_004. O código do arquivo desfaz a troca: vale o gabarito com o código da
+    prova, e o gabarito com o código de OUTRA prova nunca vale. (As partes de um caderno só, como 'CB1', não são de outra.)"""
+    codigos = {codigo_do_arquivo(p.url) for p in provas}
+    descricoes = {id(p): p.capa for p in provas}
+    pares = {id(p): [g for g in gabs if (p.cargo, p.capa) in getattr(g, "donos", ())] for p in provas}     # antes de mexer
+    for p in provas:
+        cp = codigo_do_arquivo(p.url)
+        meus = pares[id(p)]
+        if not cp or sum(codigo_do_arquivo(o.url) == cp and o.caderno_tipo == p.caderno_tipo for o in provas) > 1:
+            continue
+        alheios = [g for g in meus if (cg := codigo_do_arquivo(g.url)) and cg != cp and cg in codigos]
+        certos = [g for g in gabs if codigo_do_arquivo(g.url) == cp]
+        if not certos or (meus and not alheios):
+            certos = []
+        pares[id(p)] = [g for g in meus if g not in alheios and g not in certos] + certos
+        if not (certos and alheios):
+            continue
+        # a descrição é a de outro caderno (o gabarito dele a repete, ou a certa está em outra prova): vale a do gabarito
+        certa = chave(certos[0].rotulo)
+        if any(chave(g.rotulo) == p.capa for g in alheios) or any(d == certa for i, d in descricoes.items() if i != id(p)):
+            p.capa = certa
+            p.cargo = nome_do_cargo(PREFIXO_ORIGINAL.sub("", certos[0].rotulo, count=1), cargos) or p.cargo
+    for g in gabs:
+        g.donos = {(p.cargo, p.capa) for p in provas if any(x is g for x in pares[id(p)])}
+
+
+COMUM = re.compile(r"^CONHECIMENTOS (BASICOS|GERAIS|COMPLEMENTARES)(?: PARA TODOS OS CARGOS)?$")
+
+
+def _parte_comum(provas, gabs):
+    """O caderno é um só (básicos + específicos), mas o gabarito dos básicos, igual para todos, saiu à parte (HUB 2020 e
+    2021, ME 2020): vale para todas as provas. Só quando nenhuma prova é de básicos e há um único gabarito comum de cada
+    tipo; com um por nível (superior/médio) a página não diz de quem é cada um, e fica sem gabarito."""
+    if len(provas) < 2 or any(re.search(r"\b(?:BASIC|GERAIS|ESPECIFIC|COMPLEMENTAR)", p.capa) for p in provas):
+        return
+    comuns = {}
+    for g in gabs:
+        if not g.donos and (m := COMUM.match(chave(g.rotulo))):
+            comuns.setdefault((m.group(1), g.tipo_doc), []).append(g)
+    for lista in comuns.values():
+        if len(lista) == 1:
+            for p in provas:
+                if any((p.cargo, p.capa) in g.donos and g.tipo_doc == lista[0].tipo_doc for g in gabs):
+                    _dono(lista[0], p)
+
+
 def documentos_do_evento(evento):
     """Documentos classificados. A prova e o gabarito do mesmo caderno ficam com o mesmo `cargo`."""
     slug = evento["eventoURL"]
@@ -244,6 +320,8 @@ def documentos_do_evento(evento):
                                   rotulo=f"GABARITO {'DEFINITIVO' if definitivo else 'PRELIMINAR'}" + resto,
                                   data=_data(a)))
             continue
+        if re.fullmatch(r"(?i)GABARI\w{0,2}", desc) and nome.upper().startswith("GAB_DEFINITIVO_"):
+            desc = "GABARITO DEFINITIVO"                # título cortado no site (ICMBio 2021): quem casa é o código do arquivo
         tipo = classificar(desc)
         if tipo in ("outro", "edital"):
             continue
@@ -295,6 +373,17 @@ def documentos_do_evento(evento):
                 escolhidos += partes["generico"]
             for g in escolhidos:
                 _dono(g, p)
+    _conferir_pelo_codigo(provas, gabs, cargos)
+    _partes_do_cargo_sem_numero(provas, gabs)
+    _parte_comum(provas, gabs)
+    com_gabarito = {d for g in gabs for d in getattr(g, "donos", ())}
+    for p in provas:
+        # "..._COM_JUSTIFICATIVA.PDF" sem gabarito nenhum na página (PG-DF 2019): a resposta está impressa em cada questão. Entra
+        # como preliminar, porque a banca pode ter mudado alguma depois
+        if (p.cargo, p.capa) not in com_gabarito and re.search(r"(?i)COM_?JUSTIFICATIVAS?", p.url.rsplit("/", 1)[-1]):
+            g = Documento(tipo_doc="gabarito_prelim", url=p.url, rotulo=f"GABARITO PRELIMINAR (na própria prova) - {p.rotulo}", data=p.data)
+            _dono(g, p)
+            docs.append(g)
     return docs
 
 
@@ -328,13 +417,14 @@ def _linhas_do_pdf(pdf, fluxo=False):
     `fluxo`, na ordem em que o PDF foi gravado: nos cadernos com justificativas o item às vezes continua no topo
     da coluna da direita depois da coluna da esquerda da página seguinte, e só a ordem de gravação é a lógica."""
     import pymupdf
+    sem_imagens = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES     # o padrão extrai cada imagem: 4 s em vez de 0,1 s
     saida = []
     with pymupdf.open(str(pdf)) as doc:
         for np, pagina in enumerate(doc):
             meio = pagina.rect.width / 2
             altura = pagina.rect.height
             linhas = []
-            for b in pagina.get_text("dict")["blocks"]:
+            for b in pagina.get_text("dict", flags=sem_imagens)["blocks"]:
                 for ln in b.get("lines", []):
                     texto = " ".join(REGEX_ETIQUETA.sub(" ", "".join(s["text"] for s in ln["spans"])).split())
                     if not texto.strip():
@@ -407,7 +497,7 @@ def _sem_erro_de_digitacao(candidatos):
     return [(pos, n) for (pos, _), n in zip(candidatos, numeros)]
 
 
-def _maior_sequencia(candidatos):
+def _maior_sequencia(candidatos, pula_um=False):
     """Dos (posição, número) candidatos a início de item, a maior sequência n, n+1, n+2... na ordem do caderno.
     Separa os números dos itens dos números de linha dos textos (1, 5, 10...) e de números soltos."""
     fins = {}           # número -> (tamanho, índice do candidato)
@@ -434,7 +524,11 @@ def _maior_sequencia(candidatos):
         por_numero.setdefault(n, []).append(pos)
     for passo in (1, -1):
         n = (max(numeros) if passo == 1 else min(numeros)) + passo
-        while len(por_numero.get(n, [])) == 1 and por_numero[n][0] not in escolhidos:
+        while True:
+            if pula_um and n not in por_numero:
+                n += passo              # falta o cabeçalho de uma questão no PDF (CAESB 2024: da 53 vai para a 55)
+            if len(por_numero.get(n, [])) != 1 or por_numero[n][0] in escolhidos:
+                break
             escolhidos.add(por_numero[n][0])
             numeros.add(n)
             n += passo
@@ -490,7 +584,7 @@ def ler_caderno_pdf(pdf):
             m = REGEX_ITEM.match(texto)
             if m and abs(x0 - margens[i]) <= TOLERANCIA_MARGEM and 0 < int(m.group(1)) < 400:
                 candidatos.append((i, int(m.group(1))))
-    inicios = _maior_sequencia(candidatos)
+    inicios = _maior_sequencia(candidatos, pula_um=formato == "multipla")     # "Questão N" sozinho na linha não engana
     numero_em = dict(candidatos)
     alternativas = _inicios_das_alternativas(linhas, margens, inicios) if formato == "multipla" else {}
 
@@ -504,8 +598,12 @@ def ler_caderno_pdf(pdf):
         nonlocal apoio, justificativa
         linhas_j, justificativa = justificativa, None
         if formato == "multipla" and justificada is not None:
-            justificada["resposta"] = resposta_das_justificativas(
-                [REGEX_JUSTIFICATIVAS_ME.sub("", linhas_j[0]), *linhas_j[1:]], justificada["alternativas"])
+            # um segundo bloco para a mesma questão é o da seguinte, cujo cabeçalho não foi achado (CAESB 2024: a 53 ficava
+            # com a resposta da 54)
+            if justificada.get("resposta") is None and not justificada.get("justificada"):
+                justificada["resposta"] = resposta_das_justificativas(
+                    [REGEX_JUSTIFICATIVAS_ME.sub("", linhas_j[0]), *linhas_j[1:]], justificada["alternativas"])
+            justificada["justificada"] = True
         fins = [k for k, t in enumerate(linhas_j) if FIM_DA_LETRA in t]
         if fins:            # a banca marca onde a justificativa acaba: o que vem depois é da próxima questão
             resto = linhas_j[fins[-1] + 1:]
@@ -714,13 +812,20 @@ def ler_respostas(texto):
     return resp
 
 
+REGEX_JUSTIFICATIVA_NA_LINHA = re.compile(r"(?im)^\s*(?:\|\|)?JUSTIFICATIVAS?(?:\|\||\s*[-–:]|\s*$)")
+
+
 def ler_respostas_pdf(pdf):
     """Respostas pela POSIÇÃO no PDF do gabarito: em cada bloco, a marca fica logo abaixo do número do item (ou
     ao lado, no formato '1 C'). Se o PDF perde uma marca, só aquele item fica sem resposta; pela ordem do texto
     (ler_respostas) o bloco inteiro de 20 se desalinharia. Fica com o que der mais respostas."""
     import pymupdf
     from ..core.pdf import texto_do_pdf
-    texto_completo = texto_do_pdf(pdf)[0]
+    with pymupdf.open(str(pdf)) as doc:
+        texto_completo = "\n".join(p.get_text() for p in doc)
+    # prova com justificativas (dezenas de páginas): comparar dois leitores de texto custa 14 s e aqui não muda nada
+    if len(REGEX_JUSTIFICATIVA_NA_LINHA.findall(texto_completo)) < 5:
+        texto_completo = texto_do_pdf(pdf)[0]
     titulos = sum(1 for l in texto_completo.splitlines() if REGEX_JUSTIFICATIVAS_ME.match(l))
     if titulos or re.search(r"(?im)^\s*JUSTIFICATIVA\s*[-–:]", texto_completo):
         com_justificativa = {q["numero"]: q["resposta"] for q in ler_caderno_pdf(pdf)[1] if q.get("resposta")}
@@ -730,9 +835,9 @@ def ler_respostas_pdf(pdf):
             return com_justificativa
     por_texto = ler_respostas(texto_completo)
     if len(por_texto) >= 5 and set(por_texto.values()) <= set(RESPOSTA_ESCRITA.values()) and \
-            REGEX_RESPOSTA_NO_ITEM.search(" ".join(texto_do_pdf(pdf)[0].split())):
+            REGEX_RESPOSTA_NO_ITEM.search(" ".join(texto_completo.split())):
         return por_texto                    # resposta escrita no item: a posição não vale aqui
-    por_posicao = {}
+    por_posicao, blocos = {}, []
     with pymupdf.open(str(pdf)) as doc:
         for pagina in doc:
             palavras = pagina.get_text("words")
@@ -746,7 +851,19 @@ def ler_respostas_pdf(pdf):
                 if abaixo:
                     _dy, i, m = min(abaixo)
                     usadas.add(i)
-                    por_posicao.setdefault(int(w[4]), m[4])
+                    n = int(w[4])
+                    if not blocos or n != blocos[-1][-1][0] + 1:
+                        blocos.append([])
+                    blocos[-1].append((n, m[4]))
+    # o mesmo número em duas tabelas (INPI 2023: "1-10" de língua estrangeira antes do 1-50 da prova): vale a maior; sem
+    # uma claramente maior, o número fica sem resposta
+    for bloco in sorted(blocos, key=len, reverse=True):
+        for n, m in bloco:
+            if n not in por_posicao:
+                por_posicao[n] = (m, len(bloco))
+            elif por_posicao[n][0] not in (m, None) and len(bloco) * 2 > por_posicao[n][1]:
+                por_posicao[n] = (None, por_posicao[n][1])
+    por_posicao = {n: m for n, (m, _) in por_posicao.items() if m}
     # números soltos (cabeçalho, datas) também acham "marca" embaixo; só vale a leitura por posição se ela
     # formar uma sequência e cobrir pelo menos o que a leitura do texto cobre
     if len(por_posicao) >= len(por_texto) and por_posicao and \
@@ -849,6 +966,8 @@ class Cebraspe(BancaAdapter):
             if (doc.cargo, doc.capa) not in getattr(g, "donos", ()):
                 continue
             resp = ler_respostas_pdf(caminho)
+            if sum(respostas.get(n, m) != m for n, m in resp.items()) > 1:
+                return VinculoGabarito(None, rotulo=g.rotulo[:300], conflito=True, motivo="as partes do gabarito se contradizem")
             for n, m in resp.items():
                 respostas.setdefault(n, m)
             if resp:
