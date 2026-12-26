@@ -14,6 +14,8 @@ import hashlib
 from collections import Counter
 from dataclasses import replace
 
+import requests
+
 from .adiantar import JANELA, Adiantador, PaginasGuardadas
 from .core.http import Cliente
 from .lote import ResumoConcurso, ano_do_concurso, coletar_e_resumir
@@ -23,10 +25,12 @@ from .pipeline import VERSAO_EXTRATOR, Politica, adiantar, pasta_do_concurso, se
 # e processos seletivos usam o ano de ingresso ('fempar27' faz prova em 2026)
 FOLGA_ANTES, FOLGA_DEPOIS = 4, 1
 DIAS_COMPLETO, DIAS_FORA = 7, 30
+HORAS_ARQUIVO = 24      # o arquivo da web não respondeu: nova tentativa só depois disto (ele bloqueia quem insiste)
 # Some 1 quando uma correção pode salvar caderno com problema: só os que têm problema são relidos (mudar o
 # VERSAO_EXTRATOR relê TODOS). 1: capa de 2026 da FGV, gabarito de outra função, partes do gabarito no MP-CE 2019.
-# 2: gabarito da Cebraspe conferido pelo código do arquivo.
-VERSAO_LEITURA = 2
+# 2: gabarito da Cebraspe conferido pelo código do arquivo. 3: prova em "ITEM 1 / GABARITO: CERTO" (AGSUS), seções
+# Masculino/Feminino com as mesmas respostas (PM-CE), lista de resultados e discursiva deixam de contar como prova.
+VERSAO_LEITURA = 3
 
 
 def _conjunto(anos):
@@ -76,7 +80,15 @@ def pendente(db, concurso_id, ano):
 
 def _leitura_suspeita(db, concurso_id):
     """Algo que um leitor mais novo já sabe ler melhor: vale reler dos PDFs guardados."""
-    return _nada_provado(db, concurso_id) or _alternativa_sumiu(db, concurso_id)
+    return _nada_provado(db, concurso_id) or _alternativa_sumiu(db, concurso_id) or _resposta_no_enunciado(db, concurso_id)
+
+
+def _resposta_no_enunciado(db, concurso_id):
+    """A leitura antiga da AGSUS 2026 guardava "CORRETO | texto do item": o enunciado entregava a resposta."""
+    return db.con.execute(
+        """SELECT 1 FROM caderno k JOIN aplicacao a ON a.caderno_id = k.id JOIN questao q ON q.id = a.questao_id
+           WHERE k.concurso_id=? AND (substr(q.enunciado, 1, 40) LIKE '%CORRETO%|%' OR substr(q.enunciado, 1, 40) LIKE '%ERRADO%|%')""",
+        (concurso_id,)).fetchone() is not None
 
 
 def _alternativa_sumiu(db, concurso_id):
@@ -112,7 +124,7 @@ def faltam_cargos(db, concurso_id, docs, politica):
     anotado = {(r[0], r[1]): r[2] for r in db.con.execute(
         "SELECT cargo, fase, situacao FROM coleta_cargo WHERE concurso_id=?", (concurso_id,))}
     lidas = {r[0] for r in db.con.execute("SELECT url_prova FROM caderno WHERE concurso_id=?", (concurso_id,))}
-    return any(anotado.get(chave) == "temporaria" or (chave not in anotado and not any(d.url in lidas for d in candidatos))
+    return any(anotado.get(chave) in ("temporaria", "arquivo") or (chave not in anotado and not any(d.url in lidas for d in candidatos))
                for chave, candidatos in selecionar(docs, politica).items())
 
 
@@ -160,8 +172,8 @@ def _igual_a_ultima(db, cid, anos, politica, docs):
     return db.con.execute(
         "SELECT 1 FROM coleta_vista WHERE concurso_id=? AND pedido=? AND assinatura=? "
         "AND NOT EXISTS (SELECT 1 FROM coleta_cargo c WHERE c.concurso_id = coleta_vista.concurso_id "
-        "AND c.situacao = 'temporaria')",
-        (cid, _pedido(anos, politica), _assinatura(docs))).fetchone() is not None
+        "AND (c.situacao = 'temporaria' OR c.situacao = 'arquivo' AND coleta_vista.em <= datetime('now', ?)))",
+        (cid, _pedido(anos, politica), _assinatura(docs), f"-{HORAS_ARQUIVO} hours")).fetchone() is not None
 
 
 def _falta(db, cid, docs, anos, politica, sem_data):
@@ -271,8 +283,17 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
         log(f"[{adapter.id}] {len(completos)} concurso(s) já completos, conferidos há menos de {DIAS_COMPLETO} dias: "
             "páginas não reabertas")
         resumos += [ResumoConcurso(adapter.id, r.slug, r.nome, "pulado", detalhe="já coletado") for r in completos]
+    boas = sum(not isinstance(docs, Exception) for _, docs, _ in abertos)
+    sem_pagina = []
     for i, (ref, docs, paginas) in enumerate(abertos, 1):
         if isinstance(docs, Exception):
+            # concurso anterior ao período cuja página o site não abre mais (Cebraspe de 2015: erro 500 sempre), com o
+            # resto do site respondendo: não é falha da coleta, e volta a ser olhado como qualquer página "fora"
+            palpite = ano_do_concurso(ref)
+            if palpite and palpite < min(anos) and boas > len(abertos) / 2 and isinstance(docs, requests.HTTPError) and not so_listar:
+                sem_pagina.append(ref.slug)
+                _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, [], "fora")
+                continue
             erro = f"{type(docs).__name__}: {docs}"
             log(f"  ({i}/{len(abertos)}) {ref.slug}: página ilegível ({erro})")
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "erro", detalhe=f"página: {erro}"))
@@ -286,6 +307,8 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "vazio", detalhe=detalhe))
         elif situacao == "nao" and not so_listar:
             _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, docs, "fora")
+    if sem_pagina:
+        log(f"[{adapter.id}] {len(sem_pagina)} concurso(s) anteriores a {min(anos)} sem página no site; nova olhada em {DIAS_FORA} dias")
     log(f"[{adapter.id}] {len(achados)} concurso(s) com prova em {periodo}: "
         f"{', '.join(r.slug for r, *_ in achados) or 'nenhum'}")
     if so_listar:

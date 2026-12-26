@@ -159,6 +159,16 @@ class Coleta(unittest.TestCase):
         r = self.coletar(SiteFalso({"/l10639.htm": titulo + "<a>texto</a>", "/l10.639.htm": titulo + "<p>Art. 1º A.</p>"}))
         self.assertEqual((r["novas"], r["sem_fonte"]), (1, []))
 
+    def test_pagina_indice_guardada_por_versao_anterior_e_trocada_pelo_texto(self):     # ficava "página sem artigos" para sempre
+        titulo = "<p>LEI Nº 10.639, DE 9 DE JANEIRO DE 2003</p>"
+        guardada = self.pasta / "lei_10639_2003.html"
+        guardada.write_text(titulo + "<a href='L10.639-texto.htm'>texto</a>", encoding="utf-8")
+        guardada.with_suffix(".url").write_text("https://www.planalto.gov.br/ccivil_03/leis/2003/l10639.htm", encoding="utf-8")
+        site = SiteFalso({"/l10639.htm": guardada.read_text(encoding="utf-8"), "L10.639-texto.htm": titulo + "<p>Art. 1º A.</p>"})
+        url, _ = leis.baixar("lei:10639:2003", self.pasta, site, log=lambda *_: None)
+        self.assertTrue(url.endswith("L10.639-texto.htm"))
+        self.assertIn("Art. 1º", guardada.read_text(encoding="utf-8"))
+
     def test_segue_o_link_da_pagina_indice_so_no_mesmo_site(self):
         self.citar("lei:10639:2003")
         indice = ("<p>LEI Nº 10.639, DE 9 DE JANEIRO DE 2003</p><a href='http://outro.site/L10.639.htm'>x</a>"

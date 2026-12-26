@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS conferencia (          -- conferência humana (provas
 );
 CREATE TABLE IF NOT EXISTS coleta_cargo (         -- como terminou a última tentativa de cada cargo (ver busca.faltam_cargos)
   concurso_id TEXT NOT NULL, cargo TEXT NOT NULL, fase TEXT NOT NULL,
-  situacao TEXT NOT NULL,                         -- ok | temporaria (tentar de novo) | definitiva (404, PDF inválido)
+  situacao TEXT NOT NULL,                         -- ok | temporaria (tentar de novo) | arquivo (o arquivo da web não respondeu) | definitiva (404, PDF inválido)
   PRIMARY KEY (concurso_id, cargo, fase)
 );
 CREATE TABLE IF NOT EXISTS coleta_vista (         -- como a página do concurso estava na última coleta (ver busca.py)
@@ -643,6 +643,12 @@ class Banco:
     def anotar_coleta(self, concurso_id, cargo, fase, situacao):
         with self.con:
             self.con.execute("INSERT OR REPLACE INTO coleta_cargo VALUES (?,?,?,?)", (concurso_id, cargo, fase, situacao))
+
+    def tirar_vazio(self, concurso_id, url_prova):
+        """Sai o caderno sem nenhuma questão guardado para um PDF que não é prova objetiva (lista de resultados)."""
+        with self.con:
+            self.con.execute("DELETE FROM caderno WHERE concurso_id=? AND url_prova=? AND NOT EXISTS "
+                             "(SELECT 1 FROM aplicacao a WHERE a.caderno_id = caderno.id)", (concurso_id, url_prova))
 
     def tirar_renomeados(self, concurso_id, urls, cargos, recem_lidos):
         """A mesma prova ficou no banco com o nome antigo do cargo (a banca corrigiu a página, ou a troca foi desfeita pelo

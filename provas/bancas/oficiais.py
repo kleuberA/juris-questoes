@@ -124,8 +124,8 @@ class Oficiais(BancaAdapter):
         p = self._prova(doc)
         questoes, alertas, doc.capa = ler_prova(pdf, pasta_saida, p.get("trecho"), p.get("erratas"))
         g = p["gabarito"]["url"].split("#")[0]
-        # um PDF com várias provas (ou com o gabarito junto) tem, é claro, mais texto do que as questões deste caderno
-        reune = bool(p.get("trecho")) or g == p["url"].split("#")[0]
+        # um PDF com várias provas (ou com o gabarito ou a discursiva junto) tem, é claro, mais texto do que as questões deste caderno
+        reune = bool(p.get("trecho") or p.get("com_discursiva")) or g == p["url"].split("#")[0]
         return CadernoLido(questoes, p["n"], doc.data, doc.nivel, alertas, texto_extra=reune)
 
     def gabaritos_do_caderno(self, doc, gabaritos):
@@ -160,6 +160,11 @@ class Fundatec(Oficiais):
 class Ibgp(Oficiais):
     id = "ibgp"
     nome = "IBGP"
+
+
+class Cesgranrio(Oficiais):
+    id = "cesgranrio"
+    nome = "Cesgranrio"
 
 
 class Propria(Oficiais):

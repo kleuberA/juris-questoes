@@ -567,9 +567,94 @@ def _formato(linhas):
     return "multipla" if sum(1 for l in linhas if REGEX_QUESTAO.match(l[4])) >= 3 else "certo_errado"
 
 
+# "GABARITO DEFINITIVO" com a prova inteira (AGSUS 2025, curso): "ITEM 1 / GABARITO: CERTO / A RESPEITO DE..., JULGUE O ITEM A
+# SEGUIR. / texto". O comando vem em maiúsculas e se repete em cada item.
+REGEX_ITEM_ROTULADO = re.compile(r"(?m)^[ \t]*ITEM[ \t]+(\d{1,3})[ \t]*\n\s*GABARITO:[ \t]*(CERTO|ERRADO|ANULADO)\b")
+REGEX_COMANDO_MAIUSCULO = re.compile(r"[A-ZÀ-Ú][^a-zà-ú]*\bJULGUE\b[^a-zà-ú]*?\bITE(?:M|NS)\b[^a-zà-ú.]*\.")
+
+
+def ler_itens_rotulados(texto):
+    """As questões do formato acima, com a resposta; [] se o PDF não é assim ou a numeração não fecha."""
+    marcas = list(REGEX_ITEM_ROTULADO.finditer(texto))
+    if len(marcas) < 5 or [int(m.group(1)) for m in marcas] != list(range(1, len(marcas) + 1)):
+        return []
+    # o cabeçalho das páginas: o que vem depois do último item de cada página começa em "GABARITO DEFINITIVO"
+    questoes = []
+    for m, prox in zip(marcas, [*marcas[1:], None]):
+        corpo = texto[m.end():prox.start() if prox else len(texto)]
+        corpo = re.sub(r"(?m)^\s*GABARITO (?:DEFINITIVO|PRELIMINAR)\s*\n(?:\s*\n)*\s*BLOCO[^\n]*\n\s*Curso:[^\n]*\n\s*\d+\s*$", " ", corpo)
+        corpo = _juntar([l for l in corpo.splitlines() if l.strip()])
+        comando = next(iter(REGEX_COMANDO_MAIUSCULO.finditer(corpo)), None)
+        antes = corpo[:comando.start()].strip() if comando else ""
+        questoes.append({"numero": int(m.group(1)), "enunciado": corpo[comando.end():].strip() if comando else corpo,
+                         "alternativas": dict(OPCOES_CE), "disciplina": None,
+                         "apoio": " ".join(x for x in (antes, comando.group(0).strip() if comando else "") if x) or None,
+                         "resposta": {"CERTO": "C", "ERRADO": "E", "ANULADO": "X"}[m.group(2)]})
+    return questoes
+
+
+# AGSUS 2026: "1  CORRETO | texto" (às vezes com o código do item no banco: "B0702396 - ERRADO | texto") e o comando antes,
+# na margem; o texto do item é recuado, e é o recuo (com o espaço entre blocos) que separa um do outro
+REGEX_ITEM_BARRA = re.compile(r"^\s*(\d{1,3})\s+(?:[A-Z]\d{4,}\s*[-–]\s*)?(?:ALTERADO\s+PARA\s+)?(CORRETO|CERTO|ERRADO)"
+                             r"\s*(?:[-–]\s*(ANULAD[OA])\s*)?\|\s*(.*)$")
+
+
+def ler_itens_com_barra(doc):
+    """As questões do formato acima, com a resposta; [] se o PDF não é assim ou a numeração não fecha."""
+    questoes, comando, recuo, y_item = [], [], None, None
+    for pagina in doc:
+        linhas = []             # a linha visual: o número e o texto dela vêm em blocos diferentes
+        for x, y, t in sorted(((l["bbox"][0], l["bbox"][1], "".join(s["text"] for s in l["spans"]))
+                               for b in pagina.get_text("dict")["blocks"] for l in b.get("lines", [])), key=lambda l: (l[1], l[0])):
+            if not t.strip():
+                continue
+            if linhas and y - linhas[-1][1] < 4:
+                linhas[-1][2].append((x, t))
+            else:
+                linhas.append((x, y, [(x, t)]))
+        y_item = None
+        for _, y, partes in linhas:
+            partes.sort(key=lambda p: p[0])
+            x, t = partes[0][0], " ".join(p[1].strip() for p in partes)
+            m = REGEX_ITEM_BARRA.match(t)
+            if m:
+                recuo, y_item = x + 8, y
+                questoes.append({"numero": int(m.group(1)), "enunciado": [m.group(4)], "alternativas": dict(OPCOES_CE),
+                                 "disciplina": None, "apoio": _juntar(comando) or None,
+                                 "resposta": "X" if m.group(3) else "E" if m.group(2) == "ERRADO" else "C"})
+                comando = []
+            elif recuo is None:
+                # antes do 1º item vêm os títulos; o comando começa depois do último título (em maiúsculas)
+                comando = [] if t.upper() == t or t.startswith(("Curso:", "<<")) else [*comando, t]
+            elif re.fullmatch(r"(?i)\s*(?:gabarito (?:definitivo|preliminar)|\d{1,3}|--.*--)\s*", t):
+                continue                                                # cabeçalho e número da página
+            elif not comando and x >= recuo and (y_item is not None and y - y_item < 18      # linha seguinte do mesmo parágrafo
+                                                 or not re.search(r"[.:;!?”\"]\s*$", questoes[-1]["enunciado"][-1])):
+                questoes[-1]["enunciado"].append(t)
+                y_item = y
+            else:
+                comando.append(t)
+    if len(questoes) < 5 or [q["numero"] for q in questoes] != list(range(questoes[0]["numero"], questoes[0]["numero"] + len(questoes))):
+        return []
+    for q in questoes:
+        q["enunciado"] = _juntar(q["enunciado"])
+    return questoes
+
+
+def _ler_gabarito_embutido(pdf):
+    """Prova publicada já com as respostas, nos dois formatos da AGSUS; [] nas outras."""
+    import pymupdf
+    with pymupdf.open(str(pdf)) as d:
+        return ler_itens_rotulados("\n".join(p.get_text() for p in d)) or (
+            ler_itens_com_barra(d) if any(re.search(r"(?:CORRETO|ERRADO)\s*(?:[-–]\s*ANULAD[OA]\s*)?\|", p.get_text()) for p in d) else [])
+
+
 def ler_caderno_pdf(pdf):
     """(formato, [questões]) do caderno. Cada questão: {'numero', 'enunciado', 'alternativas', 'apoio',
     'disciplina'}. Certo/Errado: alternativas C/E e o comando no apoio. Múltipla escolha: A–E."""
+    embutido = _ler_gabarito_embutido(pdf)
+    if embutido:
+        return "certo_errado", embutido
     linhas = _so_a_objetiva([l for l in _linhas_do_pdf(pdf) if not REGEX_CABECALHO.match(l[4])])
     if any(REGEX_JUSTIFICATIVA.match(l[4]) or REGEX_JUSTIFICATIVAS_ME.match(l[4]) for l in linhas):
         linhas = _so_a_objetiva([l for l in _linhas_do_pdf(pdf, fluxo=True) if not REGEX_CABECALHO.match(l[4])])
@@ -821,6 +906,9 @@ def ler_respostas_pdf(pdf):
     (ler_respostas) o bloco inteiro de 20 se desalinharia. Fica com o que der mais respostas."""
     import pymupdf
     from ..core.pdf import texto_do_pdf
+    embutido = _ler_gabarito_embutido(pdf)
+    if embutido:
+        return {q["numero"]: q["resposta"] for q in embutido}
     with pymupdf.open(str(pdf)) as doc:
         texto_completo = "\n".join(p.get_text() for p in doc)
     # prova com justificativas (dezenas de páginas): comparar dois leitores de texto custa 14 s e aqui não muda nada

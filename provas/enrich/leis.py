@@ -290,9 +290,14 @@ def baixar(norma_id, destino_dir, cliente, refazer=False, log=print):
     meta = destino.with_suffix(".url")
     if destino.exists() and meta.exists() and not refazer:
         conteudo = destino.read_bytes()
-        if conteudo.startswith(b"%PDF") or _confere(norma_id, _texto_html(conteudo)):
+        html = "" if conteudo.startswith(b"%PDF") else _texto_html(conteudo)
+        if html and _confere(norma_id, html) and not _tem_artigos(html) and _links_da_norma(
+                norma_id, html, meta.read_text(encoding="utf-8").strip()):
+            pass                # página-índice guardada por versão antiga: o texto está no endereço que ela aponta
+        elif not html or _confere(norma_id, html):
             return meta.read_text(encoding="utf-8").strip(), destino
-        log(f"  {norma_id}: o texto guardado é de outra norma (ano diferente); procurando o certo")
+        else:
+            log(f"  {norma_id}: o texto guardado é de outra norma (ano diferente); procurando o certo")
     fora, fila, seguidos = None, candidatos(norma_id), 0
     for url in fila:                    # (a página-índice acrescenta endereços à fila enquanto ela é percorrida)
         try:
@@ -589,7 +594,7 @@ def _descartar(con, nid):
 
 
 def _marca_dos_enderecos(nid):
-    return hashlib.sha256("\n".join(["segue o índice", *candidatos(nid)]).encode()).hexdigest()[:16]
+    return hashlib.sha256("\n".join(["segue o índice, troca o guardado", *candidatos(nid)]).encode()).hexdigest()[:16]
 
 
 def _vencidas(alvo, pasta):

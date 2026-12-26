@@ -154,6 +154,67 @@ class TestBuscar(unittest.TestCase):
         self._buscar(banca)
         self.assertEqual(self._buscar(banca), (["a26"], ["a26"]))
 
+    def test_arquivo_da_web_fora_do_ar_espera_um_dia(self):       # cada rodada insistia em endereços que não respondiam
+        banca = Falso({"a26": [prova("A", date(2026, 5, 1))]})
+        self.situacao, self.gabarito = "arquivo", "definitivo"
+        self._buscar(banca)
+        self.assertEqual(self._buscar(banca), ([], ["a26"]))
+        self.db.con.execute("UPDATE coleta_vista SET em = datetime('now', '-25 hours')")
+        self.assertEqual(self._buscar(banca), (["a26"], ["a26"]))
+
+    def test_pagina_antiga_que_da_erro_nao_e_reaberta_toda_vez(self):
+        from unittest import mock
+        import requests
+        from provas import busca
+
+        class ComErro(Falso):
+            def listar_documentos(self, cliente, r):
+                if r.slug == "sumiu":
+                    raise requests.HTTPError("500")
+                return super().listar_documentos(cliente, r)
+        banca = ComErro({"sumiu": [], "a26": [prova("A", date(2026, 5, 1))], "b26": []})
+        self.situacao, self.gabarito = "ok", "definitivo"
+        ano = lambda r: 2015 if r.slug == "sumiu" else 2026
+        with mock.patch.object(busca, "ano_do_concurso", ano), mock.patch.object(busca, "candidato", lambda r, a: True):
+            self.assertIn("sumiu", self._buscar(banca)[1])
+            self.assertNotIn("sumiu", self._buscar(banca)[1])
+
+    def test_resposta_dentro_do_enunciado_pede_releitura(self):
+        from provas.busca import _resposta_no_enunciado
+        from provas.core.models import GabaritoItem, QuestaoLida
+        self.db.upsert_banca("falsa", "Falsa")
+        self.db.upsert_concurso(Concurso("falsa:a26", "falsa", "a26", "A", "u"))
+        for texto, relê in (("A Lei n.º 8.080/1990 trata do SUS e das ações de saúde.", False),
+                            ("B0702396 - ERRADO | O uso de tecnologias digitais dispensa capacitação.", True)):
+            self.db.importar_caderno(Caderno("falsa:a26", "u", "0" * 64, "A"),
+                                     [QuestaoLida(1, texto, {"C": "Certo", "E": "Errado"})], {1: GabaritoItem("E")})
+            self.assertEqual(_resposta_no_enunciado(self.db, "falsa:a26"), relê)
+
+    def test_lista_de_resultados_nao_vira_caderno(self):        # cpnu2: 6 mil páginas de inscritos entre as provas
+        import pymupdf
+        from unittest import mock
+        from provas import pipeline
+        from provas.bancas.base import CadernoLido
+        textos = {"r": "RESULTADO DA PROVA OBJETIVA\nInscrição Nome Nota\n1 Fulano 10", "d": "PROVA DISCURSIVA\nRedija um texto.",
+                  "v": "PROVA OBJETIVA\nEste caderno traz também a prova discursiva."}
+        docs = []
+        for nome, texto in textos.items():
+            with pymupdf.open() as d:
+                d.new_page().insert_text((50, 60), texto)
+                d.save(str(Path(self.tmp.name) / f"{nome}.pdf"))
+            docs.append(prova(nome, date(2026, 5, 1)))
+            docs[-1].url = f"http://x/{nome}.pdf"
+        self.assertEqual([pipeline.outro_documento(Path(self.tmp.name) / f"{n}.pdf") for n in textos],
+                         ["lista de resultados", "prova discursiva", None])
+        self.db.upsert_banca("falsa", "Falsa")
+        self.db.upsert_concurso(Concurso("falsa:a26", "falsa", "a26", "A", "u"))
+        self.db.importar_caderno(Caderno("falsa:a26", "http://x/r.pdf", "0" * 64, "r"), [], {})      # ficou de versão anterior
+        baixar = lambda cliente, doc, *_, **__: (Path(self.tmp.name) / doc.url.rsplit("/", 1)[1], "1" * 64)
+        with mock.patch.object(pipeline, "_baixar", baixar), mock.patch.object(Falso, "ler_caderno", lambda *_: CadernoLido([], None)):
+            pipeline.coletar(Falso({"a26": docs}), "a26", self.db, self.tmp.name, cliente=mock.Mock(), log=lambda *_: None)
+        self.assertEqual([r[0] for r in self.db.con.execute("SELECT url_prova FROM caderno")], ["http://x/v.pdf"])
+        self.assertFalse(faltam_cargos(self.db, "falsa:a26", docs, Politica()))
+
     def test_corrigir_gabarito_repete_ate_limpar_os_avisos_do_errado(self):
         from unittest import mock
         from provas import bancas, pipeline, vinculo

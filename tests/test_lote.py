@@ -17,6 +17,13 @@ class TestLote(unittest.TestCase):
         self.assertEqual(ano_do_concurso(REFS[1]), 2023)
         self.assertIsNone(ano_do_concurso(REFS[4]))
 
+    def test_aviso_de_banca_sem_caderno(self):
+        from provas.lote import ResumoConcurso, imprimir_relatorio
+        for status, detalhe, avisa in (("vazio", "", True), ("pulado", "nada novo na página", False), ("pulado", "já coletado", False)):
+            saida = []
+            imprimir_relatorio([ResumoConcurso("oab", str(i), "x", status, detalhe=detalhe) for i in range(3)], saida.append)
+            self.assertEqual(any("ATENÇÃO" in l for l in saida), avisa, (status, detalhe))
+
     def test_parse_anos(self):
         self.assertEqual(parse_anos("2021-2023"), {2021, 2022, 2023})
         self.assertEqual(parse_anos("2020,2024"), {2020, 2024})

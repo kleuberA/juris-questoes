@@ -58,6 +58,23 @@ class TestLeitor(unittest.TestCase):
                            for l in questoes(4, letras="ABCD")])
         self.assertEqual([len(q.alternativas) for q in qs], [4] * 4)
 
+    def test_alternativas_lado_a_lado(self):                    # CNU 2024
+        em_linha = ["(A) 20 (B) 45 (C) 55 (D) 60 (E) 70"]
+        em_colunas = ["(A) um (D) quatro", "(B) dois (E) cinco", "(C) três"]
+        partida = ["(A) 20 (B) 45 (C) 55", "(D) 60 (E) 70"]
+        for alts in (em_linha, em_colunas, partida):
+            L = questoes(5)
+            L[13:18] = alts                                    # a questão 3
+            qs = ler_questoes(L)
+            self.assertEqual([len(q.alternativas) for q in qs], [5] * 5, alts)
+        self.assertEqual(ler_questoes(L)[2].alternativas["D"], ["60"])
+        L = questoes(5)
+        L[12] += " como dizem (A) e (B) no texto"               # citação no enunciado não abre alternativa
+        self.assertEqual([len(q.alternativas) for q in ler_questoes(L)], [5] * 5)
+
+    def test_hifen_da_quebra_de_linha(self):
+        self.assertEqual(juntar(["transporte interes\xad", "tadual de bem-", "estar"]), "transporte interestadual de bemestar")
+
     def test_lista_numerada_no_enunciado_nao_vira_questao(self):
         L = questoes(5)
         L[13:13] = ["Considere:", "1. primeiro item", "2. segundo item", "3. terceiro item", "4. quarto item"]
@@ -172,7 +189,7 @@ class TestCatalogo(unittest.TestCase):
                 self.assertIn(p["gabarito"]["situacao"], ("definitivo", "preliminar"))
 
     def test_adapter_lista_sem_rede(self):
-        for banca in ("vunesp", "aocp", "fundatec", "ibgp", "propria"):
+        for banca in ("vunesp", "aocp", "fundatec", "ibgp", "cesgranrio", "propria"):
             a = ADAPTERS[banca]()
             for ref in a.listar_concursos(None):
                 docs = a.listar_documentos(None, ref)

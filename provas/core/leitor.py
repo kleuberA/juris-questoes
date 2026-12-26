@@ -35,7 +35,8 @@ REGEX_APOIO = re.compile(
     r"(?i)^\s*(?:texto\s+(?:[ivx]+|\d+)?\s*[-–:.]?\s*$|(?:leia|considere|analise|utilize|observe)\s+(?:atentamente\s+)?[oa]s?\s+(?:seguintes?\s+)?"
     r"(?:textos?|figura|gr[áa]fico|tabela|charge)\b.{0,160}quest|(?:instru[çc][ãa]o|aten[çc][ãa]o)\s*:|(?:o texto|a figura|as quest[õo]es)\b.{0,60}"
     r"(?:quest[õo]es|refere)|para responder [àa]s?\s+quest|read (?:the )?text)")
-REGEX_AGRUPADOR = re.compile(r"(?i)^\s*(?:bloco|grupo(?:\s+tem[áa]tico)?|parte|m[óo]dulo)\s+(?:[ivx]+|\d+)\b\s*[-–:]?\s*(.*)$")
+REGEX_AGRUPADOR = re.compile(r"(?i)^\s*(?:bloco|eixo|grupo(?:\s+tem[áa]tico)?|parte|m[óo]dulo)\s+(?:[ivx]+|\d+)\b\s*[-–:]?\s*(.*)$")
+REGEX_NOME_DO_CADERNO = re.compile(r"(?i)^\s*(?:prova\s+\d+|gabarito\s+\d+)\b|^\s*(?:manh[ãa]|tarde)\b")
 REGEX_NUMERO_LEI = re.compile(
     r"((?:Lei|Leis|Decreto|Decreto-Lei|Complementar|Federal|Estadual|Municipal|Constitucional|Provimento|Resolu[çc][ãa]o|S[úu]mula|Vinculante"
     r"|Provis[óo]ria|Normativa|CNJ|STF|STJ|Conjunta|Portaria|Tema)\s+)n[o0]\s+(?=\d)")
@@ -84,7 +85,8 @@ def _linhas_da_pagina(pagina, topo, base, por_ocr=False):
                for l in b.get("lines", ()) if abs(l["dir"][1]) > 0.1]
     saida, anterior = [], None
     for x0, y0, x1, y1, palavra, bloco, linha, _ in pagina.get_text("words"):
-        palavra = REGEX_CONTROLE.sub("", palavra)
+        partida = palavra.endswith("\xad")       # hífen que só existe na quebra de linha: `juntar` emenda a palavra
+        palavra = REGEX_CONTROLE.sub("", palavra) + ("\xad" if partida else "")
         if not palavra.strip() or y1 <= topo or y0 >= base:
             continue
         if any(r.contains(pymupdf.Point((x0 + x1) / 2, (y0 + y1) / 2)) for r in giradas):
@@ -168,16 +170,26 @@ def linhas_do_pdf(doc):
         alturas = [(i[1] + 2, i[3] - 2) for i in atravessam]
         lado = [i for i in itens if not (i[0] < meio - 15 and i[2] > meio + 15)]
         junto = [i for i in lado if any(y0 < (i[1] + i[3]) / 2 < y1 for y0, y1 in alturas)]
+        for i in lado:          # "(A) 5 km   (B) 6 km   (C) 7 km   (D) 8 km" de ponta a ponta é uma linha, não duas colunas
+            fila = sorted(o for o in lado if abs((o[1] + o[3]) - (i[1] + i[3])) < 4)
+            marcas = "".join(REGEX_MARCA.findall(" ".join(o[4].strip() for o in fila)))
+            if len(marcas) >= 4 and "ABCDE".startswith(marcas) and i not in junto:
+                junto.append(i)
         atravessam += junto
         esquerda = [i for i in lado if i not in junto and i[0] + i[2] < W]
         direita = [i for i in lado if i not in junto and i[0] + i[2] >= W]
         # coluna de verdade tem linhas cheias; a tabela do gabarito tem só células estreitas
-        cheias = [sum(1 for i in c if i[2] - i[0] > 0.25 * W) for c in (esquerda, direita)]
-        if min(cheias) >= 5 and len(atravessam) < 0.25 * len(itens):
-            cortes = sorted(i[1] for i in atravessam)
+        cortes = sorted(i[1] for i in atravessam)
 
-            def faixa(i, cortes=cortes):
-                return sum(1 for y in cortes if y <= i[1] + 1)
+        def faixa(i, cortes=cortes):
+            return sum(1 for y in cortes if y <= i[1] + 1)
+
+        def em_colunas(esq, dir_, W=W):
+            return min(sum(1 for i in c if i[2] - i[0] > 0.25 * W) for c in (esq, dir_)) >= 5
+        # meia página larga e meia em duas colunas: basta uma faixa ser claramente de duas colunas
+        if em_colunas(esquerda, direita) and (len(atravessam) < 0.25 * len(itens) or any(
+                em_colunas([i for i in esquerda if faixa(i) == f], [i for i in direita if faixa(i) == f])
+                for f in range(len(cortes) + 1))):
             for f in range(len(cortes) + 1):
                 for grupo in ([i for i in atravessam if faixa(i) == f], [i for i in esquerda if faixa(i) == f],
                               [i for i in direita if faixa(i) == f]):
@@ -195,6 +207,9 @@ def juntar(linhas):
         l = " ".join(bruta.split())
         if not l:
             continue
+        if saida.endswith("\xad"):
+            saida = saida[:-1] + l
+            continue
         if saida.endswith("-") and re.match(r"-[^\W\d_]", l):        # "tornam-" / "-se": o hífen é repetido na quebra
             saida += l[1:]
             continue
@@ -206,7 +221,7 @@ def juntar(linhas):
             saida = saida + l if composta or _frequencia(inteira) == 0 else saida[:-1] + l
         else:
             saida = f"{saida} {l}" if saida else l
-    return REGEX_NUMERO_LEI.sub(r"\1nº ", saida)
+    return REGEX_NUMERO_LEI.sub(r"\1nº ", saida.replace("\xad", ""))
 
 
 def _so_maiusculas(linha):
@@ -228,10 +243,39 @@ def _nome_da_materia(titulos):
     for t in titulos:
         m = REGEX_AGRUPADOR.match(t)
         t = m.group(1) if m else t
-        if t.strip():
+        if t.strip() and not REGEX_NOME_DO_CADERNO.match(t):
             nomes.append(" ".join(t.split()))
     nome = " ".join(nomes)
     return nome if 4 <= len(nome) <= 110 else None
+
+
+REGEX_MARCA = re.compile(r"(?:^|(?<=\s))\(([A-E])\)(?=\s)")
+
+
+def _abrir_alternativas(linhas):
+    """Alternativas curtas lado a lado, uma por linha: "(A) 20 (B) 45 (C) 55" ou, em duas colunas, "(A) x (D) y" /
+    "(B) z (E) w" / "(C) v". Só quando o resto da questão confirma: a próxima linha de alternativa continua de onde
+    esta parou (senão "(B)" é citação dentro do texto)."""
+    marcas = [[m.group(1) for m in REGEX_MARCA.finditer(l)] if l.startswith("(") else [] for l in linhas]
+    saida, i = [], 0
+    while i < len(linhas):
+        letras = marcas[i]
+        if letras == ["A", "D"] and marcas[i + 1:i + 3] == [["B", "E"], ["C"]]:
+            colunas = [REGEX_MARCA.split(l)[1:] for l in linhas[i:i + 3]]
+            partes = {letra: texto for c in colunas for letra, texto in zip(c[::2], c[1::2])}
+            saida += [f"({letra}) {partes[letra].strip()}" for letra in "ABCDE"]
+            i += 3
+            continue
+        if len(letras) > 1 and "".join(letras) in "ABCDE":
+            seguinte = next((m[0] for m in marcas[i + 1:i + 12] if m), None)
+            if letras[-1] == "E" or seguinte == "ABCDE"["ABCDE".index(letras[-1]) + 1]:
+                partes = REGEX_MARCA.split(linhas[i])[1:]
+                saida += [f"({letra}) {texto.strip()}" for letra, texto in zip(partes[::2], partes[1::2])]
+                i += 1
+                continue
+        saida.append(linhas[i])
+        i += 1
+    return saida
 
 
 def _segmentar(linhas, rx_num, rx_alt, primeiro=1, relaxadas=frozenset()):
@@ -294,6 +338,14 @@ def _separar_sobras(q):
     linhas = q.alternativas[ultima]
     fim = next((k for k, l in enumerate(linhas) if k and REGEX_FIM.match(l)), len(linhas))
     linhas = linhas[:fim]
+    # "EIXO 5" sozinho na linha: o que vem abaixo é da próxima questão, mesmo sem "Leia o texto"
+    secao = next((k for k, l in enumerate(linhas) if k and (m := REGEX_AGRUPADOR.match(l)) and not m.group(1).strip()), None)
+    if secao is not None:
+        resto = [l for l in linhas[secao + 1:] if l.strip()]
+        n = next((k for k, l in enumerate(resto) if not _titulo(l)), len(resto))
+        q.alternativas[ultima] = linhas[:secao]
+        titulos, _ = _separar_sobras(q)
+        return [*titulos, linhas[secao], *resto[:n]], resto[n:]
     corte = next((k for k, l in enumerate(linhas) if k and REGEX_APOIO.match(l)), None)
     apoio = [] if corte is None else linhas[corte:]
     linhas = linhas if corte is None else linhas[:corte]
@@ -358,7 +410,7 @@ def _apoio_da_questao(q, textos):
         elif ate:
             vale = de <= q.numero <= ate
         else:
-            vale = q.numero == de or (t == textos[-1][0] and re.search(r"(?i)\btexto\b", corpo) is not None)
+            vale = q.numero == de or (t == textos[-1][0] and re.search(r"(?i)\btext[oe]?\b", corpo) is not None)
         if vale:
             usados.append(t)
     return "\n\n".join(usados[-2:]) or None
@@ -366,6 +418,7 @@ def _apoio_da_questao(q, textos):
 
 def ler_questoes(linhas, primeiro=1):
     """[Lida] do caderno, no estilo de numeração que rende mais questões completas."""
+    linhas = _abrir_alternativas(linhas)
     melhor, nota_melhor = ([], 0), (-1, 0)
     for rx_num in ESTILOS_NUMERO.values():
         for rx_alt in ESTILOS_ALTERNATIVA.values():

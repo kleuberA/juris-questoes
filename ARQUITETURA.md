@@ -1378,3 +1378,32 @@ O log dizia quanto faltava, não onde nem por quê. `diagnostico.py` (comando `d
 comparação com a rodada anterior (`rodada_historico`), tempo de cada parte, cadernos com falha e em revisão por causa, respostas sem selo por
 motivo e concurso, o motivo de cada questão de Direito estar sem artigo, disciplinas e leis com mais falta, acerto medido de cada método e os
 erros do reordenador na validação cruzada (`reranker._erros`), com exemplos. Só lê o banco: gerar não faz a rodada seguinte refazer as contas.
+
+## 42. O que o primeiro diagnóstico mostrou, e o CNU 2024 (2026-12-26)
+
+**Provas da FGV lidas pela metade.** Três causas: o número que abre a coluna, colado no cabeçalho, era cortado junto (PM-CE 2021: 4 de 80
+questões; SEFAZ-ES: 3 de 60; oficiais da PM-RJ 2021: 3 de 70); o código interno impresso no lugar do número ("NMCB109-00_08": ALEP 2024, CM
+Fortaleza, CBMERJ 2023) parava a numeração, e agora vale o número que falta quando a conta fecha; e "Questão 28 –" com o texto na linha de
+baixo (IBGE 2021). Em 412 cadernos de tipo 1 só cinco mudaram, todos para melhor (26.979 -> 27.258 questões).
+
+**AGSUS (Cebraspe).** O único arquivo é a prova com a resposta impressa em cada item, em dois formatos. No de 2026 o leitor guardava
+"CORRETO | texto do item": o enunciado entregava a resposta. Quem tem esses cadernos no banco os relê sozinho (`busca._resposta_no_enunciado`).
+Conferidos 49 arquivos, 20 itens em cada; nos outros 83 arquivos da Cebraspe comparados, nada mudou.
+
+**Gabarito por sexo** (`fgv._sem_sexo_no_titulo`). "Soldado - Masculino" era recusado porque a capa não fala em sexo, e a PM-RJ 2024 era
+relida em toda rodada. Vale quando as respostas são as mesmas e nem a capa nem a página citam o sexo.
+
+**O que não é prova objetiva** (`pipeline.outro_documento`). Lista de resultados e caderno só discursivo não viram caderno vazio.
+
+**Trabalho repetido.** Arquivo da web que não respondeu espera 24 h; página antiga da Cebraspe com erro 500 sai dos erros e volta a ser olhada em
+30 dias; o aviso "nenhum caderno coletado" não aparece quando não havia nada novo. `VERSAO_LEITURA` 3 faz os cadernos com defeito serem relidos
+uma vez.
+
+**Leis de 2003.** A página-índice do Planalto guardada por versão antiga ficava no lugar do texto. Agora é trocada (10.639, 10.711, 10.778, 10.792).
+
+**CNU 2024 (Cesgranrio)** no catálogo de sites oficiais: 10 cadernos do gabarito 1, 430 questões. O leitor genérico passou a ler página meio
+larga meio em colunas, alternativas lado a lado e palavra partida por hífen invisível. A segunda leitura (`gabarito_posicional`) aprendeu
+o gabarito por eixo: 420 respostas confirmadas, 8 anuladas, 2 a conferir. Noutros 298 cadernos, nenhum selo mudou.
+
+**Outras bancas grandes.** O site da FCC proíbe coleta no robots.txt; TRF3, TRF5 e TRT1 recusam acesso automático. Nada disso é contornado: essas
+provas entram por `importar-pdf`.

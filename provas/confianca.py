@@ -32,7 +32,7 @@ from .core import gabarito_posicional
 from .core.paralelo import mapear
 
 VERSAO = "3"
-VERSAO_LEITURA = "b"      # muda quando a leitura melhora: só relê os cadernos em que algo ficou sem prova
+VERSAO_LEITURA = "c"      # muda quando a leitura melhora: só relê os cadernos em que algo ficou sem prova
 LOTE = 240
 SELOS = ("confirmada", "preliminar", "conferir", "anulada", "sem_gabarito")
 ROTULOS = {"confirmada": "Confirmada", "preliminar": "Gabarito preliminar", "conferir": "A conferir",
@@ -76,7 +76,7 @@ def _so_letras(t):
 
 
 RE_NUMERO = re.compile(r"0*(\d{1,3})[.)ºª:]?")
-RE_RESPOSTA_IMPRESSA = re.compile(r"[A-Z]\d{5,}|CORRETO|ERRADO|ANULADO|[-–|]")
+RE_RESPOSTA_IMPRESSA = re.compile(r"[A-Z]\d{5,}|CORRETO|ERRADO|ANULADO|ALTERADO|PARA|[-–|]")
 RE_ROTULO = re.compile(r"^\(?([A-Ea-e])[).:]?$|^\(([A-Ea-e])\)|^([A-E])\)")
 
 
@@ -117,6 +117,10 @@ def conferir_prova(pdf, questoes):
                 while k and RE_RESPOSTA_IMPRESSA.fullmatch(palavras[k - 1]):    # "9 B0702934 - CORRETO | Para fins..."
                     k -= 1
                 perto = {int(z.group(1)) for t in palavras[max(0, k - 3):k] if (z := RE_NUMERO.fullmatch(t))}
+                if not perto:       # "ITEM 4 GABARITO: CERTO <caso> <COMANDO> <enunciado>": o rótulo mais próximo para trás
+                    i = next((i for i in range(k - 1, max(k - 600, 1), -1) if palavras[i] == "GABARITO:" and palavras[i - 2] == "ITEM"), 0)
+                    if i and (z := RE_NUMERO.fullmatch(palavras[i - 1])):
+                        perto = {int(z.group(1))}
                 numeros |= perto
                 if numero in perto:
                     ondes.append(j)

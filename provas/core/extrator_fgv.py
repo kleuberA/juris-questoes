@@ -44,7 +44,10 @@ def salvar_imagens(doc, figuras, nomes, pasta_imagens):
         if pix.n - pix.alpha >= 4:
             pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
         pasta_imagens.mkdir(parents=True, exist_ok=True)
-        pix.save(str(pasta_imagens / nome))
+        try:
+            pix.save(str(pasta_imagens / nome))
+        except Exception:       # espaço de cor de gráfica (separação, DeviceN): o PNG só aceita cinza e RGB
+            pymupdf.Pixmap(pymupdf.csRGB, pix).save(str(pasta_imagens / nome))
 
 
 def _blocos_da_pagina(pagina):
@@ -72,6 +75,14 @@ def _blocos_da_pagina(pagina):
     return [tuple(b) for b in blocos]
 
 
+def _numero_no_topo(blocos, ordem):
+    """O número da questão que abre a coluna, colado no cabeçalho ("5" na PM-CE 2021): sozinho no bloco e com o enunciado
+    logo abaixo, no mesmo alinhamento. O número da página não tem texto embaixo."""
+    x0, _, _, y1, texto, *_ = blocos[ordem]
+    return re.fullmatch(r"\s*\d{1,3}\s*", texto) is not None and any(
+        b[6] == 0 and abs(b[0] - x0) < 3 and 0 <= b[1] - y1 < 15 and len(b[4].strip()) > 20 for b in blocos)
+
+
 def fluxo_de_linhas(doc):
     """(linhas, figuras): linhas na ordem de leitura (colunas esquerda→direita), com
     [[IMG:x]] onde cada figura aparece; figuras = {nome: xref}, ainda não gravadas."""
@@ -90,7 +101,7 @@ def fluxo_de_linhas(doc):
                 if ant[4].strip().isdigit() and 0 <= y0 - ant[1] < 30:
                     com_enunciado_largo.add(ordem - 1)
         for ordem, (x0, y0, x1, y1, texto, _, tipo) in enumerate(blocos):
-            if tipo == 1 or y1 <= TOPO_CABECALHO or y0 >= BASE_RODAPE:
+            if tipo == 1 or y0 >= BASE_RODAPE or y1 <= TOPO_CABECALHO and not _numero_no_topo(blocos, ordem):
                 continue
             itens.append((0 if ordem in com_enunciado_largo else _coluna(x0, x1, W), y0, ordem, "t", texto))
             if (x1 - x0) > 0.6 * W:
@@ -568,7 +579,7 @@ def _fim_da_ultima(linhas, ini):
     return len(linhas)
 
 
-REGEX_QUESTAO_INLINE = re.compile(r"^\s*Quest[ãa]o\s+(\d{1,3})\s*[–—-]\s*(\S.*)$")
+REGEX_QUESTAO_INLINE = re.compile(r"^\s*Quest[ãa]o\s+(\d{1,3})\s*[–—-]\s*(.*)$")
 REGEX_NUMERO_COLADO = re.compile(r"^\s*(\d{1,3})\s+([A-ZÁÀÂÃÉÊÍÓÔÕÚÇ“\"(].{15,})$")
 
 
@@ -595,27 +606,50 @@ def _repor_parenteses(linhas):
     return saida
 
 
+# código interno da questão impresso no lugar do número ("NMCB109-00_08": CBMERJ 2023, ALEP 2024, CM Fortaleza)
+REGEX_CODIGO_INTERNO = re.compile(r"^\s*(?:Q?uest[ãa]o\s+)?[A-Z][A-Z0-9]{4,}-\d{1,2}_\d{1,2}\s*$")
+
+
+def _numero_sob_o_codigo(linhas, i, ultimo, inicio):
+    """O número que o código interno da linha i cobriu, ou None. Só quando a conta fecha: a questão `ultimo` já acabou
+    (alternativa D ou E lida desde `inicio`), há alternativas adiante e o próximo número impresso pula exatamente um (ou não há próximo)."""
+    if ultimo is None or not REGEX_CODIGO_INTERNO.match(linhas[i]) or not _tem_alternativa_adiante(linhas, i, ultimo + 1):
+        return None
+    if not any((m := REGEX_ALTERNATIVA.match(l)) and m.group(1) in "DE" for l in linhas[inicio:i]):
+        return None
+    adiante = [int(m.group(1)) - ultimo for j in range(i + 1, len(linhas)) if (m := REGEX_NUMERO.match(linhas[j]))
+               and 0 < int(m.group(1)) - ultimo <= 10 and _parece_inicio(linhas, j) and _tem_alternativa_adiante(linhas, j, int(m.group(1)))]
+    proximo = next((n for n in adiante if n in (1, 2)), None)
+    return ultimo + 1 if proximo == 2 or not adiante else None
+
+
 def _desgrudar_numeros(linhas):
     """Separa o número da questão do começo do enunciado quando vêm na mesma linha, em dois formatos:
     'Questão 17 – Assinale a opção...' (sempre) e '40 A Norma Regulamentadora...' (só se for o número que
     vem a seguir na sequência e houver alternativa adiante: 'ano 2 de maio' ou uma data no enunciado não vira
     questão). Devolve a lista de linhas com o número sozinho numa linha."""
-    saida, ultimo = [], None
+    saida, ultimo, inicio = [], None, 0
     for i, linha in enumerate(linhas):
+        n = _numero_sob_o_codigo(linhas, i, ultimo, inicio)
+        if n:
+            saida.append(str(n))
+            ultimo, inicio = n, i
+            continue
         m = REGEX_QUESTAO_INLINE.match(linha)
         if m and _tem_alternativa_adiante(linhas, i, int(m.group(1))):
-            saida += [m.group(1), m.group(2)]
-            ultimo = int(m.group(1))
+            saida += [m.group(1), m.group(2)] if m.group(2).strip() else [m.group(1)]
+            ultimo, inicio = int(m.group(1)), i
             continue
         m = REGEX_NUMERO.match(linha)
         if m and _tem_alternativa_adiante(linhas, i, int(m.group(1))):
-            ultimo = int(m.group(1)) if ultimo is None or int(m.group(1)) == ultimo + 1 else ultimo
+            if ultimo is None or int(m.group(1)) == ultimo + 1:
+                ultimo, inicio = int(m.group(1)), i
         else:
             m = REGEX_NUMERO_COLADO.match(linha)
             if (m and ultimo is not None and int(m.group(1)) == ultimo + 1      # só depois de uma questão reconhecida (a capa tem "1 (uma) hora…")
                     and not REGEX_ALTERNATIVA.match(linha) and _tem_alternativa_adiante(linhas, i, int(m.group(1)))):
                 saida += [m.group(1), m.group(2)]
-                ultimo = int(m.group(1))
+                ultimo, inicio = int(m.group(1)), i
                 continue
         saida.append(linha)
     return saida
