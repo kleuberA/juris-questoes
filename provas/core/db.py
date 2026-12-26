@@ -669,6 +669,33 @@ class Banco:
                 self.con.execute("DELETE FROM aplicacao WHERE caderno_id=?", (cid,))
                 self.con.execute("DELETE FROM caderno WHERE id=?", (cid,))
 
+    def tirar_fragmentos(self):
+        """Sai o caderno que uma leitura antiga deixou pela metade quando outro tipo da mesma prova está inteiro: numa coleta
+        o tipo 2 rendeu 5 questões, na seguinte o tipo 1 rendeu as 50, e as 5 continuavam no banco (Paulínia 2021). O que
+        você corrigiu ou conferiu fica. Devolve quantos."""
+        linhas = self.con.execute(
+            """SELECT k.id, k.concurso_id, k.cargo_id, k.fase, k.n_questoes_esperado,
+                      (SELECT COUNT(*) FROM aplicacao a WHERE a.caderno_id = k.id) AS lidas FROM caderno k""").fetchall()
+        inteiros = defaultdict(int)
+        for k in linhas:
+            if k["lidas"] and k["lidas"] >= (k["n_questoes_esperado"] or k["lidas"]):
+                chave = (k["concurso_id"], k["cargo_id"], k["fase"])
+                inteiros[chave] = max(inteiros[chave], k["lidas"])
+        pedacos = [k for k in linhas if 2 * k["lidas"] < inteiros[(k["concurso_id"], k["cargo_id"], k["fase"])]
+                   and not self.con.execute(
+                       """SELECT 1 FROM aplicacao a WHERE a.caderno_id = ? AND (
+                          EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = a.questao_id)
+                          OR EXISTS (SELECT 1 FROM conferencia c WHERE c.questao_id = a.questao_id))""", (k["id"],)).fetchone()]
+        with self.con:
+            for k in pedacos:
+                self.con.execute("DELETE FROM aplicacao WHERE caderno_id=?", (k["id"],))
+                self.con.execute("DELETE FROM caderno WHERE id=?", (k["id"],))
+        if pedacos:
+            self.limpar_orfas()
+            for cid in {k["concurso_id"] for k in pedacos}:
+                self.verificar_cruzado(cid)
+        return len(pedacos)
+
     def limpar_orfas(self):
         """Apaga questão que nenhum caderno usa mais (leitura antiga que uma recoleta substituiu).
         Fica a que você removeu ou corrigiu à mão: a decisão é sua e não pode sumir. Devolve quantas."""

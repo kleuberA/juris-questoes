@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -55,12 +56,19 @@ def _baixar(cliente, doc, pasta):
 
 
 ROTULO_APLICACAO = {"reaplicacao": "Reaplicação"}
+DIAS_ANTES = 20
+ROTULO_COMUM = (None, "reaplicacao")    # as demais (bancas/fgv.separar_aplicacoes) nunca trocam gabarito entre si
 
 
 def gabaritos_da_aplicacao(gabaritos, doc):
-    """Gabaritos da mesma aplicação da prova (prova e reaplicação têm respostas diferentes)."""
+    """Gabaritos da mesma aplicação da prova (prova e reaplicação têm respostas diferentes). O publicado semanas antes do
+    caderno é de outra prova (SEFAZ-AM: a de 2024 recebia respostas do gabarito de 2022)."""
+    if doc.data:
+        gabaritos = [g for g in gabaritos if not g.data or g.data >= doc.data - timedelta(days=DIAS_ANTES)] or gabaritos
     mesmos = [g for g in gabaritos if g.aplicacao == doc.aplicacao]
-    return mesmos or gabaritos
+    if mesmos or doc.aplicacao not in ROTULO_COMUM:
+        return mesmos       # aplicação separada pela data: sem gabarito próprio é melhor que com o de outra prova
+    return [g for g in gabaritos if g.aplicacao in ROTULO_COMUM]
 
 
 LIMIAR_COBERTURA = 0.60     # abaixo disso a leitura do PDF perdeu texto (ver core/pdf.cobertura)

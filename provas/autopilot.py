@@ -64,6 +64,8 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
                             conexoes=conexoes, processos=processos)
     db.con.commit()
     imprimir_relatorio(resumos)
+    if pedacos := db.tirar_fragmentos():
+        print(f"cadernos pela metade retirados (outro tipo da mesma prova está inteiro no banco): {pedacos}")
 
     etapa("2. o gabarito é do cargo certo?")
     novas, problemas, pior, partes = 0, [], False, []
