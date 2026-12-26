@@ -21,6 +21,7 @@ import re
 import unicodedata
 from collections import Counter
 from datetime import datetime
+from urllib.parse import unquote
 
 from ..core.http import Cliente
 from ..core.models import GabaritoItem, QuestaoLida, VinculoGabarito
@@ -274,6 +275,31 @@ def _conferir_pelo_codigo(provas, gabs, cargos):
         g.donos = {(p.cargo, p.capa) for p in provas if any(x is g for x in pares[id(p)])}
 
 
+def _nome_do_caderno(url):
+    """"GAB_DEFINITIVO_012_TCDF_AUDITOR_CG1_01.PDF" e "012_TCDF_AUDITOR_CG1_01_COM_JUSTIFICATIVA.PDF" -> "012_TCDF_AUDITOR_CG1_01"."""
+    nome = re.sub(r"[\s_]+", "_", _norm(unquote(url.rsplit("/", 1)[-1]))).removesuffix(".PDF")
+    nome = re.sub(r"_COM_?JUSTIFICATIVAS?.*$|_ATT$|_OK$", "", re.sub(r"^GAB_(?:DEFINITIVO|PRELIMINAR)_", "", nome))
+    nome = re.sub(r"^MATRIZ_", "", nome)
+    return nome if re.match(r"\d{3}_[A-Z]", nome) and re.search(r"_(?:[A-Z]{2}\d|\d{3})(?:_\d{2})?$", nome) else None
+
+
+def _definitivo_pelo_arquivo(provas, gabs):
+    """O definitivo saiu com outro título ("PROVA OBJETIVA (P2) – ESPECIALIDADE 1" x "... (P2) - CONHECIMENTOS ESPECÍFICOS –
+    ESPECIALIDADE 1", TC-DF, PC-DF e CAESB 2024) e a prova ficava só com o preliminar. O nome do arquivo é o mesmo, com o número do
+    evento, o órgão e o código do caderno: liga quando ele é único dos dois lados e o definitivo não tem dono."""
+    com = {d for g in gabs if g.tipo_doc == "gabarito_def" for d in g.donos}
+    por_nome = {}
+    for g in gabs:
+        if g.tipo_doc == "gabarito_def" and (nome := _nome_do_caderno(g.url)):
+            por_nome.setdefault(nome, []).append(g)
+    nomes = Counter(_nome_do_caderno(p.url) for p in provas)
+    for p in provas:
+        nome = _nome_do_caderno(p.url)
+        achados = por_nome.get(nome, ())
+        if nome and nomes[nome] == 1 and len(achados) == 1 and not achados[0].donos and (p.cargo, p.capa) not in com:
+            _dono(achados[0], p)
+
+
 POR_NIVEL = re.compile(r"^CONHECIMENTOS (BASICOS|GERAIS|COMPLEMENTARES)(?: PARA (?:TODOS )?OS?)?(?: -)? CARGOS? DE NIVEL (SUPERIOR|MEDIO)$")
 
 
@@ -408,6 +434,7 @@ def documentos_do_evento(evento):
     _partes_do_cargo_sem_numero(provas, gabs)
     _parte_comum(provas, gabs)
     _parte_por_nivel(provas, gabs)
+    _definitivo_pelo_arquivo(provas, gabs)
     com_gabarito = {d for g in gabs for d in getattr(g, "donos", ())}
     for p in provas:
         # "..._COM_JUSTIFICATIVA.PDF" sem gabarito nenhum na página (PG-DF 2019): a resposta está impressa em cada questão. Entra
@@ -1004,7 +1031,7 @@ def gabarito_de_respostas(resp):
 class Cebraspe(BancaAdapter):
     id = "cebraspe"
     nome = "Cebraspe"
-    versao_leitura = 1      # 1: gabarito comum publicado por nível (DEPEN 2020)
+    versao_leitura = 1      # 1: gabarito comum publicado por nível (DEPEN 2020), definitivo com outro título (TC-DF 2024)
 
     def __init__(self):
         super().__init__()

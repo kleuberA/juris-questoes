@@ -589,5 +589,153 @@
     "data": "2024-08-18"
    }
   ]
+ },
+ {
+  "banca": "ibfc",
+  "slug": "tjmg-servidores-2022",
+  "nome": "TJMG - Concurso para servidores - Edital 1/2022",
+  "ano": 2022,
+  "orgao": "TJMG",
+  "esfera": "estadual",
+  "pagina": "https://www.tjmg.jus.br/portal-tjmg/transparencia/concursos/cadernos-de-prova.htm",
+  "provas": [
+   {
+    "url": "https://www.tjmg.jus.br/data/files/1C/F2/6F/6F/638E481049B47D48EC08CCA8/IBFC_01%20assist%20tec%20cont%20fin%20_1_.pdf",
+    "cargo": "Oficial Judiciário - Assistente Técnico de Controle Financeiro",
+    "n": 60,
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.tjmg.jus.br/data/files/84/C3/6A/1F/54D968100D5759680D28CCA8/Anexo%20Gabarito.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "IBFC_01"
+     ],
+     "anuladas": [
+      24
+     ]
+    },
+    "data": "2022-12-04"
+   },
+   {
+    "url": "https://www.tjmg.jus.br/data/files/FD/F2/40/7F/638E481049B47D48EC08CCA8/IBFC_02%20of.%20just..pdf",
+    "cargo": "Oficial Judiciário - Oficial de Justiça",
+    "n": 60,
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.tjmg.jus.br/data/files/84/C3/6A/1F/54D968100D5759680D28CCA8/Anexo%20Gabarito.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "IBFC_02"
+     ],
+     "anuladas": [
+      24
+     ]
+    },
+    "data": "2022-12-04"
+   },
+   {
+    "url": "https://www.tjmg.jus.br/data/files/00/03/11/7F/638E481049B47D48EC08CCA8/IBFC_03%20adm.pdf",
+    "cargo": "Analista Judiciário - Administrador",
+    "n": 60,
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.tjmg.jus.br/data/files/84/C3/6A/1F/54D968100D5759680D28CCA8/Anexo%20Gabarito.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "IBFC_03"
+     ],
+     "anuladas": [
+      23
+     ]
+    },
+    "data": "2022-12-04"
+   },
+   {
+    "url": "https://www.tjmg.jus.br/data/files/41/93/7D/7D/F38E481049B47D48EC08CCA8/IBFC_14%20anal%20jud.pdf",
+    "cargo": "Analista Judiciário - Analista Judiciário",
+    "n": 60,
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.tjmg.jus.br/data/files/84/C3/6A/1F/54D968100D5759680D28CCA8/Anexo%20Gabarito.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "IBFC_14"
+     ],
+     "anuladas": []
+    },
+    "data": "2022-12-04"
+   }
+  ]
+ },
+ {
+  "banca": "consulplan",
+  "slug": "tjac-cartorios-2023",
+  "nome": "TJAC - Outorga de Delegações de Notas e de Registro - 2023",
+  "ano": 2023,
+  "orgao": "TJAC",
+  "esfera": "estadual",
+  "pagina": "https://concursos-serventias.cloud.cnj.jus.br/concurso/concurso-publico-de-provas-e-titulos-para-a-outorga-de-delegacoes-de-notas-e-de-registro-do-estado-do-acre/Mzk=/",
+  "provas": [
+   {
+    "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/concurso-publico-de-provas-e-titulos-para-a-outorga-de-delegacoes-de-notas-e-de-registro-do-estado-do-acre/Mzk=/MTIyMA==",
+    "cargo": "Notário e Registrador - Provimento",
+    "n": 100,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/concurso-publico-de-provas-e-titulos-para-a-outorga-de-delegacoes-de-notas-e-de-registro-do-estado-do-acre/Mzk=/MTIxNQ==",
+     "situacao": "preliminar",
+     "apos": [
+      "TIPO 1"
+     ],
+     "sem_resposta": [
+      6,
+      60,
+      63
+     ]
+    },
+    "data": "2023-11-19"
+   },
+   {
+    "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/concurso-publico-de-provas-e-titulos-para-a-outorga-de-delegacoes-de-notas-e-de-registro-do-estado-do-acre/Mzk=/MTIxNg==",
+    "cargo": "Notário e Registrador - Remoção",
+    "n": 100,
+    "tipo": "1",
+    "gabarito": {
+     "url": "https://concursos-serventias.cloud.cnj.jus.br/concurso/concurso-publico-de-provas-e-titulos-para-a-outorga-de-delegacoes-de-notas-e-de-registro-do-estado-do-acre/Mzk=/MTIxNA==",
+     "situacao": "preliminar",
+     "apos": [
+      "TIPO 1"
+     ],
+     "sem_resposta": [
+      69
+     ]
+    },
+    "data": "2023-11-19"
+   }
+  ]
+ },
+ {
+  "banca": "fapec",
+  "slug": "mpms-promotor-2026",
+  "nome": "MPMS - XXXI Concurso para Promotor de Justiça Substituto",
+  "ano": 2026,
+  "orgao": "MPMS",
+  "esfera": "estadual",
+  "pagina": "https://www.mpms.mp.br/concursos/49",
+  "provas": [
+   {
+    "url": "https://www.mpms.mp.br/concursos/49/andamentos/4481",
+    "cargo": "Promotor de Justiça Substituto",
+    "n": 100,
+    "gabarito": {
+     "url": "https://www.mpms.mp.br/concursos/49/andamentos/4534",
+     "situacao": "definitivo",
+     "apos": [
+      "ANEXO ÚNICO DO EDITAL"
+     ]
+    },
+    "data": "2026-05-17"
+   }
+  ]
  }
 ]

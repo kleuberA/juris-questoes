@@ -1412,10 +1412,10 @@ o gabarito por eixo: 420 respostas confirmadas, 8 anuladas, 2 a conferir. Noutro
 |---|---|
 | FCC | robots.txt proíbe coleta |
 | Vunesp, AOCP, Fundatec | não permitem coleta automática no site; o que há delas no catálogo vem de site de órgão |
-| IBFC | caderno público, gabarito pós-recurso só com login |
+| IBFC | caderno público, gabarito pós-recurso só com login; o TJMG publica os dois (2022, no catálogo) |
 | Avalia | caderno na área do candidato, com inscrição e senha |
 | Selecon (e quem publica no selecao.net.br) | robots.txt do servidor dos arquivos proíbe tudo |
-| Cesgranrio, Consulplan, Quadrix, IDECAN | o site recusa acesso automático (403); da Cesgranrio há o CNU 2024, publicado pelo governo |
+| Cesgranrio, Consulplan, Quadrix, IDECAN | o site recusa acesso automático (403); da Cesgranrio há o CNU 2024, publicado pelo governo, e da Consulplan os cartórios do Acre, publicados no CNJ |
 | IADES | robots.txt proíbe os robôs de IA, então não foi testado daqui |
 | Fundep | página de concursos realizados fora do ar; os arquivos novos estão no selecao.net.br, que proíbe tudo |
 | IBADE | site aberto, mas só 4 dos 96 concursos têm o caderno publicado: não compensa um leitor próprio |
@@ -1446,3 +1446,20 @@ pares prova x gabarito, 950 ficaram iguais, 10 ganharam respostas e nenhum perde
 (`_parte_por_nivel`) só vale quando a função do cargo separa os níveis sem dúvida.
 
 **Sem solução nos arquivos publicados:** ApexBrasil 2021 (gabarito é imagem) e DPE-RS 2021 (a página não tem o gabarito em texto).
+
+**Definitivo pelo nome do arquivo (Cebraspe).** Em 59 cadernos (TC-DF, PC-DF, CAESB 2024 e um da POLITEC-RO) o definitivo saiu com outro título e a
+prova ficava com o preliminar. `_definitivo_pelo_arquivo` liga pelo código do arquivo, quando é único dos dois lados. Comparados 347 concursos, só
+esses e o DEPEN mudaram.
+
+**Bancas novas por sites oficiais dos órgãos** (o site da banca não é acessado):
+- **IBFC**, TJMG servidores 2022: 4 cadernos com Direito (01, 02, 03 e 14), gabarito pós-recurso e as anulações de 12/06/2023 (`anuladas`). As
+  "Noções de Direito" dos outros analistas são as mesmas do 03.
+- **Consulplan**, cartórios do Acre 2023 (página do CNJ): só há gabarito preliminar e a lista de recursos. As questões com recurso aceito (6, 60 e 63
+  do provimento) ou prejudicado (69 da remoção) ficam sem letra (`sem_resposta`); as demais, com selo de preliminar. As respostas dos quatro
+  tipos foram comparadas pelo texto da alternativa: 598 pares, nenhuma divergência.
+- **FAPEC**, Promotor MPMS 2026: 100 questões, 6 anuladas, definitivo.
+
+Ficaram de fora: Promotor MPMS 2024 (o texto do PDF vem cifrado pela fonte), cartórios de MS e MT (sem caderno publicado). MPSC proíbe a coleta dos
+documentos, MPSP recusa (403) e MPRO não respondeu.
+
+`leitor.ler_respostas` aceita a seção como texto solto: antes, cada letra virava uma âncora e a leitura caía, calada, na tabela errada.

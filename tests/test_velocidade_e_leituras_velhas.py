@@ -8,7 +8,7 @@ from unittest import mock
 
 from provas import busca
 from provas.bancas.base import Documento
-from provas.bancas.cebraspe import documentos_do_evento
+from provas.bancas.cebraspe import _definitivo_pelo_arquivo, _nome_do_caderno, documentos_do_evento
 from provas.bancas.fgv import questoes_da_capa, vincular_gabarito
 from provas.core.db import Banco
 from provas.core.models import Caderno, Concurso, GabaritoItem, QuestaoLida
@@ -177,6 +177,30 @@ class TestCurarGabaritos(ComBanco):
         ordem, texto, status = self.db.con.execute("SELECT alt_correta_ordem, alt_correta_texto, qa_status FROM questao").fetchone()
         self.assertEqual((ordem, texto, status), (2, "resposta C", "ok"))
         self.assertEqual(json.loads(self.db.con.execute("SELECT qa_alertas FROM caderno").fetchone()[0]), [])
+
+
+class TestDefinitivoPeloArquivo(unittest.TestCase):
+    """TC-DF, PC-DF e CAESB 2024: o título do definitivo mudou e só o nome do arquivo ainda liga os dois."""
+    BASE = "https://cdn.cebraspe.org.br/concursos/x/arquivos/"
+
+    def doc(self, tipo, arquivo, cargo=None):
+        d = Documento(tipo_doc=tipo, url=self.BASE + arquivo, rotulo=arquivo, cargo=cargo)
+        d.donos = set()
+        return d
+
+    def test_mesmo_codigo_liga_e_ambiguo_nao(self):
+        p1 = self.doc("prova_objetiva", "012_TCDF_AUDITOR_CG1_01.PDF", "A")
+        p2 = self.doc("prova_objetiva", "012_TCDF_AUDITOR_CE2_01.PDF", "B")
+        g1 = self.doc("gabarito_def", "GAB_DEFINITIVO_012_TCDF_AUDITOR_CG1_01.PDF")
+        _definitivo_pelo_arquivo([p1, p2], [g1])
+        self.assertEqual(len(g1.donos), 1)
+        a, b = (self.doc("gabarito_def", "GAB_DEFINITIVO_012_TCDF_AUDITOR_CE2_01.PDF") for _ in range(2))
+        _definitivo_pelo_arquivo([p1, p2], [a, b])          # dois definitivos com o mesmo nome: não escolhe
+        self.assertEqual((a.donos, b.donos), (set(), set()))
+
+    def test_nome_sem_codigo_nao_serve(self):
+        self.assertIsNone(_nome_do_caderno(self.BASE + "GABARITO.PDF"))
+        self.assertEqual(_nome_do_caderno(self.BASE + "012_TCDF_AUDITOR_CG1_01_COM_JUSTIFICATIVA.PDF"), "012_TCDF_AUDITOR_CG1_01")
 
 
 if __name__ == "__main__":

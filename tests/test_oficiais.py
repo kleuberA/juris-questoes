@@ -17,7 +17,7 @@ import requests
 
 from provas.bancas import ADAPTERS
 from provas.bancas.local import ProvaLocal
-from provas.bancas.oficiais import catalogo
+from provas.bancas.oficiais import catalogo, ler_gabarito_pdf
 from provas.core.db import Banco
 from provas.core.http import PASTA_CERTS, Cliente
 from provas.core.leitor import juntar, ler_questoes, ler_respostas, linhas_do_pdf, recortar
@@ -189,7 +189,7 @@ class TestCatalogo(unittest.TestCase):
                 self.assertIn(p["gabarito"]["situacao"], ("definitivo", "preliminar"))
 
     def test_adapter_lista_sem_rede(self):
-        for banca in ("vunesp", "aocp", "fundatec", "ibgp", "cesgranrio", "propria"):
+        for banca in ("vunesp", "aocp", "fundatec", "ibgp", "cesgranrio", "ibfc", "consulplan", "fapec", "propria"):
             a = ADAPTERS[banca]()
             for ref in a.listar_concursos(None):
                 docs = a.listar_documentos(None, ref)
@@ -201,6 +201,24 @@ class TestCatalogo(unittest.TestCase):
 
     def test_fragmento_usa_o_mesmo_arquivo(self):
         self.assertEqual(destino_pdf("x", "https://a/b.pdf#um"), destino_pdf("x", "https://a/b.pdf#dois"))
+
+
+class TestSecaoERecurso(unittest.TestCase):
+    TEXTO = "\n".join(["CARGO_01", *(f"{i} {a}" for i, a in enumerate("ABCDEABCDE", 1)),
+                       "CARGO_02", *(f"{i} {a}" for i, a in enumerate("EDCBAEDCBA", 1))])
+
+    def test_titulo_solto_nao_vira_uma_ancora_por_letra(self):
+        for ancoras in ("CARGO_02", ["CARGO_02"]):
+            r, motivo = ler_respostas(self.TEXTO, ancoras, None, 10)
+            self.assertEqual("".join(r[i].letra for i in range(1, 11)), "EDCBAEDCBA", motivo)
+        self.assertEqual(ler_respostas(self.TEXTO, "CARGO_07", None, 10)[0], {})
+
+    def test_recurso_aceito_sem_resposta_publicada_fica_sem_letra(self):
+        with tempfile.TemporaryDirectory() as t:
+            g = pdf(Path(t) / "g.pdf", [[(50, 40 + 14 * i, x) for i, x in enumerate(self.TEXTO.split("\n"))]])
+            r = ler_gabarito_pdf(g, ["CARGO_02"], None, 10, anuladas=[1], sem_resposta=[3]).respostas
+        self.assertEqual((r[1].status, r[1].letra, r[2].letra, len(r)), ("anulada", None, "D", 9))
+        self.assertNotIn(3, r)
 
 
 class TestCertificadoIncompleto(unittest.TestCase):
