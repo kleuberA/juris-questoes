@@ -42,6 +42,28 @@ class TestDividir(unittest.TestCase):
             ("53", None, "XIX", None, True), ("53", "unico", None, None, True), ("53", "unico", None, "a", True),
             ("54", None, None, None, False), ("1022-A", None, None, None, True), ("1023", None, None, None, True)])
 
+    def _artigos(self, *linhas, norma="lei:1:2000"):
+        return {u.artigo: (u.texto, u.vigente) for u in dividir("".join(f"<p>{x}</p>" for x in linhas), norma) if u.paragrafo is None}
+
+    def test_rotulos_fora_do_padrao(self):
+        # CLT 195, Lei 4.320 art. 69 e Código Eleitoral 337/248: o artigo sumia e o texto dele ia para o anterior
+        a = self._artigos("Art. 194 - O direito cessa.", "Art. . 195 - A caracterização da insalubridade.", "Artigo 196. Os efeitos.",
+                          "Ar. 197. Os materiais.", "At. 198. O peso máximo.")
+        self.assertEqual(list(a), ["194", "195", "196", "197", "198"])
+        self.assertNotIn("insalubridade", a["194"][0])
+
+    def test_numero_partido_e_faixa_revogada(self):
+        a = self._artigos("Art. 51. Texto.", "Arts. 52 a 54. (Revogados pelo Decreto-lei nº 406, de 1968)", "Art. 55. Texto.", "Art. 5 6. (VETADO)",
+                          "Art. 57. Texto.")
+        self.assertEqual(list(a), ["51", "52", "53", "54", "55", "56", "57"])
+        self.assertEqual([a[n][1] for n in ("51", "52", "54", "55")], [True, False, False, True])
+
+    def test_tabela_do_anexo_nao_e_a_lei_recomecando(self):        # Decreto 10.540: 11 dos 20 artigos, com o texto da tabela
+        a = self._artigos("Art. 1º A transparência da gestão.", "Art. 2º Entende-se por:", "Este texto não substitui o publicado no DOU de 5.11.2020",
+                          "ANEXO", "Art. 1º, § 1º Adesão de todos os Poderes.", "Art. 4º, caput Processar o registro.")
+        self.assertEqual(list(a), ["1", "2"])
+        self.assertIn("transparência", a["1"][0])
+
     def test_rubrica_nao_entra_no_texto(self):
         self.assertEqual(self.us[3].texto, "§ 1o As atribuições do cargo podem justificar a exigência de outros requisitos.")
 

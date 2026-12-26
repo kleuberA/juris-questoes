@@ -112,7 +112,11 @@ def duvidas(con, linhas):
     so_no_texto_de_apoio  o artigo só aparece no texto que a questão manda ler; a pergunta e as alternativas não o citam
     resposta_desconhecida o artigo só aparece em alternativa e não se sabe qual é a certa: pode ser o da errada
     enunciado_cita_outra_lei  o artigo veio de questão parecida, mas o enunciado cita outra lei ("a Constituição do Estado de Goiás
-                          dispõe…" parecida com uma da Constituição Federal)"""
+                          dispõe…" parecida com uma da Constituição Federal)
+    lei_sem_dono          "Lei Orgânica do Município Alfa", "o regimento interno": não se sabe de qual cidade ou órgão, ou é inventada
+    lei_so_na_errada      o artigo foi achado pela parecença com uma lei que só uma alternativa errada cita, e as questões
+                          parecidas apontam outra. Lidas à mão (2026-12-26): com as parecidas apontando a mesma lei, 1 errado
+                          em 31; apontando outra ou nenhuma, 9 em 18"""
     com_texto = set()
     if con.execute("SELECT 1 FROM sqlite_master WHERE name='norma_dispositivo'").fetchone():
         com_texto = set(con.execute("SELECT DISTINCT norma_id, artigo FROM norma_dispositivo WHERE artigo IS NOT NULL"))
@@ -123,11 +127,18 @@ def duvidas(con, linhas):
         papeis[(q, n, str(a))].add(papel)
     for q, n in con.execute("SELECT questao_id, norma_id FROM questao_norma_papel WHERE papel = 'enunciado' AND norma_id NOT LIKE 's%:%'"):
         do_enunciado[q].add("cf:1988" if n.startswith("ec:") else n)       # a emenda muda a CF; súmula não é lei e não contradiz
+    papel_da_lei = defaultdict(set)
+    for q, n, papel in con.execute("SELECT questao_id, norma_id, papel FROM questao_norma_papel"):
+        papel_da_lei[(q, n)].add(papel)
+    tem_lei_provavel = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'questao_norma_inferida'").fetchone()
+    apontada = dict(con.execute("SELECT questao_id, norma_id FROM questao_norma_inferida")) if tem_lei_provavel else {}
     saida = {}
     for chave, (fonte, status, _, _) in linhas.items():
         if status != "ok":
             continue
-        if chave[1] in leis and (chave[1], chave[2]) not in com_texto:
+        if ":" not in chave[1]:
+            saida[chave] = "lei_sem_dono"
+        elif chave[1] in leis and (chave[1], chave[2]) not in com_texto:
             saida[chave] = "artigo_fora_da_lei"
         elif fonte == "citado" and papeis.get(chave) == {"apoio"}:
             saida[chave] = "so_no_texto_de_apoio"
@@ -135,6 +146,8 @@ def duvidas(con, linhas):
             saida[chave] = "resposta_desconhecida"
         elif fonte == "inferido_vizinho" and do_enunciado.get(chave[0]) and chave[1] not in do_enunciado[chave[0]]:
             saida[chave] = "enunciado_cita_outra_lei"
+        elif fonte == "inferido_rerank" and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
+            saida[chave] = "lei_so_na_errada"
     return saida
 
 

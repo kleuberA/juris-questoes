@@ -281,6 +281,9 @@ def contestar(literal, ranking, indice, enunciado, correta, normas):
 
 def inferir(indice, enunciado, correta, normas, n=3):
     """Sugestões de artigo para uma questão: a melhor transcrição (se houver) e o top-n do BM25."""
+    # medido 2026-12-26: dos 16 artigos que mudaram sem os itens errados, 15 passaram para o do item certo e 1 piorou. O reordenador
+    # continua lendo o enunciado inteiro: sem os itens ele tinha menos a que se apegar e confirmava 12% a menos, sem errar menos
+    enunciado = so_itens_certos(enunciado, correta)
     sugestoes = []
     rank = indice.ranking(f"{enunciado} {correta}", normas, n)
     lit = contestar(confirmar(indice.literal(enunciado, normas), rank), rank, indice, enunciado, correta, normas)
@@ -303,6 +306,55 @@ def texto_verdadeiro(enunciado, alts, correta, polaridade=None):
     if polaridade and len(alts) > 2 and negativa(enunciado):
         return " ".join(t for o, t in sorted(alts.items()) if o != correta)
     return alts.get(correta, "")
+
+
+_ITENS = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII")
+_RESPOSTA_DE_ITENS = re.compile(r"(?i)^[\W]*(?:(?:apenas|somente|s[ãa]o|est[ãa]o|est[áa]|os?|as?|itens?|item|afirma\w+|assertivas?|alternativas?"
+                                r"|proposi\w+|verdadeir[oa]s?|cert[oa]s?|corret[oa]s?|e|o\s+que\s+se\s+afirma\s+em|[IVX]+)\b[\W]*)+$")
+_FIM_DOS_ITENS = re.compile(r"\s(?=(?:Est[áã]o?\s+(?:corret|cert)|Assinale|[ÉE]\s+correto|Quais|A\s+sequ[êe]ncia|As\s+afirmativas\s+s[ãa]o"
+                            r"|Com\s+base|Considerando|Diante|De\s+acordo|S[ãa]o\s+(?:corret|verdadeir))\w*)")
+
+
+def _partir_itens(texto):
+    """(antes, [item I, item II...], comando final) do enunciado com itens; None se não dá para separar com certeza."""
+    pos, onde = 0, []
+    for r in _ITENS:
+        m = re.compile(rf"(?:(?<=^)|(?<=\s)|(?<=[.;:,]))\(?{r}\)?\s*[.\-–—:)]?\s+(?=\S)").search(texto, pos)
+        if not m:
+            break
+        onde.append((m.start(), m.end()))
+        pos = m.end()
+    marcas = [(m.start(), m.end()) for m in re.finditer(r"\(\s*\)\s*", texto)] if len(onde) < 2 else onde
+    if len(marcas) < 2:
+        return None
+    pedacos = [texto[b:c] for (_, b), c in zip(marcas, [a for a, _ in marcas[1:]] + [len(texto)])]
+    fim = _FIM_DOS_ITENS.search(pedacos[-1])
+    comando = pedacos[-1][fim.start():] if fim else ""
+    if fim:
+        pedacos[-1] = pedacos[-1][:fim.start()]
+    return (texto[:marcas[0][0]], pedacos, comando) if min(len(x) for x in pedacos) >= 8 else None
+
+
+def so_itens_certos(enunciado, correta):
+    """O enunciado sem os itens que o gabarito dá como errados ("I e III, apenas"; "V – F – V"). O item errado costuma ser a
+    transcrição fiel de OUTRO artigo: lido junto, ele elegia o artigo da questão."""
+    from .interpretacao import negativa
+    correta, enunciado = " ".join((correta or "").split()), enunciado or ""
+    vf = re.fullmatch(r"\W*[VFCE](?:\W+(?:e\W+)?[VFCE])+\W*", correta)
+    if not correta or len(correta) > 90 or not (vf or _RESPOSTA_DE_ITENS.match(correta)) or negativa(enunciado):
+        return enunciado
+    partes = _partir_itens(enunciado)
+    if not partes:
+        return enunciado
+    antes, itens, comando = partes
+    if vf:
+        marcas = re.findall(r"[VFCE]", correta)
+        certos = {i for i, x in enumerate(marcas) if x in "VC"} if len(marcas) == len(itens) else set()
+    else:
+        certos = {_ITENS.index(r) for r in re.findall(r"\b[IVX]+\b", correta) if r in _ITENS}
+    if not certos or max(certos) >= len(itens) or len(certos) == len(itens):
+        return enunciado
+    return " ".join([antes.strip(), *(itens[i].strip() for i in sorted(certos)), comando.strip()]).strip()
 
 
 USAR_POLARIDADE = False       # medido 2026-11-12: 1º lugar 52,6% -> 52,5% (só 10 das 833 questões de teste pedem a

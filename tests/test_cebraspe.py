@@ -196,6 +196,22 @@ class Caderno(unittest.TestCase):
         self.assertIn("federalismo", questoes[0]["apoio"])
         self.assertIsNone(questoes[1]["apoio"])             # direito penal não usa o texto de português
 
+    def test_justificativa_colada_e_com_marca_de_fim(self):
+        # a justificativa no meio da linha entregava a resposta no enunciado, e o que vinha antes de "<FimJust>" virava texto de apoio
+        textos = ["Julgue os itens a seguir, acerca do controle de constitucionalidade.",
+                  "1 O STF julga a ADI.JUSTIFICATIVA - Certo. Está na Constituição.",
+                  "2 O decreto pode criar tributo.",
+                  "JUSTIFICATIVA - INCORRETO. Só a lei cria tributo.<FimJust>",
+                  "Com base na Lei n.º 9.784/1999, julgue os próximos itens.",
+                  "3 O recurso independe de caução.",
+                  "JUSTIFICATIVA - CORRETO. É a regra da lei.<FimJust>"]
+        questoes = C.ler_caderno_pdf(pdf([[(28, 60 + 14 * i, t, 10) for i, t in enumerate(textos)]]))[1]
+        self.assertEqual([(q["numero"], q["enunciado"], q["resposta"]) for q in questoes],
+                         [(1, "O STF julga a ADI.", "C"), (2, "O decreto pode criar tributo.", "E"), (3, "O recurso independe de caução.", "C")])
+        self.assertIn("constitucionalidade", questoes[1]["apoio"])
+        self.assertIn("9.784", questoes[2]["apoio"])
+        self.assertNotIn("tributo", questoes[2]["apoio"])
+
     def test_resposta_da_justificativa_so_quando_e_inequivoca(self):
         r = C.resposta_das_justificativas
         self.assertEqual(r(["A - Errado. x*/", "B - CERTO Segundo a lei*/"], "AB"), "B")

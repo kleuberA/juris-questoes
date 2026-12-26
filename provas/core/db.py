@@ -131,6 +131,17 @@ LIMITE_ALTERNATIVA = 1500     # alternativa maior que isso quase sempre é vazam
 _JUSTIFICATIVA = re.compile(r"\bJUSTIFICATIVAS?\s*(?::|[A-E]\s*[-–])")
 
 
+# comentário da banca que entrou no enunciado, e a marca com que ela fecha o comentário antes do comando seguinte
+_JUSTIFICATIVA_NO_ENUNCIADO = re.compile(r"\s*\bJUSTIFICATIVA\s*[-–:]\s*(?i:certo|errado|correto|incorreto|anulad[oa])\b.*", re.S)
+_ATE_O_FIM_DA_JUSTIFICATIVA = re.compile(r"^.*<FimJust>\s*", re.S)
+
+
+def sem_comentario_da_banca(enunciado, apoio):
+    """(enunciado, apoio) sem a justificativa ("...tema. JUSTIFICATIVA - Certo. Tanto a CF...") nem o que vem até "<FimJust>"."""
+    limpo = _JUSTIFICATIVA_NO_ENUNCIADO.sub("", enunciado or "")
+    return (limpo if len(limpo) >= 15 else enunciado), _ATE_O_FIM_DA_JUSTIFICATIVA.sub("", apoio or "") or None
+
+
 def resposta_vazada(alternativas):
     """A justificativa da banca ("JUSTIFICATIVAS A - Errado…") entrou no texto de uma alternativa e entrega a resposta."""
     return any(_JUSTIFICATIVA.search(t or "") for t in alternativas)
@@ -626,6 +637,23 @@ class Banco:
             self._marcar(qid, {motivo})
         self.con.commit()
         return len(ruins)
+
+    def tirar_comentarios_da_banca(self):
+        """Tira da questão guardada o comentário da banca que entrou no enunciado ou no texto de apoio (entrou antes de o leitor
+        reconhecê-lo). O id fica: o hash do texto limpo passa a apontar para ela. Devolve quantas mudaram."""
+        mudadas = 0
+        for q in self.con.execute("SELECT id, enunciado, texto_apoio FROM questao WHERE texto_apoio LIKE '%<FimJust>%' "
+                                  "OR enunciado GLOB '*JUSTIFICATIVA*'").fetchall():
+            enunciado, apoio = sem_comentario_da_banca(q["enunciado"], q["texto_apoio"])
+            if (enunciado, apoio) == (q["enunciado"], q["texto_apoio"]):
+                continue
+            alts = dict(enumerate(self._alternativas(q["id"])))
+            self.con.execute("UPDATE questao SET enunciado=?, texto_apoio=?, texto_norm=? WHERE id=?",
+                             (enunciado, apoio, dedupe.texto_norm(enunciado, apoio, alts), q["id"]))
+            self.con.execute("INSERT OR IGNORE INTO questao_alias VALUES (?,?)", (hash_questao(enunciado, alts, apoio), q["id"]))
+            mudadas += 1
+        self.con.commit()
+        return mudadas
 
     def _alternativas(self, qid):
         return [r["texto"] for r in self.con.execute(

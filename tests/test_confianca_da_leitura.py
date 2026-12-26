@@ -7,7 +7,7 @@ from provas import diagnostico
 from provas.core import extrator_fgv
 from provas.core.db import resposta_vazada
 from provas.enrich import interpretacao, juridica, mapa
-from provas.enrich.alinhamento import Sugestao, contestar
+from provas.enrich.alinhamento import Sugestao, contestar, so_itens_certos
 from provas.enrich.normas import detectar
 from provas.enrich.texto_juridico import siglas_alheias
 from tests.test_rodada_e_leituras import ComBanco
@@ -58,6 +58,27 @@ class TestDefeitoGuardado(ComBanco):
         situacao = dict(con.execute("SELECT id, qa_status FROM questao"))
         self.assertEqual((situacao[b], situacao[c]), ("revisar", "revisar"))
         self.assertEqual(self.db.marcar_defeitos_soltos(), 0)
+
+    def test_comentario_da_banca_guardado_sai_sem_mudar_a_questao(self):
+        self.gravar()
+        con = self.db.con
+        a, b = (r[0] for r in con.execute("SELECT questao_id FROM aplicacao ORDER BY numero LIMIT 2"))
+        limpo = con.execute("SELECT enunciado FROM questao WHERE id=?", (a,)).fetchone()[0]
+        con.execute("UPDATE questao SET enunciado = enunciado || 'JUSTIFICATIVA - Certo. Está na lei.' WHERE id=?", (a,))
+        con.execute("UPDATE questao SET texto_apoio = 'Só a lei cria tributo.<FimJust> Julgue os próximos itens.' WHERE id=?", (b,))
+        con.commit()
+        self.assertEqual(self.db.tirar_comentarios_da_banca(), 2)
+        self.assertEqual(con.execute("SELECT enunciado FROM questao WHERE id=?", (a,)).fetchone()[0], limpo)
+        self.assertEqual(con.execute("SELECT texto_apoio FROM questao WHERE id=?", (b,)).fetchone()[0], "Julgue os próximos itens.")
+        self.assertEqual(self.db.tirar_comentarios_da_banca(), 0)
+
+    def test_leis_com_artigo_faltando_aparecem_no_diagnostico(self):
+        con = sqlite3.connect(":memory:")
+        con.executescript("CREATE TABLE norma_dispositivo (norma_id, artigo); INSERT INTO norma_dispositivo VALUES ('lei:1:2000','1'), ('lei:1:2000','3-A'),"
+                          "('lei:2:2000','1'), ('lei:2:2000','2'), ('ec:1:2000','156')")
+        linhas = list(diagnostico._furos_nas_leis(con))
+        self.assertIn("(1 de 2 leis", linhas[0])
+        self.assertEqual([x.split() for x in linhas[1:]], [["1", "lei:1:2000:", "2"]])
 
     def test_justificativa_como_palavra_comum(self):
         self.assertFalse(resposta_vazada(["apresentar justificativas a quem pediu", "a justificativa: motivo do ato"]))
@@ -137,6 +158,27 @@ class TestConferenciaDoArtigo(unittest.TestCase):
                                                      ("b", "lei:1:2000", "2"): "so_no_texto_de_apoio",
                                                      ("e", "lei:1:2000", "2"): "resposta_desconhecida",
                                                      ("v", "lei:1:2000", "2"): "enunciado_cita_outra_lei"})
+
+    def test_lei_sem_dono_e_lei_so_na_alternativa_errada(self):
+        con = sqlite3.connect(":memory:")
+        con.executescript("CREATE TABLE questao_norma_papel (questao_id, norma_id, papel); CREATE TABLE questao_norma_inferida (questao_id, norma_id);"
+                          "CREATE TABLE norma_dispositivo (norma_id, artigo); CREATE TABLE questao_dispositivo (questao_id, norma_id, artigo, papel);"
+                          "INSERT INTO questao_norma_papel VALUES ('a','lei:8429:1992','distrator'), ('b','lei:8429:1992','distrator'), ('c','lei:8429:1992','enunciado');"
+                          "INSERT INTO questao_norma_inferida VALUES ('a','lei:8112:1990'), ('b','lei:8429:1992')")
+        linhas = {(q, "lei:8429:1992", "17"): ("inferido_rerank", "ok", 0.9, 0) for q in "abc"}
+        linhas[("d", "Lei Orgânica do Município Alfa", "123")] = ("citado", "ok", 0.9, 0)
+        self.assertEqual(mapa.duvidas(con, linhas), {("a", "lei:8429:1992", "17"): "lei_so_na_errada",
+                                                     ("d", "Lei Orgânica do Município Alfa", "123"): "lei_sem_dono"})
+
+    def test_item_errado_nao_escolhe_o_artigo(self):
+        itens = "Sobre a lei, analise: I. a prova incumbe a quem alega; II. o juiz decide só com o inquérito; III. a prova ilícita é inadmissível. Está correto o que se afirma em"
+        self.assertEqual(so_itens_certos(itens, "I e III, apenas."),
+                         "Sobre a lei, analise: a prova incumbe a quem alega; a prova ilícita é inadmissível. Está correto o que se afirma em")
+        vf = "Assinale V ou F. ( ) O prazo é de dez dias. ( ) O recurso exige caução. As afirmativas são, respectivamente,"
+        self.assertEqual(so_itens_certos(vf, "V – F."), "Assinale V ou F. O prazo é de dez dias. As afirmativas são, respectivamente,")
+        for texto, resposta in ((itens, "I, II e III."), (itens, "O juiz pode agir de ofício."), (itens, None), (itens, "IV, apenas."), (vf, "V – F – V."),
+                                (itens.replace("Está correto", "Assinale o INCORRETO:"), "II, apenas."), ("O contrato é nulo.", "I, apenas.")):
+            self.assertEqual(so_itens_certos(texto, resposta), texto)
 
     def test_comando_que_pergunta_pela_referida_norma(self):
         texto = ("A Constituição Federal, em seu Art. 225, impõe o dever de defender o meio ambiente. Por isso, o CNJ editou a Resolução nº 400/2021. "

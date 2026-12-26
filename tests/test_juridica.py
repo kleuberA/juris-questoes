@@ -23,8 +23,20 @@ class TestJuridicaSemLei(unittest.TestCase):
             self.assertEqual(nivel(t), "nao", t)
 
     def test_texto_curto_demais_fica_para_voce_olhar(self):
+        self.assertEqual(nivel("O prazo mencionado no texto está correto."), "revisar")
+        # curta, mas de outra matéria sem dúvida nenhuma: sai
         self.assertEqual(nivel("Se uma matriz quadrada tem determinante nulo, então o sistema linear associado não tem solução única."),
+                         "nao")
+
+    def test_lingua_espanhola_sai(self):
+        self.assertEqual(nivel("Respecto al texto, la forma verbal subrayada en el primer párrafo se encuentra en el tiempo"), "nao")
+
+    def test_lei_citada_so_quando_pertinente_nao_basta(self):
+        apoio = "A respeito de programação de obras e considerando, quando pertinente, a Lei n.º 14.133/2021 e suas alterações, julgue os itens."
+        self.assertEqual(juridica.classificar("O BDI corresponde ao valor das despesas diretas e do lucro da empresa.", CE, apoio=apoio)[0],
                          "revisar")
+        self.assertEqual(juridica.classificar("O estudo técnico preliminar é a primeira etapa do planejamento da contratação.", CE,
+                                              apoio="Com base na Lei n.º 14.133/2021, julgue os itens.")[0], "sim")
 
     def test_o_comando_do_certo_ou_errado_conta(self):
         item = "As fundações públicas devem divulgar de maneira sistemática todas as suas informações."

@@ -167,10 +167,13 @@ def _respostas(con):
         exemplos[c].append(f"questão {num} do caderno {cad} {conc} | {_curto(texto, 120)}")
     yield from _lista(causas, exemplos, 12)
     yield from _vigias(con)
+    yield from _furos_nas_leis(con)
 
 
 # Texto que a leitura não deveria deixar passar numa questão aprovada: cada vigia nasceu de um defeito que já aconteceu
 VIGIAS = (
+    ("comentário da banca dentro do enunciado ou do texto de apoio (pode entregar a resposta)",
+     "(q.enunciado GLOB '*JUSTIFICATIVA [-–]*' OR q.texto_apoio LIKE '%<FimJust>%')"),
     ("justificativa da banca dentro de uma alternativa (entrega a resposta)",
      "EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = q.id AND (t.texto LIKE '%JUSTIFICATIVA%A - %' OR t.texto LIKE '%JUSTIFICATIVA:%'))"),
     ("a questão anterior do caderno ficou sem alternativas",
@@ -195,6 +198,22 @@ def _vigias(con):
             yield f"             ex.: {q[:12]} questão {num} do caderno {cad} {conc} | {_curto(texto, 100)}"
 
 
+def _furos_nas_leis(con):
+    """[(norma, [números que faltam])]: artigo que não entrou esconde o certo e entrega o texto dele ao anterior. As emendas ficam
+    fora: a numeração que aparece nelas é a da Constituição."""
+    if not _tem(con, "norma_dispositivo"):
+        return
+    numeros = defaultdict(set)
+    for n, a in con.execute("SELECT DISTINCT norma_id, artigo FROM norma_dispositivo WHERE norma_id NOT LIKE 'ec:%'"):
+        if m := re.match(r"\d+", a or ""):
+            numeros[n].add(int(m[0]))
+    furos = {n: [i for i in range(1, max(s)) if i not in s] for n, s in numeros.items()}
+    furos = sorted(((n, f) for n, f in furos.items() if f), key=lambda x: (-len(x[1]), x[0]))
+    yield f"\n== TEXTO DAS LEIS: ARTIGOS QUE FALTAM NA NUMERAÇÃO ({len(furos)} de {len(numeros)} leis; poucos são falhas do próprio site)"
+    for n, f in furos[:LUGARES]:
+        yield f"  {len(f):7}  {n}: {', '.join(map(str, f[:12]))}{'...' if len(f) > 12 else ''}"
+
+
 REGRAS = {
     "cita_norma": "cita uma lei e a pergunta se apoia nela", "norma_so_mencionada": "cita uma lei, mas o texto não parece de Direito",
     "texto_contradiz_sim": "a regra diria Direito, o texto não parece", "texto_contradiz_nao": "a regra descartaria, mas o texto parece de Direito",
@@ -205,6 +224,9 @@ REGRAS = {
     "vocabulario_fraco": "poucas palavras jurídicas", "texto_fraco": "o texto não decide",
     "disciplina_fora_do_direito": "a disciplina é de outra área", "disciplina_nao_juridica": "a disciplina não é jurídica",
     "assunto_fora_do_direito": "o assunto é de outra área", "lingua_portuguesa": "língua portuguesa", "lingua_inglesa": "língua inglesa",
+    "lingua_espanhola": "língua espanhola", "texto+cargo_juridico": "termo jurídico em prova de cargo jurídico",
+    "vocabulario_juridico_sem_termo_forte": "vocabulário jurídico, sem termo decisivo",
+    "sem_sinal_juridico+dominio_provavel": "nenhum sinal jurídico, e a disciplina provável é de outra área",
 }
 _CERTEZA = re.compile(r"assunto parece Direito: (\d+)%")
 
@@ -257,7 +279,9 @@ FONTES = {"citado": "a questão cita o artigo", "inferido_literal_enunciado": "o
 DUVIDAS = {"artigo_fora_da_lei": "o artigo não existe no texto baixado da lei (lei ou número lido errado?)",
            "so_no_texto_de_apoio": "o artigo só aparece no texto que a questão manda ler",
            "resposta_desconhecida": "o artigo está numa alternativa e não se sabe qual é a certa",
-           "enunciado_cita_outra_lei": "veio de questão parecida, mas o enunciado cita outra lei"}
+           "enunciado_cita_outra_lei": "veio de questão parecida, mas o enunciado cita outra lei",
+           "lei_sem_dono": "lei de cidade, estado ou órgão que a questão inventou ou não diz qual é",
+           "lei_so_na_errada": "a lei só é citada numa alternativa errada e as questões parecidas apontam outra"}
 
 
 def _conferencia_dos_artigos(con):
@@ -270,7 +294,13 @@ def _conferencia_dos_artigos(con):
                                               "FROM questao_artigo_duvida d ORDER BY 1, 2, 3"):
         nome = DUVIDAS.get(motivo, motivo)
         motivos[nome] += 1
-        exemplos[nome].append(f"{q[:12]} {n} art. {a} | está escrito: {_curto(texto, 90)}")
+        if texto:
+            visto = f"está escrito: {_curto(texto, 90)}"
+        else:       # veio de questão parecida: o que interessa é a lei que a questão cita
+            leis = [r[0] for r in con.execute("SELECT DISTINCT norma_id FROM questao_norma_papel WHERE questao_id=? AND papel='enunciado' "
+                                              "ORDER BY 1", (q,))]
+            visto = f"a questão cita: {', '.join(leis[:4]) or 'nenhuma lei'}"
+        exemplos[nome].append(f"{q[:12]} {n} art. {a} | {visto}")
     yield "  barrados (viraram sugestão, não contam como confirmados):" if motivos else "  nenhum barrado"
     yield from _lista(motivos, exemplos)
     funcoes = Counter({f"{f}: {m}": k for f, m, k in con.execute("SELECT funcao, motivo, COUNT(*) FROM questao_dispositivo_funcao GROUP BY 1, 2")})

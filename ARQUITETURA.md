@@ -1495,3 +1495,27 @@ revisão. `marcar_defeitos_soltos` faz o mesmo com o que já está guardado, e c
 
 **Diagnóstico.** `diagnostico.txt` ganhou: vigias da extração (o certo é zero), como o filtro decidiu e as decisões mais fracas, comparação com as
 questões lidas à mão, de onde veio cada artigo confirmado e o que foi barrado, e uma amostra sorteada a cada rodada para leitura.
+
+## 45. Segunda conferência à mão, com o diagnóstico da rodada de 232 mil questões (2026-12-26)
+
+Do sorteio que o diagnóstico traz foram lidas 41 questões: 16 decisões do filtro, sem erro, e 25 artigos, com 2 errados. Os dois viraram regra, e a
+procura por casos parecidos no banco de teste (28 mil questões) achou o resto.
+
+**Texto das leis (`leis.VERSAO` 3; as páginas guardadas são divididas de novo, sem baixar).** O artigo com rótulo fora do padrão sumia e o texto dele
+ia para o anterior: "Art. . 195 -" (CLT), "Artigo 69." (Lei 4.320), "Ar. 337." (Código Eleitoral), "Art. 5 7.", "Arts. 52 a 58. (Revogados...)". A tabela
+do anexo do Decreto 10.540 ("Art. 1º, § 1º Adesão...") era tomada pela lei recomeçando. Em 137 leis, 12 ganharam artigos e nenhuma perdeu. O diagnóstico
+passou a listar as leis com número de artigo faltando.
+
+**Leitura (Cebraspe).** O comentário da banca fechado por `<FimJust>` virava texto de apoio, e "...tema.JUSTIFICATIVA - Certo." ficava no enunciado e
+entregava a resposta. O leitor separa os dois; `Banco.tirar_comentarios_da_banca` conserta o que já está guardado sem mudar o id da questão.
+
+**É de Direito? (`juridica.VERSAO` 5).** Cerca de 300 questões em "revisar" foram lidas à mão. Com 35% ou menos, a regra e o texto já concordam que não é
+Direito (70 lidas das que saíram, nenhuma de Direito); texto curto e disciplina só sugerida têm corte próprio, mais exigente. "Revisar" caiu 25% (4.757
+para 3.582). Os rótulos à mão continuam com 1 erro em "nao" (345 certos) e 5 em "sim" (452 certos). Lei citada com "quando pertinente" não conta.
+
+**Artigo.**
+- `alinhamento.so_itens_certos`: em "I e III, apenas" ou "V - F - V", os itens que o gabarito dá como errados não participam da busca. O item errado
+  costuma transcrever outro artigo da mesma lei. Das 16 questões que mudaram de artigo, 15 passaram para o do item certo e 1 piorou. O reordenador continua
+  lendo o enunciado inteiro: sem os itens, confirmava 12% a menos e não errava menos.
+- `mapa.duvidas` barra também lei sem dono ("Lei Orgânica do Município Alfa", `lei_sem_dono`) e lei que só aparece numa alternativa errada enquanto as
+  questões parecidas apontam outra (`lei_so_na_errada`: 9 erradas ou duvidosas em 18, contra 1 em 31 quando apontam a mesma).

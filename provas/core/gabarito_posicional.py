@@ -94,7 +94,7 @@ CABECALHO_QUESTAO = re.compile(r"(?<!\S)(?:QUEST[ÃA]O|Quest[ãa]o) (\d{1,3})(?!
 ABRE_JUSTIFICATIVAS = re.compile(r"(?<!\S)(?:\|\|)?JUSTIFICATIVAS(?:\|\|)?(?!\S)")
 LETRA_JUSTIFICADA = re.compile(r"\|\|([A-E])\|\||(?:(?<=JUSTIFICATIVAS )|(?<=\*/)|(?<=\*/ ))([A-E]) ?[-–]")
 VEREDITO = re.compile(r"(?i)(?<![^\W\d_])(?:(incorret|errad)|corret|cert)[oa](?![^\W\d_])")
-JUSTIFICATIVA_CE = re.compile(r"(?<!\S)JUSTIFICATIVA ?[-–:] ?(?i:(cert)[oa]|(errad)[oa]|anulad[oa])")
+JUSTIFICATIVA_CE = re.compile(r"(?<!\S)JUSTIFICATIVA ?[-–:] ?(?i:(cert|corret)[oa]|(errad|incorret)[oa]|anulad[oa])")
 
 
 def _respostas_no_texto(texto):
