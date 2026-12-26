@@ -565,7 +565,9 @@ def pontuar(enunciado, alternativas, texto_apoio=None, normas=()):
 
 def _normas_citadas(enunciado, alternativas):
     from ..core import extrator_fgv as _fgv     # detector de normas do projeto (reuso)
+    from .texto_juridico import sem_siglas, siglas_alheias
     texto = " ".join([enunciado or "", *(alternativas or {}).values()])
+    texto = sem_siglas(texto, siglas_alheias(texto))        # "CPC 01" contábil não é o Código de Processo Civil
     return [n["identificacao"] for n in _fgv.identificar_leis(texto)]
 
 

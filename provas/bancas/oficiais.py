@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..core.leitor import juntar, ler_questoes, ler_respostas, linhas_do_pdf, paginas_sem_texto, recortar
 from ..core.models import Concurso, GabaritoItem, QuestaoLida, VinculoGabarito
+from ..core.pdf import texto_corrido
 from .base import BancaAdapter, CadernoLido, ConcursoRef, Documento
 
 CATALOGO = Path(__file__).with_name("catalogo.json")
@@ -61,16 +62,16 @@ def ler_prova(pdf, pasta_saida, trecho=None, erratas=None):
     return questoes, alertas, capa
 
 
-def ler_gabarito_pdf(pdf, apos=None, tipo=None, n=None, anuladas=()):
+def ler_gabarito_pdf(pdf, apos=None, tipo=None, n=None, anuladas=(), sem_resposta=()):
     """VinculoGabarito do PDF de gabarito (que pode ser o próprio PDF da prova)."""
-    import pymupdf
-    with pymupdf.open(str(pdf)) as d:
-        texto = "\n".join(p.get_text() for p in d)
+    texto = texto_corrido(pdf)
     respostas, motivo = ler_respostas(texto, apos, tipo, n)
     if not respostas:
         return VinculoGabarito(None, motivo=motivo)
     for numero in anuladas:                     # anulação publicada em documento à parte
         respostas[numero] = GabaritoItem(None, "anulada", respostas[numero].letra)
+    for numero in sem_resposta:                 # recurso aceito, mas a banca não disse no que deu: melhor sem letra
+        respostas.pop(numero, None)
     return VinculoGabarito(respostas, confianca="alta")
 
 
@@ -139,7 +140,8 @@ class Oficiais(BancaAdapter):
     def vincular_gabarito(self, doc, cargo, textos):
         p = self._prova(doc)
         g = p["gabarito"]
-        return ler_gabarito_pdf(textos[0][1], g.get("apos"), g.get("tipo"), p["n"], g.get("anuladas", ()))
+        return ler_gabarito_pdf(textos[0][1], g.get("apos"), g.get("tipo"), p["n"], g.get("anuladas", ()),
+                                g.get("sem_resposta", ()))
 
 
 class Vunesp(Oficiais):
@@ -165,6 +167,21 @@ class Ibgp(Oficiais):
 class Cesgranrio(Oficiais):
     id = "cesgranrio"
     nome = "Cesgranrio"
+
+
+class Ibfc(Oficiais):
+    id = "ibfc"
+    nome = "IBFC"
+
+
+class Consulplan(Oficiais):
+    id = "consulplan"
+    nome = "Instituto Consulplan"
+
+
+class Fapec(Oficiais):
+    id = "fapec"
+    nome = "FAPEC"
 
 
 class Propria(Oficiais):

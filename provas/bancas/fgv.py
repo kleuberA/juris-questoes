@@ -4,6 +4,7 @@ Cargo e nível vêm da estrutura da página do concurso: cada bloco de data traz
 ("Prova Objetiva"), cabeçalhos recuados (`Indent1..3`: nível/cargo) e os links "Tipo N".
 O leitor do PDF fica em `core/extrator_fgv.py`.
 """
+import functools
 import hashlib
 import os.path
 import re
@@ -19,6 +20,7 @@ from bs4 import BeautifulSoup
 from ..core.http import Cliente
 from ..core.models import CARGO_UNICO, GabaritoItem, QuestaoLida, VinculoGabarito
 from ..core.normalize import normalizar
+from ..core.pdf import texto_corrido
 from .base import BancaAdapter, CadernoLido, ConcursoRef, Documento
 
 RAIZ = "https://conhecimento.fgv.br"
@@ -293,9 +295,13 @@ SIGLAS_AREA = {"ti": ["tecnologia", "informacao"], "tic": ["tecnologia", "inform
                "rh": ["recursos", "humanos"]}       # "Analista de Sistemas (TI)" x "Tecnologia da Informação" na capa
 
 
+REGEX_JORNADA = re.compile(r"(?i)\b(\d{2})\s*h(?:/s|oras?|rs?)?\b")
+
+
 def _tokens_cargo(texto):
     """Palavras que identificam um cargo: sem acento, sem artigos/rótulos, "NM" -> "medio", "TI" -> "tecnologia informacao"."""
-    brutos = normalizar(re.sub(r"\(.*?\)", lambda m: " " + m.group(0)[1:-1] + " ", texto or "")).split()
+    texto = REGEX_JORNADA.sub(" ", texto or "")         # quem separa as jornadas é `_da_mesma_jornada`
+    brutos = normalizar(re.sub(r"\(.*?\)", lambda m: " " + m.group(0)[1:-1] + " ", texto)).split()
     saida = []
     for t in brutos:
         if t in PALAVRAS_VAZIAS or re.fullmatch(r"\d+", t):
@@ -367,6 +373,9 @@ class Evidencias:
     capa_identifica: bool = False                 # o topo da capa tem texto (deveria trazer o cargo)
 
 
+REGEX_CODIGO_COLADO = re.compile(r"(?i)(?<=[a-zà-ú])c?n[sm]\d{3}$")      # "as-tecnico em enfermagemnm205" (SEMAD Manaus 2022)
+
+
 def evidencias_do_caderno(cargo, capa=None, url_prova=None):
     """Três fontes independentes do cargo: o nome na página do concurso, o nome do arquivo da prova e
     as linhas do topo da capa (o cargo vem numa linha própria: "PROFESSOR DE FÍSICA")."""
@@ -376,6 +385,7 @@ def evidencias_do_caderno(cargo, capa=None, url_prova=None):
     ev = Evidencias()
     for n in nomes:
         n = re.sub(r"\s*\((?:reaplica[çc][ãa]o)\)\s*$", "", n or "", flags=re.I)
+        n = REGEX_CODIGO_COLADO.sub("", n)
         tk = [t for t in _tokens_cargo(n) if not REGEX_CODIGO.fullmatch(t)]
         if tk and normalizar(n) != normalizar(CARGO_UNICO) and tk not in ev.nomes:
             ev.nomes.append(tk)
@@ -655,6 +665,7 @@ def _tipos_lado_a_lado(L):
     return saida
 
 
+@functools.lru_cache(maxsize=64)       # o mesmo gabarito serve a todos os cargos; ninguém altera as seções
 def secoes_do_gabarito(texto):
     """[(cargo, tipo, turno, {número: GabaritoItem}, código)] de um PDF de gabarito, nos dois layouts:
     "Cargo – Tipo 1" com as respostas em blocos, e "Cargo - 1 - Turno Manhã" com número e letra
@@ -756,7 +767,8 @@ def _sem_sexo_no_titulo(secoes, evidencias):
     return saida
 
 
-REGEX_QUANTAS_QUESTOES = re.compile(r"(?i)conten(?:do|ha)\s+(\d+|[a-zçê]+)\s*(?:\([^)]*\)\s*)?quest")
+# "contendo 5 (cinco) questões discursivas" (TCE-PA 2024) não é o número de objetivas
+REGEX_QUANTAS_QUESTOES = re.compile(r"(?i)conten(?:do|ha)\s+(\d+|[a-zçê]+)\s*(?:\([^)]*\)\s*)?quest(?![õo]es\s+discursiv)")
 REGEX_PARTE_DA_CAPA = re.compile(r"(?im)^\s*prova\s+(?:objetiva\s+)?p?(i{1,3}|[1-3])\s*(?:$|[-–—])")
 REGEX_PARTE_DO_TITULO = re.compile(r"(?i)[-–—]\s*prova\s+(i{1,3}|[1-3])\s*$")
 
@@ -796,6 +808,48 @@ def _titulo_mais_completo(escolhido, candidatos, ev):
     return [c for c in candidatos if c[3] != escolhido[3] and casadas(c[4]) > minhas]
 
 
+def _da_mesma_jornada(base, textos):
+    """"Assistente em Administração (30 H/S)" e "(40 H/S)" são provas diferentes: se a capa ou a página dizem a jornada, as
+    seções de outra saem. Só quando alguma seção tem a do caderno."""
+    minhas = {h for t in textos for h in REGEX_JORNADA.findall(str(t or ""))}
+    if len(minhas) != 1:
+        return base
+    return [(k, s) for k, s in base if set(REGEX_JORNADA.findall(s[0])) == minhas] or base
+
+
+def _so_uma_tem_a_palavra(rotulo, rival, ev):
+    """Títulos que só diferem numa palavra ("... - Análise de Sistemas" x "... - Análise de Suporte", TJ-RN 2023) quase
+    empatam na nota. Não há dúvida quando tudo o que só a escolhida tem está na capa ou na página, e nada do que só a
+    rival tem aparece."""
+    dita = {t for fonte in (ev.nomes, ev.capa) for linha in fonte for t in linha}
+    minhas, delas = set(_tokens_cargo(rotulo)), set(_tokens_cargo(rival))
+    so_minhas, so_delas = minhas - delas, delas - minhas
+    return bool(so_minhas and so_delas) and so_minhas <= dita and not any(_parecidos(t, d) for t in so_delas for d in dita)
+
+
+def _pelas_especialidades_da_capa(cabeca, capa, base):
+    """Prova única de várias especialidades: a capa diz "CLÍNICA MÉDICA (CARDIOLOGIA; NEFROLOGIA; ...)" e o gabarito tem uma
+    seção para cada ("Cardiologia - Pré-Requisito", HUEM 2025). Vale quando a maioria das listadas tem seção com o número de
+    questões da capa e todas dão exatamente as mesmas respostas. Devolve (título, respostas) ou None."""
+    m = re.search(r"\(([^()]*;[^()]*;[^()]*)\)", " ".join(cabeca.split()))
+    quantas = questoes_da_capa(capa)
+    if not (m and quantas):
+        return None
+    listadas = [frozenset(tk) for x in m.group(1).split(";") if (tk := _tokens_cargo(x))]
+    achadas = {}
+    for _, (rotulo, _, _, respostas, _) in base:
+        nome = frozenset(_tokens_cargo(REGEX_ACESSO.sub("", rotulo)))
+        if nome in listadas and len(respostas) == quantas:
+            achadas.setdefault(nome, []).append((rotulo.strip(), respostas))
+    todas = [x for lista in achadas.values() for x in lista]
+    if len(achadas) < 2 or 2 * len(achadas) <= len(listadas) or any(r != todas[0][1] for _, r in todas):
+        return None
+    return todas[0]
+
+
+REGEX_ACESSO = re.compile(r"(?i)\s*[-–]\s*(?:pr[ée][-\s]?requisito|acesso direto)\s*$")
+
+
 def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
     """Seção do gabarito deste caderno, com a nota e o porquê (VinculoGabarito), ou None se o PDF não
     tem seção do tipo. Escolhe pelo tipo e turno e depois pelo cargo, conferido contra três fontes
@@ -810,7 +864,8 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
     # mesmo cargo e tipo, mas a prova do outro turno; se o turno elimina tudo, capa e gabarito divergem só no
     # rótulo do turno (TRF5: capa "TARDE", gabarito "Turno Manhã") e o turno não serve de filtro
     no_turno = [(k, s) for k, s in do_tipo if not (s[2] and turno_capa and s[2] != turno_capa)]
-    base = _da_mesma_parte(no_turno or do_tipo, capa)
+    cabeca = REGEX_FIM_CAPA.split(capa or "", 1)[0][:1200]
+    base = _da_mesma_parte(_da_mesma_jornada(no_turno or do_tipo, [cabeca, *([cargo] if isinstance(cargo, str) else cargo or [])]), capa)
     comuns = pedacos_comuns(sc[0] for _, sc in base)
 
     def pontuar(ubiquos):
@@ -847,7 +902,7 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
         # mesma nota numa fonte só não é empate se as outras fontes juntas desempatam: a capa quebra o cargo
         # em duas linhas e a 1ª ("GRUPO TÉCNICO EM ENFERMAGEM") casa inteira com a seção mais curta, mas a
         # página e o arquivo dizem "... - Especialização Técnica em Saúde do Trabalhador"
-        return nota - c[0] < MARGEM_EMPATE and soma - c[1] < MARGEM_SOMA
+        return nota - c[0] < MARGEM_EMPATE and soma - c[1] < MARGEM_SOMA and not _so_uma_tem_a_palavra(rotulo, c[4], ev)
     v = VinculoGabarito(None, rotulo.strip(), round(nota, 3), None if margem is None else round(margem, 3),
                         "baixa", len({normalizar(c[4]) for c in candidatos}))
     if rivais and (nota < NOTA_MINIMA or precisao < PRECISAO_MINIMA):
@@ -875,6 +930,9 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
         v.respostas = respostas
         v.confianca = ("alta" if nota >= NOTA_ALTA and (margem is None or margem >= 0.1)
                        else "media" if nota >= NOTA_SEGURA else "baixa")
+    if v.respostas is None and (pela_capa := _pelas_especialidades_da_capa(cabeca, capa, base)):
+        v.rotulo, v.respostas = pela_capa
+        v.confianca, v.motivo, v.conflito = "media", None, False
     return v
 
 
@@ -887,7 +945,9 @@ def gabarito_do_texto(texto, tipo, cargo, capa=None, url_prova=None):
 # ---------------------------------------------------------------- adapter ---
 class Fgv(BancaAdapter):
     id = "fgv"
-    versao_leitura = 1      # 1: cargos sem nome na página, curso de formação e 2ª aplicação separados, turno e parte no gabarito
+    # 1: cargos sem nome na página, curso de formação e 2ª aplicação separados, turno e parte no gabarito. 2: código colado no
+    # nome do arquivo, jornada (30h x 40h), títulos que só diferem numa palavra, especialidades listadas na capa. 3: número de tabela ou de fração que abria questão
+    versao_leitura = 3
     nome = "FGV"
 
     def listar_concursos(self, cliente: Cliente):
@@ -971,7 +1031,7 @@ class Fgv(BancaAdapter):
             questoes.append(QuestaoLida(
                 numero=q["numero"], enunciado=q["enunciado"], alternativas=q["alternativas"],
                 texto_apoio=q["texto_apoio"], imagens=nomes, imagens_sha=shas,
-                disciplina_raw=q["disciplina"], juridica=q["disciplina_juridica"]))
+                disciplina_raw=q["disciplina"], juridica=q["disciplina_juridica"], misturada=q.get("misturada", False)))
         return CadernoLido(questoes, questoes_da_capa(capa), doc.data, doc.nivel or _nivel(capa))
 
     def ler_gabarito(self, doc, cargo, textos):
@@ -979,11 +1039,9 @@ class Fgv(BancaAdapter):
         return v.respostas if v and v.respostas else {}
 
     def secoes_de_gabarito(self, doc, textos):
-        import pymupdf
         saida = []
         for _, pdf in textos:
-            with pymupdf.open(str(pdf)) as d:
-                texto = "\n".join(p.get_text() for p in d)
+            texto = texto_corrido(pdf)
             tipo = doc.caderno_tipo or tipo_da_capa(doc.capa)
             saida += [(rotulo, respostas) for rotulo, t, _, respostas, _ in
                       (secoes_do_gabarito(texto) or _secoes_pelo_regex(texto))
@@ -993,15 +1051,13 @@ class Fgv(BancaAdapter):
     def vincular_gabarito(self, doc, cargo, textos):
         """A seção usada e a nota dela; se nenhum PDF tem seção segura, devolve a recusa mais
         informativa (conflito com a capa vem antes de "nenhuma casa")."""
-        import pymupdf
         recusa = None
         for g, pdf in textos:
             errado = outro_turno(g.url, doc.cargo or cargo, doc.capa) if g is not None else None
             if errado:
                 recusa = recusa or errado
                 continue
-            with pymupdf.open(str(pdf)) as d:
-                texto = "\n".join(p.get_text() for p in d)
+            texto = texto_corrido(pdf)
             v = vincular_gabarito(texto, doc.caderno_tipo, [cargo, doc.cargo or cargo], doc.capa, doc.url)
             if v and v.respostas:
                 return v

@@ -38,6 +38,12 @@ CREATE TABLE IF NOT EXISTS questao_artigo (
   revisado INTEGER NOT NULL DEFAULT 0,  -- 1 = conferido por você na página de revisão
   PRIMARY KEY (questao_id, norma_id, artigo)
 );
+CREATE TABLE IF NOT EXISTS questao_artigo_duvida (    -- artigo que uma etapa deu como certo e a conferência final não aceitou
+  questao_id TEXT NOT NULL REFERENCES questao(id) ON DELETE CASCADE,
+  norma_id TEXT NOT NULL, artigo TEXT NOT NULL, fonte TEXT NOT NULL,
+  motivo TEXT NOT NULL,               -- ver `duvidas`
+  PRIMARY KEY (questao_id, norma_id, artigo)
+);
 CREATE INDEX IF NOT EXISTS ix_questao_artigo ON questao_artigo (norma_id, artigo);
 DROP VIEW IF EXISTS v_mapa_artigos;
 CREATE VIEW v_mapa_artigos AS
@@ -100,6 +106,38 @@ def _garantir_etapas(con):
         con.execute("ALTER TABLE questao_artigo ADD COLUMN revisado INTEGER NOT NULL DEFAULT 0")
 
 
+def duvidas(con, linhas):
+    """{(questão, norma, artigo): motivo} dos artigos `ok` que não passam na conferência final, a mesma para todas as etapas:
+    artigo_fora_da_lei    a lei está baixada e não tem esse artigo: a lei ou o número foram lidos errado (ou o texto está incompleto)
+    so_no_texto_de_apoio  o artigo só aparece no texto que a questão manda ler; a pergunta e as alternativas não o citam
+    resposta_desconhecida o artigo só aparece em alternativa e não se sabe qual é a certa: pode ser o da errada
+    enunciado_cita_outra_lei  o artigo veio de questão parecida, mas o enunciado cita outra lei ("a Constituição do Estado de Goiás
+                          dispõe…" parecida com uma da Constituição Federal)"""
+    com_texto = set()
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='norma_dispositivo'").fetchone():
+        com_texto = set(con.execute("SELECT DISTINCT norma_id, artigo FROM norma_dispositivo WHERE artigo IS NOT NULL"))
+    leis = {n for n, _ in com_texto}
+    papeis, do_enunciado = defaultdict(set), defaultdict(set)
+    for q, n, a, papel in con.execute("SELECT questao_id, norma_id, artigo, papel FROM questao_dispositivo WHERE artigo IS NOT NULL "
+                                      "AND norma_id IS NOT NULL"):
+        papeis[(q, n, str(a))].add(papel)
+    for q, n in con.execute("SELECT questao_id, norma_id FROM questao_norma_papel WHERE papel = 'enunciado' AND norma_id NOT LIKE 's%:%'"):
+        do_enunciado[q].add("cf:1988" if n.startswith("ec:") else n)       # a emenda muda a CF; súmula não é lei e não contradiz
+    saida = {}
+    for chave, (fonte, status, _, _) in linhas.items():
+        if status != "ok":
+            continue
+        if chave[1] in leis and (chave[1], chave[2]) not in com_texto:
+            saida[chave] = "artigo_fora_da_lei"
+        elif fonte == "citado" and papeis.get(chave) == {"apoio"}:
+            saida[chave] = "so_no_texto_de_apoio"
+        elif fonte == "citado" and "alternativa" in papeis.get(chave, ()) and not papeis[chave] & set(PAPEIS_OK):
+            saida[chave] = "resposta_desconhecida"
+        elif fonte == "inferido_vizinho" and do_enunciado.get(chave[0]) and chave[1] not in do_enunciado[chave[0]]:
+            saida[chave] = "enunciado_cita_outra_lei"
+    return saida
+
+
 def construir(caminho_db):
     """Refaz `questao_artigo` a partir das tabelas das etapas 1 e 2. Devolve a contagem por fonte e status."""
     con = sqlite3.connect(str(caminho_db))
@@ -154,12 +192,18 @@ def construir(caminho_db):
     for q, (norma, artigo, sim) in vizinhos_ok.items():
         if q not in com_ok:
             guardar(q, norma, artigo, "inferido_vizinho", "ok", sim)
-    aplicar_revisoes(con, linhas)
+    em_duvida = duvidas(con, linhas)
+    for chave in em_duvida:
+        linhas[chave] = (linhas[chave][0], "revisar", *linhas[chave][2:])
+    aplicar_revisoes(con, linhas)           # o que você decidiu na revisão vale sobre a conferência
     leis = mapa_de_leis(con, linhas)
     with con:
         con.execute("DELETE FROM questao_artigo")
         con.executemany("INSERT INTO questao_artigo (questao_id, norma_id, artigo, fonte, status, confianca, revisado) "
                         "VALUES (?,?,?,?,?,?,?)", [(*k, *v) for k, v in linhas.items()])
+        con.execute("DELETE FROM questao_artigo_duvida")
+        con.executemany("INSERT INTO questao_artigo_duvida VALUES (?,?,?,?,?)",
+                        [(*k, linhas[k][0], m) for k, m in em_duvida.items() if k in linhas])
         con.execute("DELETE FROM questao_lei")
         con.executemany("INSERT INTO questao_lei VALUES (?,?,?,?)", [(*k, *v) for k, v in leis.items()])
     contagem = {f"{f}:{s}": n for f, s, n in con.execute(

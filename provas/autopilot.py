@@ -17,7 +17,7 @@ from pathlib import Path
 from . import rodada
 from .bancas import adapter as obter_adapter
 from .core.http import Cliente
-from .lote import imprimir_relatorio
+from .lote import imprimir_relatorio, mais_demorados
 from .pipeline import Politica
 
 
@@ -66,6 +66,11 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
     imprimir_relatorio(resumos)
     if pedacos := db.tirar_fragmentos():
         print(f"cadernos pela metade retirados (outro tipo da mesma prova está inteiro no banco): {pedacos}")
+    if velhos := db.tirar_leituras_velhas():
+        print(f"cadernos de leituras antigas que contradiziam a mais nova da mesma prova, retirados: {velhos}")
+    if curadas := db.curar_gabaritos():
+        db.con.commit()
+        print(f"questões em que todos os cadernos hoje concordam na resposta, liberadas da revisão: {curadas}")
 
     etapa("2. o gabarito é do cargo certo?")
     novas, problemas, pior, partes = 0, [], False, []
@@ -127,7 +132,8 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
     else:
         try:
             tempos = [*etapa.tempos, *((f"   5. {nome}", round(s, 1)) for nome, s in partes or ())]
-            _, resumo = diagnostico.gerar(caminho, destino, tempos, falhas, gravar=not igual or bool(novas))
+            _, resumo = diagnostico.gerar(caminho, destino, tempos, falhas, gravar=not igual or bool(novas),
+                                         demorados=mais_demorados(resumos))
             print("\n" + "\n".join(resumo))
             print(f"\n  onde está cada dificuldade, com exemplos (é este o arquivo para mandar): {destino.resolve()}")
         except Exception as exc:        # o relatório não pode derrubar uma rodada que terminou bem

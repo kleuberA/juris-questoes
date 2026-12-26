@@ -391,7 +391,8 @@ class ClassificacaoJuridicaNormasEFalsosNegativos(unittest.TestCase):
                      "A Instrução Normativa CBMSC nº 04/2024 estabelece procedimentos",
                      "Conforme a Resolução - RDC nº 275/2002 da Anvisa, o estabelecimento",
                      "A Lei de Diretrizes e Bases da Educação Nacional (LDB) tem sido atualizada"):
-            self.assertEqual(self.nivel(enun), "sim", enun)
+            regra = classificar(enun, {"A": "sim", "B": "não"}, None, "fgv", ())[2]
+            self.assertIn(regra, ("cita_norma", "norma_so_mencionada"), enun)        # a norma foi vista; frase curta pode ficar em dúvida
 
     def test_numero_solto_nao_e_norma(self):
         for enun in ("Resolva o item 3 da lista e some 12 com 7.", "A resolução de problemas 3 exige cálculo.",
@@ -435,7 +436,7 @@ class ClassificacaoJuridicaDefeitosDeRegex(unittest.TestCase):
         return classificar(enun, {"A": "sim", "B": "não"}, None, "fgv", ())
 
     def test_n_maiusculo_e_norma(self):
-        self.assertEqual(self.resultado("Segundo a Resolução COFEN Nº 736/2024, analise as afirmativas.")[0], "sim")
+        self.assertEqual(self.resultado("Segundo a Resolução COFEN Nº 736/2024, analise as afirmativas.")[2], "norma_so_mencionada")
 
     def test_pronome_suas_nao_e_o_sistema_suas(self):
         self.assertNotEqual(self.resultado("O administrador toma decisões e suas escolhas orientam a equipe.")[2],

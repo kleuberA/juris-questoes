@@ -25,6 +25,8 @@ Cada citação do enunciado (ou do texto de apoio) recebe uma função:
             outra_lei       o comando pergunta por outra lei ("De acordo com o Código de Processo Penal").
             resposta_outro  a alternativa certa transcreve outro artigo da mesma lei (>= 4 trincas, >= 50%).
             regulamenta     "regulamenta os arts. 182 e 183".
+            referida_outra  o comando pergunta pelo "referido ato", e a última norma citada antes dele é outra ("a CF, em seu
+                            art. 225, impõe... o CNJ editou a Resolução nº 400/2021. De acordo com o referido ato").
   faixa     artigo de uma faixa ("arts. 37 a 42") que o texto não aponta. O apontado pelo vocabulário da questão (BM25
             só entre os artigos da faixa) fica `cobrado`.
 
@@ -46,7 +48,7 @@ from pathlib import Path
 from .alinhamento import Indice, esconder_citacoes, palavras
 from .normas import mencoes_de_normas
 
-VERSAO = 1
+VERSAO = 2
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_dispositivo_funcao (
@@ -156,6 +158,20 @@ SINAIS = ("comando", "item", "na_correta", "tipificacao", "outra_lei", "resposta
           "correta_0", "correta_1_4", "sem_texto", "negativa")
 
 
+REFERIDA = re.compile(r"(?i)\b(?:referid|mencionad|citad|aludid)[oa]\s+(?:ato|lei|legisla[çc][ãa]o|norma\w*|resolu[çc][ãa]o|diploma|decreto|portaria|"
+                      r"instru[çc][ãa]o)\b")
+
+
+def referida_outra(cit, enunciado):
+    """O comando pergunta pela "referida norma" e ela não é a da citação, que ficou para trás."""
+    t = _norm(enunciado)
+    pos, (ini, cmd) = t.find((cit["trecho"] or "")[:40]), comando(t)
+    if pos < 0 or pos >= ini or not REFERIDA.search(cmd) or _normas_do(cmd):
+        return False
+    antes = [m for m in mencoes_de_normas(t[:ini]) if not m.fraca and not m.norma_id.startswith(("sv:", "sumula"))]
+    return bool(antes) and antes[-1].inicio > pos and not _mesma_norma(antes[-1].norma_id, cit["norma_id"])
+
+
 def sinais(cit, enunciado, correta, indice=None, citados_na_correta=()):
     """Os sinais (0/1) que pesam para dizer se a citação é cobrada ou contexto. None se o trecho não foi achado."""
     t = _norm(enunciado)
@@ -226,6 +242,8 @@ def funcao(cit, enunciado, correta, indice=None, citados_na_correta=(), modelo=N
     ("arts. 37 a 42"), faixa (os artigos dela) e escolhido (o apontado pelo vocabulário)."""
     if cit.get("faixa") and len(cit["faixa"]) >= 3:
         return ("cobrado", "faixa_escolhido") if cit.get("escolhido") else ("faixa", "faixa")
+    if (cit["norma_id"], cit["artigo"]) not in set(citados_na_correta) and referida_outra(cit, enunciado):
+        return "contexto", "referida_outra"
     x = sinais(cit, enunciado, correta, indice, citados_na_correta)
     modelo = modelo or MODELO
     if x is None or modelo is None:

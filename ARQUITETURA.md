@@ -1259,6 +1259,7 @@ Medido no registro de uma execução com 738 concursos.
 **Não refazer o que não mudou** (`busca.py`, tabela `coleta_vista`). Concurso com preliminar ou caderno com defeito era relido inteiro a
 cada execução (789 cadernos). Agora cada página tem uma assinatura (documentos publicados + versão do leitor):
 - completo: a página só é reaberta depois de 7 dias; só provas de outros anos: 30 dias;
+- parado: ver a seção 43
 - esperando (falta o definitivo, ou o PDF não dá para ler): a página é aberta sempre, e os cadernos só são relidos se ela mudou, se
   `VERSAO_LEITURA` subiu ou se um download falhou por rede.
 
@@ -1411,12 +1412,86 @@ o gabarito por eixo: 420 respostas confirmadas, 8 anuladas, 2 a conferir. Noutro
 |---|---|
 | FCC | robots.txt proíbe coleta |
 | Vunesp, AOCP, Fundatec | não permitem coleta automática no site; o que há delas no catálogo vem de site de órgão |
-| IBFC | caderno público, gabarito pós-recurso só com login |
+| IBFC | caderno público, gabarito pós-recurso só com login; o TJMG publica os dois (2022, no catálogo) |
 | Avalia | caderno na área do candidato, com inscrição e senha |
 | Selecon (e quem publica no selecao.net.br) | robots.txt do servidor dos arquivos proíbe tudo |
-| Cesgranrio, Consulplan, Quadrix, IDECAN | o site recusa acesso automático (403); da Cesgranrio há o CNU 2024, publicado pelo governo |
+| Cesgranrio, Consulplan, Quadrix, IDECAN | o site recusa acesso automático (403); da Cesgranrio há o CNU 2024, publicado pelo governo, e da Consulplan os cartórios do Acre, publicados no CNJ |
 | IADES | robots.txt proíbe os robôs de IA, então não foi testado daqui |
-| Fundep | página de concursos realizados fora do ar |
+| Fundep | página de concursos realizados fora do ar; os arquivos novos estão no selecao.net.br, que proíbe tudo |
+| IBADE | site aberto, mas só 4 dos 96 concursos têm o caderno publicado: não compensa um leitor próprio |
 | Fepese | não respondeu |
 
 TRF3, TRF5 e TRT1 também recusam acesso automático.
+
+## 43. Coleta mais rápida, leituras velhas e gabaritos que faltavam (2026-12-26)
+
+**Velocidade.** O diagnóstico mostrou 4.251 s de coleta em 88 min de rodada.
+- O PDF do gabarito era relido para cada cargo do concurso. Agora o texto e as seções ficam na memória enquanto o arquivo é o mesmo
+  (`core/pdf.por_arquivo`, por caminho, tamanho e data). Em sefazam22, `coletar` com os arquivos já baixados caiu de 6,3 s para 2,5 s.
+- `parado` (`busca.py`): falta algo, mas a última prova tem mais de um ano e nada falhou por rede. A página espera 7 dias, como a dos completos.
+- A segunda passada de um concurso com gabarito trocado só acontece se, depois da primeira, ainda há divergência.
+- `questao_alias` ganhou índice por questão: apagar questão órfã varria a tabela inteira.
+- O relatório e o `diagnostico.txt` listam os concursos mais demorados.
+
+**Leituras velhas** (`db.tirar_leituras_velhas`). A coleta lê um tipo de cada prova; os outros tipos deixados por versões antigas nunca eram
+corrigidos e contradiziam a leitura nova. Sai o caderno antigo quando há outro da mesma prova (metade ou mais das questões em comum), inteiro, com
+definitivo, lido 6 h ou mais depois, e os dois divergem. O que foi corrigido ou conferido à mão fica. Tipos da mesma coleta que divergem continuam
+na revisão. Depois, `curar_gabaritos` libera as questões em que todos os cadernos concordam e troca a resposta guardada que nenhum deles dá mais.
+
+**Gabarito x cargo (FGV, `versao_leitura` 2).** Código colado ao nome do arquivo ("enfermagemnm205"), jornada (30 h x 40 h), títulos que só
+diferem numa palavra (TJ-RN 2023), especialidades listadas na capa (HUEM 2025) e "5 questões discursivas" tomado pelo total (TCE-PA 2024). Em 960
+pares prova x gabarito, 950 ficaram iguais, 10 ganharam respostas e nenhum perdeu.
+
+**Gabarito comum por nível (Cebraspe, `versao_leitura` 1).** DEPEN 2020: 8 cadernos tinham só as respostas dos específicos. A regra
+(`_parte_por_nivel`) só vale quando a função do cargo separa os níveis sem dúvida.
+
+**Sem solução nos arquivos publicados:** ApexBrasil 2021 (gabarito é imagem) e DPE-RS 2021 (a página não tem o gabarito em texto).
+
+**Definitivo pelo nome do arquivo (Cebraspe).** Em 59 cadernos (TC-DF, PC-DF, CAESB 2024 e um da POLITEC-RO) o definitivo saiu com outro título e a
+prova ficava com o preliminar. `_definitivo_pelo_arquivo` liga pelo código do arquivo, quando é único dos dois lados. Comparados 347 concursos, só
+esses e o DEPEN mudaram.
+
+**Bancas novas por sites oficiais dos órgãos** (o site da banca não é acessado):
+- **IBFC**, TJMG servidores 2022: 4 cadernos com Direito (01, 02, 03 e 14), gabarito pós-recurso e as anulações de 12/06/2023 (`anuladas`). As
+  "Noções de Direito" dos outros analistas são as mesmas do 03.
+- **Consulplan**, cartórios do Acre 2023 (página do CNJ): só há gabarito preliminar e a lista de recursos. As questões com recurso aceito (6, 60 e 63
+  do provimento) ou prejudicado (69 da remoção) ficam sem letra (`sem_resposta`); as demais, com selo de preliminar. As respostas dos quatro
+  tipos foram comparadas pelo texto da alternativa: 598 pares, nenhuma divergência.
+- **FAPEC**, Promotor MPMS 2026: 100 questões, 6 anuladas, definitivo.
+
+Ficaram de fora: Promotor MPMS 2024 (o texto do PDF vem cifrado pela fonte), cartórios de MS e MT (sem caderno publicado). MPSC proíbe a coleta dos
+documentos, MPSP recusa (403) e MPRO não respondeu.
+
+`leitor.ler_respostas` aceita a seção como texto solto: antes, cada letra virava uma âncora e a leitura caía, calada, na tabela errada.
+
+## 44. Leitura, filtro jurídico e artigo conferidos à mão (2026-12-26)
+
+O banco de teste (28 mil questões) foi lido por amostras. Cada erro com causa geral virou regra; o que nenhuma regra resolve vai para a revisão.
+
+**Leitura (FGV, `versao_leitura` 3).** Número de tabela ("Preto 4 7") ou de fração ("3/2") abria uma questão falsa e estragava as vizinhas.
+`_sem_celulas_de_tabela` troca esses inícios quando a sequência não encurta e sobram menos questões vazias. Em 552 cadernos (36.868 questões), 23
+foram consertados e os outros ficaram iguais. Dois jogos de alternativas na mesma questão (`misturada`) e a questão logo depois de uma vazia vão para
+revisão. `marcar_defeitos_soltos` faz o mesmo com o que já está guardado, e com a justificativa da banca dentro de uma alternativa
+(95 em SEPLAD-DF 2022).
+
+**É de Direito? (`juridica.VERSAO` 4).**
+- Sigla de outra matéria não é lei: CPC 01 (contabilidade), ECA (enzima), CPM (caminho crítico). Com artigo ao lado, é sempre a lei.
+- Norma citada só confirma se a pergunta se apoia nela; senão, `norma_so_mencionada`.
+- Regra e texto que se contradizem dão "revisar", nos dois sentidos.
+- Amostras lidas à mão: de 170 "sim", 1 errada (defeito de leitura já corrigido) e 10 de fronteira; de 60 "nao", nenhuma errada. Os rótulos estão em
+  `avaliacao/juridica.csv`. Os do grupo `novas` serviram para achar as regras, então o acerto neles é otimista; `novas_sim` e `novas_nao` são
+  sorteios feitos depois.
+- Bibliotecas: modelos do scikit-learn deram AUC de até 0,9907, contra 0,9897 do atual, e cobrem menos com 99% de precisão. Nenhuma foi adotada.
+
+**Artigo.**
+- "Referida norma" não aponta mais para a lei que só alterou a outra, nem escolhe quando há no meio um ato que não reconhecemos. Se o comando pergunta
+  pela "referida norma" e ela é outra, o artigo citado antes é contexto (`referida_outra`).
+- `alinhamento.contestar`: a transcrição perde a confirmação quando a resposta certa aponta outro artigo.
+- `mapa.duvidas` (tabela `questao_artigo_duvida`) barra o `ok` de artigo que a lei não tem, que só aparece no texto de apoio, que está numa alternativa
+  sem gabarito conhecido, ou que veio de questão parecida enquanto o enunciado cita outra lei.
+- Sorteios lidos à mão: citado, 35 sem erro claro (3 discutíveis); questão parecida, 35 com 2 erros e 4 discutíveis (os dois sorteios já com as
+  barreiras); transcrição, 35 com 1 erro (30 deles lidos antes das duas últimas barreiras, que não mexem nessa fonte). As amostras são pequenas:
+  servem para achar defeitos, não para prometer uma taxa.
+
+**Diagnóstico.** `diagnostico.txt` ganhou: vigias da extração (o certo é zero), como o filtro decidiu e as decisões mais fracas, comparação com as
+questões lidas à mão, de onde veio cada artigo confirmado e o que foi barrado, e uma amostra sorteada a cada rodada para leitura.

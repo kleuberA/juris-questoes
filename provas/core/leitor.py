@@ -549,6 +549,8 @@ def ler_respostas(texto, ancoras=None, tipo=None, n=None):
     """(respostas, motivo). Com âncoras, a primeira tabela depois delas; sem âncoras, a única tabela do tamanho certo
     ou a do tipo/versão pedido. Com mais de uma possível, não escolhe: devolve ({}, motivo)."""
     secoes = secoes_de_respostas(texto)
+    if isinstance(ancoras, str):        # um título solto viraria uma âncora por letra e cairia na tabela errada, calado
+        ancoras = [ancoras]
     if ancoras:
         pos = posicao_apos(texto, ancoras)
         if pos is None:
