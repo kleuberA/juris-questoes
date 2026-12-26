@@ -741,6 +741,12 @@ def ler_caderno_pdf(pdf):
         ("Considerando ..., julgue os itens a seguir."), que passa a ser o apoio dos próximos itens."""
         nonlocal apoio, justificativa
         linhas_j, justificativa = justificativa, None
+        marca = max((k for k, t in enumerate(linhas_j) if FIM_DA_JUSTIFICATIVA in t), default=None)
+        if marca is not None:       # "<FimJust>": o que vem depois é o comando dos próximos itens (se não vem nada, segue o anterior)
+            depois = [t for t in (linhas_j[marca].rsplit(FIM_DA_JUSTIFICATIVA, 1)[1].strip(), *linhas_j[marca + 1:]) if t]
+            if depois:
+                apoio = depois
+            return
         if formato == "multipla" and justificada is not None:
             # um segundo bloco para a mesma questão é o da seguinte, cujo cabeçalho não foi achado (CAESB 2024: a 53 ficava
             # com a resposta da 54)
@@ -778,6 +784,19 @@ def ler_caderno_pdf(pdf):
 
     for i, (np, col, x0, _y, texto) in enumerate(linhas):
         recuo = round(x0 - margens[i])
+        colada = REGEX_JUSTIFICATIVA_COLADA.search(texto) if formato != "multipla" else None
+        if colada and justificativa is None and (i in inicios or atual is not None):
+            # "...legislação infraconstitucional.JUSTIFICATIVA - Certo. Tanto a CF...": entregaria a resposta no enunciado
+            antes = texto[:colada.start()].rstrip()
+            if i in inicios:
+                fechar()
+                atual = {"numero": numero_em[i], "texto": [], "alts": {}, "letra": None, "apoio": list(apoio), "disciplina": disciplina}
+                antes = REGEX_ITEM.match(antes).group(2) if REGEX_ITEM.match(antes) else ""
+            atual["texto"].append(antes)
+            atual["resposta"] = RESPOSTA_JUSTIFICATIVA[colada.group(1).upper()]
+            fechar()
+            justificada, justificativa = questoes[-1], [texto[colada.start():]]
+            continue
         mj = REGEX_JUSTIFICATIVA.match(texto)
         mjme = REGEX_JUSTIFICATIVAS_ME.match(texto)
         if (mj or mjme) and i not in inicios:
@@ -877,8 +896,10 @@ PREFIXO_RESPOSTA = re.compile(r"^[A-Z]\d{5,}\s*[-–]\s*(?:CORRETO|ERRADO|ANULAD
 RESPOSTA_ESCRITA = {"CORRETO": "C", "ERRADO": "E", "ANULADO": "X"}
 # "PROVA OBJETIVA (P1) E GABARITO PRELIMINAR COM JUSTIFICATIVAS" (PC-DF e CAESB 2024): depois de cada item vem
 # "JUSTIFICATIVA - Errado. O rápido e elevado crescimento..."
-REGEX_JUSTIFICATIVA = re.compile(r"(?i)^\s*JUSTIFICATIVA\s*[-–:]\s*(CERT|ERRAD|ANULAD|C\b|E\b)")
-RESPOSTA_JUSTIFICATIVA = {"CERT": "C", "C": "C", "ERRAD": "E", "E": "E", "ANULAD": "X"}
+REGEX_JUSTIFICATIVA = re.compile(r"(?i)^\s*JUSTIFICATIVA\s*[-–:]\s*(CERT|CORRET|INCORRET|ERRAD|ANULAD|C\b|E\b)")
+REGEX_JUSTIFICATIVA_COLADA = re.compile(r"(?<=\S)\s*JUSTIFICATIVA\s*[-–:]\s*(?i:(CERT|CORRET|INCORRET|ERRAD|ANULAD)[OA]\b)")
+FIM_DA_JUSTIFICATIVA = "<FimJust>"
+RESPOSTA_JUSTIFICATIVA = {"CERT": "C", "CORRET": "C", "C": "C", "ERRAD": "E", "INCORRET": "E", "E": "E", "ANULAD": "X"}
 # múltipla escolha com justificativas (CAESB 2024): "||JUSTIFICATIVAS|| ||A|| - Incorreta. ... ||C|| - Correta. ..."
 # ou só "JUSTIFICATIVAS" sozinho na linha e "A - Errado. ...*/ B - CERTO. ...*/" (SEPLAD-DF 2022)
 REGEX_JUSTIFICATIVAS_ME = re.compile(r"^\s*(?:\|\|\s*JUSTIFICATIVAS?\s*\|\||JUSTIFICATIVAS?\s*$|"

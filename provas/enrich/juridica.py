@@ -35,7 +35,7 @@ from ..core.paralelo import mapear
 from . import texto_juridico
 
 NIVEIS = ("sim", "revisar", "nao")
-VERSAO = 4
+VERSAO = 5
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_juridica (
@@ -105,6 +105,7 @@ REGEX_TERMO_JURIDICO = re.compile(
     r"|\bbrasileir[oa]\s+(?:nat[oa]|naturalizad[oa])|\bher[ae]n[çc]a|\bherdeir|\btestamento|\binvent[áa]rio|\busucapi"
     r"|\bloca[çc][ãa]o\b|\blocador|\blocat[áa]ri|\bcompra\s+e\s+venda|\bm[úu]tuo|\bfian[çc]a\b|\bhipoteca|\bpenhor"
     r"|\bprescri[çc][ãa]o|\bdecad[êe]ncia|\bcuratela|\btutela\b|\bguarda\s+(?:dos\s+filhos|compartilhada|unilateral)"
+    r"|\bpenas?\s+(?:restritiv|privativ)as?|\bpol[íi]tica\s+criminal"
     r"|\bseguridade\s+social|\bdoa[çc][ãa]o\s+de\s+[óo]rg[ãa]os|\btransplante")
 # Vocabulário que só sugere Direito (dano, sanção, regulação...): não basta para "revisar" quando a disciplina está
 # confirmada fora do Direito, mas impede o "não" quando o domínio é só provável ou desconhecido.
@@ -129,11 +130,13 @@ REGEX_COMANDO_LINGUA = re.compile(
     r"(?i)(?:aspectos|estruturas|propriedades|elementos|recursos)\s+(?:gramaticais|lingu[íi]stic[oa]s|textuais|coesivos)"
     r"|(?:ideias|sentidos|estrutura(?:s|[çc][ãa]o)?|tipologia|informa[çc][õo]es)\s.{0,60}\btexto\b|corre[çc][ãa]o\s+gramatical")
 # Limiares da probabilidade do texto (enrich/texto_juridico.py), medidos em amostra lida à mão (ARQUITETURA.md, seção 34)
-NAO_ATE = 0.25          # regra diz "não", mas o texto passa disto: vai para "revisar"
+NAO_ATE = 0.35          # regra diz "não", mas o texto passa disto: vai para "revisar"
 SIM_DESDE = 0.80        # regra em dúvida e texto acima disto: "sim"
 SIM_CONTRA_ROTULO = 0.95
 NAO_SEM_REGRA = 0.15    # regra em dúvida e texto abaixo disto: "não"
 MIN_EVIDENCIAS = 5      # palavras conhecidas do modelo para ele dizer "não" sozinho
+NAO_CURTO, MIN_EVIDENCIAS_CURTO = 0.10, 2       # questão curta ("o ponto do boxplot é"): menos palavras, mas o texto mais claro
+NAO_COM_ROTULO = 0.05    # disciplina de Direito só sugerida (rótulo que vazou da seção ao lado): abaixo disto é Linux, contabilidade...
 SIM_POR_TERMOS = 0.60    # "sim" só por termos soltos ("legislação", "juiz", "jurídica"): o texto precisa concordar
 SIM_POR_DISCIPLINA = 0.35   # disciplina de Direito confirmada: abaixo disto é português ou economia na prova de Direito
 NORMA_DUVIDOSA = 0.50    # abaixo disto a norma citada só vale se a pergunta se apoia nela (`apoiada_na_norma`)
@@ -159,6 +162,8 @@ _LEIA_O_TEXTO = re.compile(r"(?i)^\W*(?:leia|observe|considere)\s+(?:o|os|a)\s+(
 
 def apoiada_na_norma(texto):
     """A pergunta trata do que uma lei diz (e não só a menciona de passagem num texto de outro assunto)."""
+    if re.search(r"(?i)\bquando\s+(?:for\s+)?(?:pertinente|cab[íi]vel|couber|necess[áa]rio),?\s+[ao]s?\s", texto):
+        return False        # "de programação de obras e considerando, quando pertinente, a Lei 14.133/2021, julgue": o item pode ser do BDI
     for m in REGEX_NORMA_CITADA.finditer(texto):
         if not _ATO_TECNICO.match(m.group(0)) and (
                 _ANTES_DA_NORMA.search(texto[max(0, m.start() - 90):m.start()])
@@ -217,7 +222,9 @@ def classificar(enunciado, alternativas, disciplina_raw=None, banca_id=None, car
             return "sim", pontos, "assunto_juridico", motivos
         # disciplina de Direito sugerida só pelo vocabulário não segura a questão; pelo cabeçalho ou cargo, segura
         rotulo_juridico = (d.get("juridica") and d.get("origem") != "conteudo") or _rotulo(disciplina_raw) is True
-        if p < NAO_SEM_REGRA and not rotulo_juridico and texto_juridico.evidencias(texto) >= MIN_EVIDENCIAS:
+        sabe = texto_juridico.evidencias(texto)
+        if p < (NAO_COM_ROTULO if rotulo_juridico else NAO_SEM_REGRA) and sabe >= MIN_EVIDENCIAS or \
+                p < NAO_CURTO and not rotulo_juridico and sabe >= MIN_EVIDENCIAS_CURTO:
             return "nao", pontos, "assunto_fora_do_direito", motivos
     return nivel, pontos, regra, motivos
 
@@ -285,6 +292,8 @@ def _regras(enunciado, alternativas, disciplina_raw, banca_id, cargos, disciplin
         return "revisar", pontos, "texto_fraco", motivos
     if _e_ingles(texto):
         return "nao", pontos, "lingua_inglesa", motivos
+    if _e_espanhol(texto):
+        return "nao", pontos, "lingua_espanhola", motivos
     return "revisar", pontos, "dominio_desconhecido", [*motivos, "nenhuma disciplina reconhecida e nenhum sinal jurídico"]
 
 
@@ -296,6 +305,14 @@ def _e_ingles(texto):
     en = sum(p in {"the", "of", "and", "to", "is", "in", "that", "it", "with", "as", "was", "for", "are", "which"} for p in palavras)
     pt = sum(p in {"de", "da", "do", "que", "em", "para", "com", "uma", "os", "as", "um", "não", "se", "por"} for p in palavras)
     return en >= 2 * max(pt, 1)
+
+
+def _e_espanhol(texto):
+    """Questão de Língua Espanhola: palavras funcionais que o português não tem."""
+    palavras = re.findall(r"[a-zà-úñ]+", texto.lower())
+    es = sum(p in {"el", "la", "los", "las", "y", "en", "del", "una", "con", "es", "al", "lo", "su", "por"} for p in palavras)
+    pt = sum(p in {"o", "os", "a", "as", "e", "em", "do", "da", "uma", "com", "é", "ao", "não"} for p in palavras)
+    return len(palavras) >= 8 and es >= 3 and es >= 2 * max(pt, 1)
 
 
 def _classificar_item(args):
@@ -329,9 +346,9 @@ def classificar_banco(caminho_db, refazer=True, log=print):
                                       "grupo": r["grupo"], "juridica": bool(r["juridica"])}
     contagem = {n: 0 for n in NIVEIS}
     qs = [q for q in con.execute("SELECT id, enunciado, texto_apoio, disciplina_raw FROM questao").fetchall()
-          if q["id"] not in ja and q["id"] in bancas]
+          if q["id"] not in ja]
     decisoes = mapear(_classificar_item, [
-        (q["enunciado"], alts.get(q["id"], {}), q["disciplina_raw"], bancas[q["id"]],
+        (q["enunciado"], alts.get(q["id"], {}), q["disciplina_raw"], bancas.get(q["id"]),
          tuple(cargos.get(q["id"], ())), discs.get(q["id"]), q["texto_apoio"]) for q in qs])
     for q, (nivel, pontos, regra, motivos) in zip(qs, decisoes):
         con.execute("INSERT OR REPLACE INTO questao_juridica VALUES (?,?,?,?,?,?)",

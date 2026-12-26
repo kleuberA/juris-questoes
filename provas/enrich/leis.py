@@ -27,7 +27,7 @@ from bs4 import BeautifulSoup
 from ..core.http import Cliente, sha256_arquivo, temporario
 from . import normas
 
-VERSAO = 2             # muda quando o divisor muda: as páginas em cache são divididas de novo, sem baixar
+VERSAO = 3             # muda quando o divisor muda: as páginas em cache são divididas de novo, sem baixar
 DIAS_SEM_FONTE = 30    # norma que o Planalto não tinha: só procura de novo depois disso (ou se a lista de endereços mudar)
 DIAS_CACHE = 90        # texto mais velho que isso é baixado de novo (a lei pode ter mudado), poucas por coleta
 RENOVAR_POR_COLETA = 40
@@ -330,9 +330,14 @@ def baixar(norma_id, destino_dir, cliente, refazer=False, log=print):
 _RISCO_INI, _RISCO_FIM, _FIM_LINHA = "\x01", "\x02", "\x03"
 _BLOCOS = ["p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote", "center"]
 
-REGEX_ART = re.compile(r"^Art\s?\.?\s*(\d{1,4}(?:\.\d{3})?)\s*(?:[º°o]|\.(?!\d))?(?:-([A-Z]{1,2})(?![A-Za-zà-ú]))?\s*[.\-–—]?\s*")
+# o Planalto também escreve "Art. . 195 -" (CLT), "Artigo 69." (Lei 4.320) e "Ar. 337."/"At. 248." (Código Eleitoral)
+REGEX_ART = re.compile(r"^(?:Art\s?|Ar(?=\.)|At(?=\.)|Artigo(?=\s+[\d.]+\s*[º°o]?\s*[.\-–—]))\.?(?:\s*\.)?\s*(\d{1,4}(?:\.\d{3})?)\s*(?:[º°o]|\.(?!\d))?(?:-([A-Z]{1,2})(?![A-Za-zà-ú]))?\s*[.\-–—]?\s*")
+REGEX_ART_PARTIDO = re.compile(r"^(Art\.\s*\d)\s(\d\.)")               # "Art. 5 7. (VETADO)" depois do 56
+# "Arts. 52 a 58. (Revogados...)", "Art. 561. e Art. 562. (Revogado...)": uma linha só para vários artigos
+_N_ART = r"(\d{1,4}(?:\.\d{3})?)\s*[º°o]?\s*\.?"
+REGEX_FAIXA = re.compile(rf"^Arts?\s?\.?\s*{_N_ART}\s*(?:a|ao|e)\s+(?:Art\s?\.?\s*)?{_N_ART}\s*[-–—]?\s*\(\s*(?:Revogad|Vetad)", re.I)
 # tratados promulgados por decreto: "Artigo 4 - Direito à vida", parágrafos "1. Toda pessoa..."
-REGEX_ART_TRATADO = re.compile(r"^Artigo\s+(\d{1,3})\b\s*(?:[-–—.:]\s*(.*))?$", re.I)
+REGEX_ART_TRATADO = re.compile(r"^Artigo\s+(\d{1,3})(?:[º°o]|\b)\s*(?:[-–—.:]\s*(.*))?$", re.I)
 REGEX_PAR_TRATADO = re.compile(r"^(\d{1,2})\.\s+(?=[A-ZÀ-Ú])")
 # títulos estruturais (vão para `secao`); o título curto logo antes de um artigo é a rubrica ("Roubo")
 REGEX_ESTRUTURA = re.compile(r"^(?:PARTE|LIVRO|T[ÍI]TULO|CAP[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O)\b", re.I)
@@ -468,6 +473,15 @@ def _maiusculo(texto):
     return len(letras) >= 3 and all(c.isupper() for c in letras)
 
 
+def _faixa_revogada(texto):
+    """["52", ..., "58"] de "Arts. 52 a 58. (Revogados pelo...)"; [] se a linha não é isso."""
+    m = REGEX_FAIXA.match(texto)
+    if not m:
+        return []
+    ini, fim = (int(_num(m.group(i))) for i in (1, 2))
+    return [str(n) for n in range(ini, fim + 1)] if 0 < fim - ini <= 100 else []
+
+
 def dividir(html, norma_id):
     """Unidades (caput, §, inciso, alínea) da página do Planalto, na ordem, com rubrica e seção do artigo."""
     linhas = _linhas(html)
@@ -482,6 +496,9 @@ def dividir(html, norma_id):
     rubrica = secao = None
     citando = False                      # dentro do texto que esta lei manda inserir em OUTRA ("passa a vigorar...")
     for texto, riscado in linhas:
+        m = REGEX_ART_PARTIDO.match(texto)
+        if m and art and art.isdigit() and re.sub(r"\D", "", m.group(0)) == str(int(art) + 1):
+            texto = m.group(1) + texto[m.start(2):]
         if not tratado and art is not None and (citando or REGEX_ABRE_CITACAO.match(texto)):
             # “Art. 1.783-A. ...” transcrito pela Lei 13.146 é artigo do Código Civil, não da 13.146: fica de fora.
             # Sem aspas de fechamento, o artigo seguinte da própria lei encerra a citação.
@@ -501,7 +518,8 @@ def dividir(html, norma_id):
             # CLT: decreto-lei de aprovação (arts. 1º e 2º), rodapé, e só então a Consolidação, que recomeça no
             # art. 1º. Se recomeça, o que veio antes era o ato de aprovação; se não, o resto da página é anexo/nota.
             m = REGEX_ART.match(texto)
-            if not (m and _num(m.group(1)) == "1" and not m.group(2)):
+            # "Art. 1º, § 1º Adesão de todos...": tabela do anexo (Decreto 10.540), não a lei recomeçando
+            if not (m and _num(m.group(1)) == "1" and not m.group(2)) or texto[m.end():].startswith(","):
                 continue
             unidades, apos_rodape, titulos, estrutura, rubrica, secao = [], False, [], {}, None, None
         if norma_id in ("cf:1988", "adct:1988") and art is not None and norma == "cf:1988" and REGEX_ADCT.match(texto):
@@ -523,6 +541,12 @@ def dividir(html, norma_id):
                 chave = (art, par, None, None)
             elif art and (m := REGEX_ALI.match(texto)):
                 chave = (art, par, inc, m.group(1))
+        elif (faixa := _faixa_revogada(texto)):
+            for art in faixa:
+                unidades.append(Unidade(norma_id, art, None, None, None, texto=texto, vigente=False, secao=secao))
+            atual = par = inc = None
+            titulos = []
+            continue
         else:
             m = REGEX_ART.match(texto)
             if m:
