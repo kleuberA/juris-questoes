@@ -128,6 +128,14 @@ MESMA_NO_LUGAR, MESMA_EM_OUTRO = 0.6, 0.9      # fração das palavras em comum 
 LIMITE_ALTERNATIVA = 1500     # alternativa maior que isso quase sempre é vazamento de leitura
 
 
+_JUSTIFICATIVA = re.compile(r"\bJUSTIFICATIVAS?\s*(?::|[A-E]\s*[-–])")
+
+
+def resposta_vazada(alternativas):
+    """A justificativa da banca ("JUSTIFICATIVAS A - Errado…") entrou no texto de uma alternativa e entrega a resposta."""
+    return any(_JUSTIFICATIVA.search(t or "") for t in alternativas)
+
+
 class Banco:
     def __init__(self, caminho):
         self.con = sqlite3.connect(str(caminho))
@@ -330,7 +338,7 @@ class Banco:
         usual = usual if vezes >= 10 and vezes >= 0.9 * len(questoes) else None
 
         candidatas = self._candidatas(cad.concurso_id, caderno_id)
-        vistos = {}
+        vistos, anterior_vazia = {}, False
         for q in questoes:
             if q.numero in protegidas:              # corrigida à mão: a linha antiga vale, a leitura nova não
                 self.con.execute("INSERT INTO aplicacao VALUES (?,?,?,?,?,?,?)",
@@ -352,6 +360,13 @@ class Banco:
             if ligaduras_perdidas(" ".join([enunciado, apoio or "", *alts.values()])):
                 motivos.add("simbolos")
                 rel.avisos.append(f"{rotulo}: palavra com letras perdidas (ligadura da fonte)")
+            if anterior_vazia and q.alternativas:
+                motivos.add("enunciado")      # os dois pedaços podem ter trocado de dono
+                rel.avisos.append(f"{rotulo}: a questão anterior ficou sem alternativas (texto dela pode estar aqui)")
+            anterior_vazia = not q.alternativas and not q.imagens
+            if q.misturada:
+                motivos.add("alternativas")
+                rel.avisos.append(f"{rotulo}: dois jogos de alternativas na mesma questão (duas questões misturadas?)")
             if not enunciado:
                 alerta(f"{rotulo}: enunciado vazio")
             elif len(enunciado) < 15 and not q.imagens:
@@ -584,19 +599,31 @@ class Banco:
         return {r["id"]: (r["texto_norm"], set(r["texto_norm"].split())) for r in linhas}
 
     def marcar_defeitos_soltos(self):
-        """Marca para revisão a questão dada como boa cujo texto guardado tem palavra com letras perdidas (entrou antes da
-        regra, ou o defeito é de outro caderno com a mesma questão). A que você corrigiu ou conferiu fica como está."""
+        """Marca para revisão a questão dada como boa cujo texto guardado tem palavra com letras perdidas, traz a justificativa da
+        banca numa alternativa ou vem logo depois de uma questão sem alternativas (entrou antes da regra, ou o defeito é de outro
+        caderno com a mesma questão). A que você corrigiu ou conferiu fica como está."""
         alts = defaultdict(list)
         for r in self.con.execute("SELECT questao_id, texto FROM alternativa"):
             alts[r["questao_id"]].append(r["texto"])
         suas = {r[0] for r in self.con.execute("SELECT questao_id FROM conferencia WHERE estado = 'ok'")}
         if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_corrigida'").fetchone():
             suas |= {r[0] for r in self.con.execute("SELECT questao_id FROM questao_corrigida")}
-        ruins = [q["id"] for q in self.con.execute("SELECT id, enunciado, texto_apoio FROM questao WHERE qa_status = 'ok'")
-                 if q["id"] not in suas
-                 and ligaduras_perdidas(" ".join([q["enunciado"] or "", q["texto_apoio"] or "", *alts[q["id"]]]))]
-        for qid in ruins:
-            self._marcar(qid, {"simbolos"})
+        depois_de_vazia = {r[0] for r in self.con.execute(
+            "SELECT b.questao_id FROM questao q JOIN aplicacao a ON a.questao_id = q.id "
+            "JOIN aplicacao b ON b.caderno_id = a.caderno_id AND b.numero = a.numero + 1 "
+            "WHERE NOT EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = q.id)")}
+        ruins = {}
+        for q in self.con.execute("SELECT id, enunciado, texto_apoio FROM questao WHERE qa_status = 'ok'"):
+            if q["id"] in suas:
+                continue
+            if ligaduras_perdidas(" ".join([q["enunciado"] or "", q["texto_apoio"] or "", *alts[q["id"]]])):
+                ruins[q["id"]] = "simbolos"
+            elif resposta_vazada(alts[q["id"]]):
+                ruins[q["id"]] = "alternativas"
+            elif q["id"] in depois_de_vazia and alts[q["id"]]:
+                ruins[q["id"]] = "enunciado"
+        for qid, motivo in ruins.items():
+            self._marcar(qid, {motivo})
         self.con.commit()
         return len(ruins)
 
@@ -639,6 +666,8 @@ class Banco:
         g = self._carregar(qid)
         if ligaduras_perdidas(" ".join([g["enunciado"], g["apoio"] or "", *g["alts"]])):
             conjunto.add("simbolos")
+        if resposta_vazada(g["alts"]):
+            conjunto.add("alternativas")
         self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
                          (",".join(sorted(conjunto)), "revisar" if conjunto else "ok", qid))
 

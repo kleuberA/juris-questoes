@@ -1,6 +1,7 @@
 """Lê o PDF de uma prova da FGV: questões, alternativas, textos de apoio e figuras; e reconhece normas, artigos,
 súmulas e vocabulário de lei no texto (reuso em enrich/). Usado por bancas/fgv.py, bancas/oficiais.py e core/leitor.py."""
 import re
+from bisect import bisect_left
 
 import pymupdf
 
@@ -681,6 +682,38 @@ def _sem_os_numeros_da_capa(linhas, inicios):
     return inicios
 
 
+def _vazias(linhas, inicios):
+    """Quantas questões da sequência ficaram sem nenhuma alternativa antes da seguinte."""
+    com = [i for i, l in enumerate(linhas) if REGEX_ALTERNATIVA.match(l)]
+    return sum(bisect_left(com, a) == bisect_left(com, b) for a, b in zip(inicios, inicios[1:]))
+
+
+def _sem_celulas_de_tabela(linhas, inicios):
+    """O "5" e o "6" de uma tabela, dentro da questão 4, abriam as questões 5 e 6: a 4 perdia as alternativas, e a "6" ficava com
+    o fim da 4 e as alternativas da 6 de verdade. Aqui cada número só abre questão depois de a anterior ter as alternativas.
+    Vale se a sequência não encurta e sobram menos questões sem alternativa; senão fica a de sempre."""
+    antes = _vazias(linhas, inicios)
+    if not antes:
+        return inicios
+    letras = [(i, m.group(1)) for i, l in enumerate(linhas) if (m := REGEX_ALTERNATIVA.match(l))]
+
+    def proxima(i):                         # a questão seguinte começa pela (A): o 3 de "3/2" antes da (E) ainda é da anterior
+        k = bisect_left(letras, (i, ""))
+        return letras[k][1] if k < len(letras) else None
+
+    outra, leu = [inicios[0]], False
+    esperado = int(REGEX_NUMERO.match(linhas[inicios[0]]).group(1)) + 1
+    for i in range(inicios[0] + 1, len(linhas)):
+        a = REGEX_ALTERNATIVA.match(linhas[i])
+        if a:
+            leu |= a.group(1) == "D"        # as 4 primeiras: o 15 de "2/15" entre a (A) e a (B) também não é questão
+        elif leu and (m := REGEX_NUMERO.match(linhas[i])) and int(m.group(1)) == esperado and i + 1 < len(linhas) \
+                and _parece_inicio(linhas, i) and _tem_alternativa_adiante(linhas, i, esperado) and proxima(i) == "A":
+            outra.append(i)
+            esperado, leu = esperado + 1, False
+    return outra if len(outra) >= len(inicios) and _vazias(linhas, outra) < antes else inicios
+
+
 def _inicios_das_questoes(linhas):
     """Começa na questão 1; se não achar nenhuma, o caderno só traz parte da prova (ex.: só os conhecimentos
     específicos, questões 41-70): tenta cada número que abre uma questão e fica com a sequência mais longa
@@ -719,6 +752,7 @@ def parse_questoes(linhas):
     linhas = alternativas_invertidas(_repor_parenteses(linhas))
     linhas = _desgrudar_numeros(linhas)
     inicios = _inicios_das_questoes(linhas)
+    inicios = _sem_celulas_de_tabela(linhas, inicios) if inicios else inicios
     primeiro_numero = int(REGEX_NUMERO.match(linhas[inicios[0]]).group(1)) if inicios else 1
     # cabeçalhos de disciplina: disciplina vigente em cada linha
     disciplina_na_linha, atual_disc, consumidas = {}, (None, None, None), set()
@@ -753,7 +787,7 @@ def parse_questoes(linhas):
             apoio_pendente = [trecho, _quantas_questoes(trecho)]
     for k, ini in enumerate(inicios):
         fim = inicios[k + 1] if k + 1 < len(inicios) else _fim_da_ultima(linhas, ini)
-        enunciado, alternativas, atual, extra = [], {}, None, None
+        enunciado, alternativas, atual, extra, misturada = [], {}, None, None, False
         for idx in range(ini + 1, fim):
             linha = linhas[idx]
             if extra is not None:                      # texto-base do que vem a seguir
@@ -772,6 +806,7 @@ def parse_questoes(linhas):
                 m = re.match(rf"^\s*({chr(ord(atual) + 1)})\)\s+(\S.*)$", linha) if atual < "E" else None
             if m:
                 atual = m.group(1)
+                misturada |= atual in alternativas and len(alternativas) >= 4       # segundo jogo de alternativas: outra questão entrou aqui
                 alternativas[atual] = [m.group(2)]
             elif atual:
                 alternativas[atual].append(linha)
@@ -802,6 +837,7 @@ def parse_questoes(linhas):
             "enunciado": limpar(" ".join(corpo)),
             "alternativas": alts,
             "imagens": [f"imagens/{n}" for n in imagens],
+            **({"misturada": True} if misturada else {}),
         }
         questoes.append(q)
     return questoes

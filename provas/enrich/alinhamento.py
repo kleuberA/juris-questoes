@@ -100,13 +100,14 @@ class Sugestao:
     evidencia: str | None = None
     trincas: int = 0
     confirmada: bool = False     # o BM25 escolheu o mesmo artigo em 1º lugar
+    contestada: bool = False     # a própria questão aponta para outro artigo (ver `contestar`): não confirma
     aprovado: bool = False       # rerank: a probabilidade passou do limiar medido (enrich/reranker.py)
 
     @property
     def status(self):
         if self.metodo == "rerank":
             return "ok" if self.aprovado else "revisar"
-        if self.metodo != "literal_enunciado" or self.artigo == "1":
+        if self.metodo != "literal_enunciado" or self.artigo == "1" or self.contestada:
             return "revisar"    # art. 1º ("Esta Lei dispõe sobre...") casa com a apresentação da lei no enunciado,
                                 # não com o que se cobra: 4 de 9 certas na medição de 2026-11-07
         forte = self.score >= LIMIAR_LITERAL and self.trincas >= TRINCAS_OK
@@ -256,11 +257,34 @@ def confirmar(literal, ranking):
     return literal
 
 
+RESPOSTA_INFORMATIVA = 40       # letras mínimas da alternativa certa para ela apontar um artigo ("Errado" e "I e II" não apontam)
+RESPOSTA_SEM_APONTAR = re.compile(r"(?i)^\s*(?:(?:apenas|somente|est[ãa]o)\b.{0,30}\b(?:itens?|afirmativas?|alternativas?|assertivas?|"
+                                  r"proposi[çc][õo]es)|(?:os\s+itens|todos|todas|nenhum)\b|[IVX]+\b\s*[,e.–-])")
+
+
+def contestar(literal, ranking, indice, enunciado, correta, normas):
+    """O enunciado transcreve um artigo só para apresentar o tema e a resposta está em outro ("o MP é instituição permanente
+    [art. 127]... fazem jus às garantias de" -> vitaliciedade, art. 128). Lidas à mão, em 2026-12-26, 28 das transcrições em que a
+    alternativa certa aponta para outros artigos: 1 em cada 4 estava errada, contra menos de 1 em 10 no resto. Também contesta a que não está
+    entre os 3 primeiros do BM25. A contestada vira sugestão a revisar."""
+    from .interpretacao import negativa
+    if literal is None:
+        return None
+    lab = (literal.norma_id, literal.artigo)
+    fora = lab not in [(s.norma_id, s.artigo) for s in ranking[:3]]
+    if not fora and len(correta or "") > RESPOSTA_INFORMATIVA and not RESPOSTA_SEM_APONTAR.match(correta) and not negativa(enunciado):
+        da_resposta = indice.ranking(correta, normas, 10)
+        fora = bool(da_resposta) and lab not in [(s.norma_id, s.artigo) for s in da_resposta]
+    literal.contestada = fora
+    return literal
+
+
 def inferir(indice, enunciado, correta, normas, n=3):
     """Sugestões de artigo para uma questão: a melhor transcrição (se houver) e o top-n do BM25."""
     sugestoes = []
     rank = indice.ranking(f"{enunciado} {correta}", normas, n)
-    for s in (confirmar(indice.literal(enunciado, normas), rank), indice.literal(correta, normas, "correta")):
+    lit = contestar(confirmar(indice.literal(enunciado, normas), rank), rank, indice, enunciado, correta, normas)
+    for s in (lit, indice.literal(correta, normas, "correta")):
         if s and not any((x.norma_id, x.artigo) == (s.norma_id, s.artigo) for x in sugestoes):
             sugestoes.append(s)
     for s in rank:
@@ -385,7 +409,7 @@ def avaliar(caminho_db, log=print, destino=None):
         enun, correta = (esconder_citacoes(t) for t in quest[q])
         normas = normas_q[q] & indice.normas
         rank = indice.ranking(f"{enun} {correta}", normas, 10, excluir=gold)
-        s = confirmar(indice.literal(enun, normas), rank)
+        s = contestar(confirmar(indice.literal(enun, normas), rank), rank, indice, enun, correta, normas)
         if s and s.status == "ok":
             lit["previsoes"] += 1
             lit["acertos"] += (s.norma_id, s.artigo) in gold

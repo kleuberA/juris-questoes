@@ -1463,3 +1463,35 @@ Ficaram de fora: Promotor MPMS 2024 (o texto do PDF vem cifrado pela fonte), car
 documentos, MPSP recusa (403) e MPRO não respondeu.
 
 `leitor.ler_respostas` aceita a seção como texto solto: antes, cada letra virava uma âncora e a leitura caía, calada, na tabela errada.
+
+## 44. Leitura, filtro jurídico e artigo conferidos à mão (2026-12-26)
+
+O banco de teste (28 mil questões) foi lido por amostras. Cada erro com causa geral virou regra; o que nenhuma regra resolve vai para a revisão.
+
+**Leitura (FGV, `versao_leitura` 3).** Número de tabela ("Preto 4 7") ou de fração ("3/2") abria uma questão falsa e estragava as vizinhas.
+`_sem_celulas_de_tabela` troca esses inícios quando a sequência não encurta e sobram menos questões vazias. Em 552 cadernos (36.868 questões), 23
+foram consertados e os outros ficaram iguais. Dois jogos de alternativas na mesma questão (`misturada`) e a questão logo depois de uma vazia vão para
+revisão. `marcar_defeitos_soltos` faz o mesmo com o que já está guardado, e com a justificativa da banca dentro de uma alternativa
+(95 em SEPLAD-DF 2022).
+
+**É de Direito? (`juridica.VERSAO` 4).**
+- Sigla de outra matéria não é lei: CPC 01 (contabilidade), ECA (enzima), CPM (caminho crítico). Com artigo ao lado, é sempre a lei.
+- Norma citada só confirma se a pergunta se apoia nela; senão, `norma_so_mencionada`.
+- Regra e texto que se contradizem dão "revisar", nos dois sentidos.
+- Amostras lidas à mão: de 170 "sim", 1 errada (defeito de leitura já corrigido) e 10 de fronteira; de 60 "nao", nenhuma errada. Os rótulos estão em
+  `avaliacao/juridica.csv`. Os do grupo `novas` serviram para achar as regras, então o acerto neles é otimista; `novas_sim` e `novas_nao` são
+  sorteios feitos depois.
+- Bibliotecas: modelos do scikit-learn deram AUC de até 0,9907, contra 0,9897 do atual, e cobrem menos com 99% de precisão. Nenhuma foi adotada.
+
+**Artigo.**
+- "Referida norma" não aponta mais para a lei que só alterou a outra, nem escolhe quando há no meio um ato que não reconhecemos. Se o comando pergunta
+  pela "referida norma" e ela é outra, o artigo citado antes é contexto (`referida_outra`).
+- `alinhamento.contestar`: a transcrição perde a confirmação quando a resposta certa aponta outro artigo.
+- `mapa.duvidas` (tabela `questao_artigo_duvida`) barra o `ok` de artigo que a lei não tem, que só aparece no texto de apoio, que está numa alternativa
+  sem gabarito conhecido, ou que veio de questão parecida enquanto o enunciado cita outra lei.
+- Sorteios lidos à mão: citado, 35 sem erro claro (3 discutíveis); questão parecida, 35 com 2 erros e 4 discutíveis (os dois sorteios já com as
+  barreiras); transcrição, 35 com 1 erro (30 deles lidos antes das duas últimas barreiras, que não mexem nessa fonte). As amostras são pequenas:
+  servem para achar defeitos, não para prometer uma taxa.
+
+**Diagnóstico.** `diagnostico.txt` ganhou: vigias da extração (o certo é zero), como o filtro decidiu e as decisões mais fracas, comparação com as
+questões lidas à mão, de onde veio cada artigo confirmado e o que foi barrado, e uma amostra sorteada a cada rodada para leitura.

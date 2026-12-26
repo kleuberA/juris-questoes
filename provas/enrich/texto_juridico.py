@@ -47,6 +47,45 @@ def contexto(apoio):
     return comando[-500:]
 
 
+# Sigla de lei que em outra matéria é outra coisa: "CPC 01" (Comitê de Pronunciamentos Contábeis), "inibidor da ECA" (enzima),
+# "PERT/CPM", "motor CC", "cimento CP II". Lidas como lei, ligavam contabilidade ao Código de Processo Civil.
+SIGLAS_COM_HOMONIMO = {
+    "CPC": re.compile(r"\bCPCs?\s*(?:n[ºo.]*\s*)?[-–]?\s*\d{2}\b(?!\s*/)|\bCPC\s*\d{2}\s*\(R|(?i:pronunciamentos?\s+(?:t[ée]cnicos?"
+                      r"|cont[áa]be|conceitua|CPC|do\s+comit)|comit[êe]\s+de\s+pronunciamentos|\bNBC\s+T)"),
+    "ECA": re.compile(r"(?i)\benzima|\binibidor|angiotensina|\bIECA\b"),
+    "CP": re.compile(r"\bCNE\s*/\s*CP\b|\bCP\s+(?:I|II|III|IV|V)\b|(?i:\bcimento)"),
+    "CPM": re.compile(r"(?i)\bPERT\b|caminho\s+cr[íi]tico"),
+    "CPP": re.compile(r"(?i)possibilidades\s+de\s+produ[çc]"),
+    "CC": re.compile(r"(?i)corrente\s+cont[íi]nua|centro\s+cir[úu]rgico|\bmotor\s+CC\b"),
+    "CDC": re.compile(r"(?i)centers?\s+for\s+disease|centro\s+de\s+controle\s+(?:e\s+preven[çc][ãa]o\s+)?de\s+doen[çc]as"),
+}
+_SIGLA_AMBIGUA = re.compile(r"\b(?:CPC|ECA|CPM|CPP|CDC|CP|CC|CF)\b")
+_CF_DE_LEI = re.compile(r"\b(?:[dnp]?el?a|[àa]|art\.?\s*\d+[^.]{0,20},)\s+CF\b|\bCF\s*/\s*(?:19)?88")
+_COM_ARTIGO = re.compile(r"(?i:\barts?\b\.?|\bartigos?\b|§|\binciso\b)[^.;]{0,60}?\b(CPC|ECA|CPM|CPP|CDC|CP|CC|CF)\b(?!\s*n?[º°.]?\s*\d)")   # "art. 422, do CC"
+SIGLA_FORA_DO_DIREITO = 0.20    # com o texto abaixo disto, a sigla ambígua não é a lei
+
+
+def siglas_alheias(texto):
+    """As siglas do texto que parecem de lei, mas são de outra matéria. `texto`: a questão inteira."""
+    achadas = set(_SIGLA_AMBIGUA.findall(texto))
+    if not achadas:
+        return achadas
+    fora = {s for s in achadas if s in SIGLAS_COM_HOMONIMO and SIGLAS_COM_HOMONIMO[s].search(texto)}
+    if achadas - fora:
+        from .juridica import REGEX_NORMA_CITADA
+        if probabilidade(texto, REGEX_NORMA_CITADA) < SIGLA_FORA_DO_DIREITO:
+            com_artigo = set(_COM_ARTIGO.findall(texto))
+            fora |= {s for s in achadas - fora - com_artigo if s != "CF" or not _CF_DE_LEI.search(texto)}
+    return fora
+
+
+def sem_siglas(texto, siglas):
+    """O texto com as siglas alheias trocadas por espaços do mesmo tamanho (as posições não mudam)."""
+    if not siglas or not texto:
+        return texto
+    return re.sub(rf"(?<!CNE/)\b(?:{'|'.join(sorted(siglas, key=len, reverse=True))})\b", lambda m: " " * len(m.group(0)), texto)
+
+
 def sinais(texto, sem=None):
     """Conjunto de palavras e pares do texto. `sem`: regex apagada antes (a citação da norma)."""
     if sem is not None:

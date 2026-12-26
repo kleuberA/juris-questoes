@@ -946,8 +946,8 @@ def gabarito_do_texto(texto, tipo, cargo, capa=None, url_prova=None):
 class Fgv(BancaAdapter):
     id = "fgv"
     # 1: cargos sem nome na página, curso de formação e 2ª aplicação separados, turno e parte no gabarito. 2: código colado no
-    # nome do arquivo, jornada (30h x 40h), títulos que só diferem numa palavra, especialidades listadas na capa
-    versao_leitura = 2
+    # nome do arquivo, jornada (30h x 40h), títulos que só diferem numa palavra, especialidades listadas na capa. 3: número de tabela ou de fração que abria questão
+    versao_leitura = 3
     nome = "FGV"
 
     def listar_concursos(self, cliente: Cliente):
@@ -1031,7 +1031,7 @@ class Fgv(BancaAdapter):
             questoes.append(QuestaoLida(
                 numero=q["numero"], enunciado=q["enunciado"], alternativas=q["alternativas"],
                 texto_apoio=q["texto_apoio"], imagens=nomes, imagens_sha=shas,
-                disciplina_raw=q["disciplina"], juridica=q["disciplina_juridica"]))
+                disciplina_raw=q["disciplina"], juridica=q["disciplina_juridica"], misturada=q.get("misturada", False)))
         return CadernoLido(questoes, questoes_da_capa(capa), doc.data, doc.nivel or _nivel(capa))
 
     def ler_gabarito(self, doc, cargo, textos):

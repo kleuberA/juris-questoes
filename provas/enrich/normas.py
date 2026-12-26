@@ -32,8 +32,9 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from ..core.paralelo import mapear
+from .texto_juridico import contexto, sem_siglas, siglas_alheias
 
-VERSAO = 1
+VERSAO = 2
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_dispositivo (
@@ -244,7 +245,7 @@ _TIPO_NUM = (r"(?P<tipo>(?i:Lei\s+Complementar(?:\s+(?:Federal|Estadual|Municipa
              r"|(?i:Resolu[çc][ãa]o|Portaria|Instru[çc][ãa]o\s+Normativa|Provimento|Circular|Delibera[çc][ãa]o))")
 REGEX_NORMA_NUMERADA = re.compile(
     r"\b" + _TIPO_NUM
-    + r"(?P<orgao>(?:(?:\s*[-–]\s*|\s+)(?:d[oa]\s+)?(?!N[ºo°.]|[Nn][ºo°.]?\s*\d)[A-Z][A-Za-z]{1,9}\b){0,2})"
+    + r"(?P<orgao>(?:(?:\s*[-–]\s*|\s+)(?:d[oa]\s+)?(?!N[ºo°.]|[Nn][ºo°.]?\s*\d)[A-Z][A-Za-z]{1,9}\b(?:/[A-Z]{2,9}\b(?!/))?){0,2})"
     + r"\s*,?\s*(?P<marca>[Nn](?:[ºo°]|\.\s*º|\.)\s*\.?\s*|(?i:n[úu]mero)\s+)?"
     + r"(?P<num>\d{1,3}(?:\.\d{3})+|\d{1,6})(?!\d)(?:\s*-\s*(?P<suf>[A-Z])\b)?"
     + r"(?:\s*\([^()\n]{1,30}\))?"
@@ -324,6 +325,7 @@ class Mencao:
     texto: str
     nome: str | None = None
     fraca: bool = False         # ver SIGLAS_AMBIGUAS / FAMILIAS_FRACAS
+    altera: bool = False        # citada só por ter alterado outra ("com a redação dada pela Lei X")
 
 
 @dataclass
@@ -731,6 +733,30 @@ def _artigos_da_lista(lista):
     return list(dict.fromkeys(a for a in arts if a and a != "0"))
 
 
+# "Lei nº 8.429/1992, com as alterações introduzidas pela Lei nº 14.230/2021": "os arts. 9º e 10 da citada lei" são da 8.429
+_NORMA_QUE_ALTERA = re.compile(r"(?i)\b(?:alterad|altera[çc]|reda[çc]|introduzid|inclu[ií]d|modificad|modifica[çc]|acrescentad|acrescid|atualizad)\w*"
+                               r"[^.;()]{0,60}\b(?:pel[oa]s?|por|d[oa]s?)\s+$")
+# ato citado entre a última norma reconhecida e o artigo: "a referida norma" é ele, não a anterior
+_ATO_DESCONHECIDO = re.compile(r"\b(?:Instru[çc][ãa]o\s+Normativa|Resolu[çc][ãa]o|Portaria|Decreto|Lei|NBR|NR|S[úu]mula|Provimento|Regimento|Regulamento|"
+                               r"Estatuto|Conven[çc][ãa]o|Tratado|Pacto|Protocolo)\b")
+
+
+def _referida(texto, mencoes, anteriores, ate, tipos):
+    """A norma de "da referida lei": a última citada antes que seja do tipo; a lei que só alterou outra é pulada. None quando um ato que
+    não foi reconhecido aparece no meio (o artigo é dele)."""
+    aqui = [x for x in mencoes if x.fim <= ate]
+    if tipos is None:
+        desde = aqui[-1].fim if aqui else 0
+        if _ATO_DESCONHECIDO.search(texto[desde:ate]):
+            return None
+    candidatas = [x for x in anteriores if not x.altera] + [
+        x for x in aqui if not _NORMA_QUE_ALTERA.search(texto[max(0, x.inicio - 90):x.inicio])]
+    for x in reversed(candidatas or [*anteriores, *aqui]):
+        if not x.norma_id.startswith(("sv:", "sumula")) and (tipos is None or _tipo_da_mencao(x) in tipos):
+            return x
+    return None
+
+
 @dataclass
 class _Grupo:
     inicio: int          # começo do trecho (inclui unidades antes do artigo)
@@ -768,12 +794,9 @@ def _grupos(texto, mencoes, anteriores):
                 nome = _sem_acento(ana.group("nome").lower())
                 nome = {"constituicao": "constituicao", "codigo": "codigo"}.get(nome, nome)
                 if nome in _ANAFORA_TIPO:
-                    tipos = _ANAFORA_TIPO[nome]
-                    previas = [x for x in anteriores + [x for x in mencoes if x.fim <= g.inicio]]
-                    for x in reversed(previas):
-                        if not x.norma_id.startswith(("sv:", "sumula")) and (tipos is None or _tipo_da_mencao(x) in tipos):
-                            g.norma, g.origem, g.fim_norma = x, "anafora", ana.end()
-                            break
+                    x = _referida(texto, mencoes, anteriores, g.inicio, _ANAFORA_TIPO[nome])
+                    if x:
+                        g.norma, g.origem, g.fim_norma = x, "anafora", ana.end()
         if not g.norma:
             # 2. norma logo antes: "Lei nº 5.010/1966, art. 62", "CF, art. 5º"
             for x in mencoes:
@@ -814,6 +837,9 @@ def detectar(enunciado, alternativas, texto_apoio=None, correta=None):
     `correta`: a chave da alternativa certa. Devolve Resultado."""
     partes = [("apoio", None, _limpar(texto_apoio)), ("enunciado", None, _limpar(enunciado))]
     partes += [("alternativa", k, _limpar(t)) for k, t in alternativas.items()]
+    alheias = siglas_alheias(" ".join([contexto(texto_apoio), *(t for p, _, t in partes if p != "apoio")]))
+    if alheias:                             # "CPC 01" contábil, "inibidor da ECA": sigla de outra matéria não é lei
+        partes = [(p, k, sem_siglas(t, alheias)) for p, k, t in partes]
     res = Resultado()
     anteriores = []                         # normas do apoio e do enunciado (para anáfora nas alternativas)
     pendentes = []                          # artigos sem norma, decididos no fim
@@ -847,6 +873,8 @@ def detectar(enunciado, alternativas, texto_apoio=None, correta=None):
                     if not g.norma:
                         pendentes.append(d)
         if parte in ("apoio", "enunciado"):
+            for x in mencoes:
+                x.altera = _NORMA_QUE_ALTERA.search(texto[max(0, x.inicio - 90):x.inicio]) is not None
             anteriores += mencoes
     # 4. artigo sem norma: se a questão só cita uma norma, ela é o palpite (fica em revisão)
     def unicas(mencoes):

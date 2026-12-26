@@ -18,6 +18,9 @@ Desde a VERSAO 3 (2026-12-23) as regras (`_regras`) são conferidas por um model
 reconhece a questão de Direito mesmo sem lei nem artigo citado. Ele tira do "não" o que parece jurídico, confirma parte do
 "revisar" e só decide sozinho com vocabulário conhecido suficiente (ARQUITETURA.md, seção 34).
 
+Desde a VERSAO 4 (2026-12-26) o modelo também confere o "sim": citar uma norma só basta quando a pergunta se apoia nela
+(`apoiada_na_norma`), e regra e texto que se contradizem dão "revisar" (seção 44).
+
 A disciplina vem de `questao_disciplina` (enrich/disciplinas.py), que só aceita o cabeçalho quando o
 texto o confirma. Do texto de apoio só contam o comando ("Com base na Lei X, julgue os itens") e o caso hipotético: provas de Português
 citam leis nos textos-base.
@@ -32,7 +35,7 @@ from ..core.paralelo import mapear
 from . import texto_juridico
 
 NIVEIS = ("sim", "revisar", "nao")
-VERSAO = 3
+VERSAO = 4
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_juridica (
@@ -127,12 +130,41 @@ REGEX_COMANDO_LINGUA = re.compile(
     r"|(?:ideias|sentidos|estrutura(?:s|[çc][ãa]o)?|tipologia|informa[çc][õo]es)\s.{0,60}\btexto\b|corre[çc][ãa]o\s+gramatical")
 # Limiares da probabilidade do texto (enrich/texto_juridico.py), medidos em amostra lida à mão (ARQUITETURA.md, seção 34)
 NAO_ATE = 0.25          # regra diz "não", mas o texto passa disto: vai para "revisar"
-SIM_CONTRADITO = 0.20   # regra diz "sim" sem norma citada, mas o texto fica abaixo disto: "revisar"
 SIM_DESDE = 0.80        # regra em dúvida e texto acima disto: "sim"
 SIM_CONTRA_ROTULO = 0.95
 NAO_SEM_REGRA = 0.15    # regra em dúvida e texto abaixo disto: "não"
 MIN_EVIDENCIAS = 5      # palavras conhecidas do modelo para ele dizer "não" sozinho
-REGRAS_FINAIS = {"banca_juridica", "cita_norma", "disciplina_juridica_confirmada", "lingua_portuguesa"}
+SIM_POR_TERMOS = 0.60    # "sim" só por termos soltos ("legislação", "juiz", "jurídica"): o texto precisa concordar
+SIM_POR_DISCIPLINA = 0.35   # disciplina de Direito confirmada: abaixo disto é português ou economia na prova de Direito
+NORMA_DUVIDOSA = 0.50    # abaixo disto a norma citada só vale se a pergunta se apoia nela (`apoiada_na_norma`)
+NORMA_IMPROVAVEL = 0.04  # abaixo disto é conta ou caso clínico que cita a lei de passagem
+LINGUA_DUVIDOSA = 0.50   # "gramática" com texto de Direito acima disto: vai para "revisar"
+REGRAS_FINAIS = {"banca_juridica"}
+
+# a pergunta se apoia na norma: "nos termos da Lei X", "previsto no Decreto Y", "a Lei X estabelece que"
+_ANTES_DA_NORMA = re.compile(
+    r"(?i)\b(?:nos\s+termos|com\s+base|base\s+legal|de\s+acordo|em\s+(?:acordo|conformidade|conson[âa]ncia|atendimento)|conforme|à\s+luz"
+    r"|segundo|consoante|com\s+fundamento|na\s+forma|para\s+(?:os\s+)?(?:efeitos?|fins)|previst[oa]s?|prev[êe]|estabelecid[oa]s?|disposto|disposi[çc][õo]es"
+    r"|determinad[oa]s?|definid[oa]s?|delimitad[oa]s?|princ[íi]pios?|caracter[íi]sticas?|exigid[oa]s?|institu[íi]d[oa]s?|regid[oa]s?|elencad[oa]s?|a\s+respeito|acerca|em\s+rela[çc][ãa]o|sobre|considerando"
+    r"|art(?:igo)?s?\.?\s*\d+)\b[^.;]{0,60}$")
+_DEPOIS_DA_NORMA = re.compile(
+    r"(?i)^[^.;]{0,120}?\b(?:estabelec\w+|disp[õo]e|disciplina|define|determina|prev[êe]|institu\w+|regulament\w+|permite|veda|autoriza"
+    r"|exige|considera|reconhece|elenca|explicita|assegura|garante|trata)\b")
+# ato técnico abaixo da lei: citado numa questão de saúde, obra ou contabilidade não faz dela uma questão de Direito
+_ATO_TECNICO = re.compile(r"(?i)^(?:resolu|portaria|instru|orienta|provimento|circular|delibera|parecer|nota\s|norma|conven|tratado|protocolo|rdc|nr"
+                          r"|plano\s|regimento|c[óo]digo\s+(?:de\s+(?:[ée]tica|obras)|d[eoa]s?\s+(?!(?:processo|defesa|tr[âa]nsito)\b)[a-zà-ú]))")
+
+_LEIA_O_TEXTO = re.compile(r"(?i)^\W*(?:leia|observe|considere)\s+(?:o|os|a)\s+(?:texto|trecho|charge|tirinha)")
+
+
+def apoiada_na_norma(texto):
+    """A pergunta trata do que uma lei diz (e não só a menciona de passagem num texto de outro assunto)."""
+    for m in REGEX_NORMA_CITADA.finditer(texto):
+        if not _ATO_TECNICO.match(m.group(0)) and (
+                _ANTES_DA_NORMA.search(texto[max(0, m.start() - 90):m.start()])
+                or _DEPOIS_DA_NORMA.search(re.sub(r"^[\d./\-]+", "", texto[m.end():m.end() + 170]))):
+            return True
+    return False
 
 CONFIAVEIS = {"cabecalho", "cabecalho+conteudo", "cargo", "vizinhas"}   # origens de disciplina com apoio do texto
 GRUPOS_FORA_DO_DIREITO = {"linguagens", "exatas", "tecnologia", "saude", "humanas", "tecnicas", "gestao", "educacao"}
@@ -158,6 +190,10 @@ def classificar(enunciado, alternativas, disciplina_raw=None, banca_id=None, car
     if REGEX_COMANDO_LINGUA.search(ctx):
         return "nao", 0, "lingua_portuguesa", ["o comando pede análise do texto"]
     enunciado = f"{ctx} {enunciado}".strip()
+    alheias = texto_juridico.siglas_alheias(" ".join([enunciado, *alternativas.values()]))
+    if alheias:         # "CPC 01" contábil, "inibidor da ECA": sigla de outra matéria não conta como lei
+        enunciado = texto_juridico.sem_siglas(enunciado, alheias)
+        alternativas = {k: texto_juridico.sem_siglas(t, alheias) for k, t in alternativas.items()}
     nivel, pontos, regra, motivos = _regras(enunciado, alternativas, disciplina_raw, banca_id, cargos, disciplina)
     if regra in REGRAS_FINAIS:
         return nivel, pontos, regra, motivos
@@ -165,9 +201,14 @@ def classificar(enunciado, alternativas, disciplina_raw=None, banca_id=None, car
     texto = " ".join([enunciado, *alternativas.values()])
     p = texto_juridico.probabilidade(texto, REGEX_NORMA_CITADA, modelo)
     motivos = [*motivos, f"assunto parece Direito: {p:.0%}"]
-    if nivel == "nao" and p >= NAO_ATE:
+    if nivel == "nao" and p >= (LINGUA_DUVIDOSA if regra == "lingua_portuguesa" else NAO_ATE):
         return "revisar", pontos, "texto_contradiz_nao", motivos
-    if nivel == "sim" and p < SIM_CONTRADITO:
+    if regra == "cita_norma":
+        apoiada = p >= NORMA_IMPROVAVEL and not _LEIA_O_TEXTO.search(enunciado) and apoiada_na_norma(enunciado)
+        if p >= NORMA_DUVIDOSA or apoiada:
+            return nivel, pontos, regra, motivos
+        return "revisar", pontos, "norma_so_mencionada", motivos
+    if nivel == "sim" and p < (SIM_POR_DISCIPLINA if regra == "disciplina_juridica_confirmada" else SIM_POR_TERMOS):
         return "revisar", pontos, "texto_contradiz_sim", motivos
     if nivel == "revisar":
         fora = d.get("status") == "ok" and d.get("origem") in CONFIAVEIS and d.get("grupo") in GRUPOS_FORA_DO_DIREITO

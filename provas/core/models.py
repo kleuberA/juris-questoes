@@ -91,6 +91,7 @@ class QuestaoLida:
     imagens_sha: list[str] = field(default_factory=list)  # entra no hash da questão
     disciplina_raw: str | None = None
     juridica: bool | None = None
+    misturada: bool = False         # dois jogos de alternativas lidos na mesma questão: o texto junta duas questões
 
 
 @dataclass
