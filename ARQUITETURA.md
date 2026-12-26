@@ -1405,5 +1405,18 @@ uma vez.
 larga meio em colunas, alternativas lado a lado e palavra partida por hífen invisível. A segunda leitura (`gabarito_posicional`) aprendeu
 o gabarito por eixo: 420 respostas confirmadas, 8 anuladas, 2 a conferir. Noutros 298 cadernos, nenhum selo mudou.
 
-**Outras bancas grandes.** O site da FCC proíbe coleta no robots.txt; TRF3, TRF5 e TRT1 recusam acesso automático. Nada disso é contornado: essas
-provas entram por `importar-pdf`.
+**Outras bancas grandes: o que cada site respondeu em 26/12/2026.** Nenhuma barreira é contornada; essas provas entram por `importar-pdf`.
+
+| banca | situação |
+|---|---|
+| FCC | robots.txt proíbe coleta |
+| Vunesp, AOCP, Fundatec | não permitem coleta automática no site; o que há delas no catálogo vem de site de órgão |
+| IBFC | caderno público, gabarito pós-recurso só com login |
+| Avalia | caderno na área do candidato, com inscrição e senha |
+| Selecon (e quem publica no selecao.net.br) | robots.txt do servidor dos arquivos proíbe tudo |
+| Cesgranrio, Consulplan, Quadrix, IDECAN | o site recusa acesso automático (403); da Cesgranrio há o CNU 2024, publicado pelo governo |
+| IADES | robots.txt proíbe os robôs de IA, então não foi testado daqui |
+| Fundep | página de concursos realizados fora do ar |
+| Fepese | não respondeu |
+
+TRF3, TRF5 e TRT1 também recusam acesso automático.
