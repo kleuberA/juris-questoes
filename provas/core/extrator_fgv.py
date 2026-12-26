@@ -702,7 +702,20 @@ def _inicios_das_questoes(linhas):
     return melhor if len(melhor) >= 3 else inicios
 
 
+REGEX_QUESTAO_SOZINHA = re.compile(r"(?i)^\s*quest[ãa]o\s*0*(\d{1,3})\s*[:.]?\s*$")
+
+
+def _numeros_por_extenso(linhas):
+    """Caderno em que toda questão abre com "Questão 12" sozinho na linha (cursos de formação da Receita Federal): vira só o
+    número. Exige a sequência 1..10 com alternativas, para não confundir com a parte discursiva dos outros cadernos."""
+    achadas = {int(m.group(1)): i for i in range(len(linhas) - 1, -1, -1) if (m := REGEX_QUESTAO_SOZINHA.match(linhas[i]))}
+    if not all(n in achadas and _tem_alternativa_adiante(linhas, achadas[n], n) for n in range(1, 11)):
+        return linhas
+    return [m.group(1) if (m := REGEX_QUESTAO_SOZINHA.match(l)) else l for l in linhas]
+
+
 def parse_questoes(linhas):
+    linhas = _numeros_por_extenso(linhas)
     linhas = alternativas_invertidas(_repor_parenteses(linhas))
     linhas = _desgrudar_numeros(linhas)
     inicios = _inicios_das_questoes(linhas)

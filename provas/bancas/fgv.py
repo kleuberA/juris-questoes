@@ -5,6 +5,7 @@ Cargo e nível vêm da estrutura da página do concurso: cada bloco de data traz
 O leitor do PDF fica em `core/extrator_fgv.py`.
 """
 import hashlib
+import os.path
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -130,6 +131,50 @@ def documentos_da_pagina(html, url_pagina):
     return docs
 
 
+FAMILIAS_APLICACAO = (("Curso de Formação", re.compile(r"curso de forma")), ("Reabertura", re.compile(r"reabertura")))
+
+
+def separar_aplicacoes(docs):
+    """A mesma página pode trazer a prova do concurso e, meses depois, a do curso de formação, a da reabertura e as sub
+    judice, com os mesmos cargos e tipos (RFB 2022: cinco aplicações do Auditor). Sem separar, a prova de 2023 recebia o
+    gabarito do curso de 2026. Cada gabarito preliminar sai no dia em que o caderno é publicado, e o definitivo é o
+    seguinte da mesma família. A primeira prova comum fica sem rótulo; as outras ganham o nome e a data."""
+    def familia(d):
+        texto = _sem_acento(d.rotulo)
+        return next((nome for nome, regex in FAMILIAS_APLICACAO if regex.search(texto)), "")
+
+    gabaritos = [d for d in docs if d.tipo_doc in ("gabarito_prelim", "gabarito_def") and d.data and not d.aplicacao]
+    provas = [d for d in docs if d.tipo_doc == "prova_objetiva" and d.data and not d.aplicacao]
+    datas = {}
+    for d in provas:
+        datas.setdefault((d.cargo, d.caderno_tipo), set()).add(d.data)
+    repetido = any(len(v) > 1 for v in datas.values())
+    if not repetido and not any(familia(g) for g in gabaritos):
+        return
+    rodadas, do_gabarito = [], []      # (família, data em que o caderno saiu)
+    for g in sorted(gabaritos, key=lambda g: (g.data, g.tipo_doc == "gabarito_def")):
+        nome = familia(g)
+        anterior = next((r for r in reversed(rodadas) if r[0] == nome), None)
+        separa = nome or repetido
+        if anterior is None or (separa and g.tipo_doc == "gabarito_prelim" and anterior[1] != g.data):
+            anterior = (nome, g.data)
+            rodadas.append(anterior)
+        do_gabarito.append((g, anterior))
+    primeira = next((r for r in rodadas if not r[0]), None)
+
+    def rotulo(rodada):
+        return None if rodada == primeira else f"{rodada[0] or 'Aplicação'} {rodada[1]:%d/%m/%Y}"
+
+    for g, rodada in do_gabarito:
+        g.aplicacao = rotulo(rodada)
+    for d in provas:
+        perto = min(rodadas, key=lambda r: abs((r[1] - d.data).days), default=None)
+        if perto and abs((perto[1] - d.data).days) <= 15:
+            d.aplicacao = rotulo(perto)
+        elif len(datas[(d.cargo, d.caderno_tipo)]) > 1 and d.data != min(datas[(d.cargo, d.caderno_tipo)]):
+            d.aplicacao = f"Aplicação {d.data:%d/%m/%Y}"     # sem gabarito próprio: não toma emprestado o de outra
+
+
 def subpaginas(html, ref):
     """Links /concursos/<slug>/<sub> da página (concursos divididos por edital/cargo/área)."""
     base = urlparse(ref.url).path.rstrip("/") + "/"
@@ -163,6 +208,46 @@ def _nomear_cargos(docs, rotulo_subpagina):
     nomes = {d.url: _cargo_do_arquivo(d.url) for d in sem}
     for d in sem:
         d.cargo = rotulo_subpagina if len(set(nomes.values())) == 1 and rotulo_subpagina else nomes[d.url]
+
+
+REGEX_TIPO_NO_NOME = re.compile(r"(?i)[\s_\-]*\btipo[\s_\-]*0*[1-9]\b(?:[\s_\-]+(?:\d|colorida|revisada|ajustada|alterada|retificad[ao]|\d{6}))*")
+REGEX_CODIGO_NO_FIM = re.compile(r"(?i)[\s_\-]*c?n[smf][a-z]{0,2}\d{2,3}$")
+REGEX_CODIGO_NO_INICIO = re.compile(r"(?i)^c?n[smf][a-z]{0,2}\d{2,3}[\s_\-]+")
+
+
+def _cargo_limpo_do_arquivo(url):
+    """'cns101-delegado-de-policia-cns101-tipo-1.pdf' -> 'Delegado de policia'."""
+    nome = re.sub(r"(?i)\.pdf$", "", unquote(urlparse(url).path.rsplit("/", 1)[-1])).replace("_", " ")
+    nome = REGEX_TIPO_NO_NOME.sub(" ", " ".join(nome.split())).strip(" -")
+    nome = re.sub(r"(?i)^([a-z]{1,5}\d{2,3})[\s\-]+(.+?)[\s\-]+\1$", r"\2", nome)     # "g002-anestesiologia-g002"
+    nome = REGEX_CODIGO_NO_INICIO.sub("", REGEX_CODIGO_NO_FIM.sub("", " ".join(nome.split()).strip(" -")))
+    nome = re.sub(r"\s\d{6}$", "", nome)
+    if " " not in nome:
+        nome = nome.replace("-", " ")
+    return nome[:1].upper() + nome[1:]
+
+
+def nomear_provas_sem_cargo(docs):
+    """A página principal às vezes lista "Tipo 1, Tipo 2..." de vários cargos sem dizer o nome de nenhum (PC-PR 2026: delegado,
+    agente e papiloscopista; TJ-RO 2021: sete cargos). Todas viravam o cargo "Único" e só UMA era lida. O nome vem do arquivo.
+    Um cargo só, ou arquivos sem nome útil (um por tipo: "anexo-sem-titulo-00306"), continua sem nome."""
+    sem = [d for d in docs if d.tipo_doc == "prova_objetiva" and not d.cargo]
+    nomes = {d.url: _cargo_limpo_do_arquivo(d.url) for d in sem}
+    codigos = {}        # o mesmo cargo em duas provas (SEPLAG-RJ 2026: CNS01 e CNS02): o código do arquivo separa
+    for d in sem:
+        if m := REGEX_CODIGO_NO_FIM.search(REGEX_TIPO_NO_NOME.sub("", re.sub(r"(?i)\.pdf$", "", unquote(d.url)))):
+            codigos.setdefault(_sem_acento(nomes[d.url]), {})[d.url] = m.group(0).strip(" _-").upper()
+    for do_nome in codigos.values():
+        if len(set(do_nome.values())) > 1:
+            nomes |= {url: f"{nomes[url]} ({codigo})" for url, codigo in do_nome.items()}
+    tipos = {}
+    for d in sem:
+        tipos.setdefault(_sem_acento(nomes[d.url]), []).append(d.caderno_tipo)
+    if len(tipos) < 2 or (all(len(t) == 1 for t in tipos.values()) and len({t[0] for t in tipos.values()}) == len(tipos)):
+        return
+    primeiro = {}
+    for d in sem:
+        d.cargo = primeiro.setdefault(_sem_acento(nomes[d.url]), nomes[d.url])
 
 
 # --------------------------------------------------------------- gabarito ---
@@ -436,7 +521,10 @@ def pontuar_cargo(rotulo, alvo, capa=None):
 REGEX_MARCA = re.compile(r"[A-E]\*{0,2}|\*")
 REGEX_PAGINA = re.compile(r"(?i)p[áa]gina\s+\d+\s+de\s+\d+")
 REGEX_FORA_DO_CABECALHO = re.compile(r"(?i)gabarito|aplicadas?\b|anulad|^\(\*\)")
-REGEX_TURNO_CAB = re.compile(r"(?i)\s*[-–—]\s*turno\s*:?\s*(manh[ãa]|tarde|noite)\s*$")
+# "- Turno: Manhã", "TIPO 1 (Manhã)" (RFB 2022), "TIPO 1 - MANHÃ" (SMF-RJ 2023)
+REGEX_TURNO_CAB = re.compile(r"(?i)\s*[-–—(]\s*(?:turno\s*:?\s*)?(manh[ãa]|tarde|noite)\s*\)?\s*$")
+REGEX_TURNO_DEPOIS_DE_PROVA = re.compile(r"(?i)^\s*prova\b[^-–—]{0,40}[-–—]\s*(manh[ãa]|tarde|noite)\s+(?=\S)")   # "PROVA 1 - MANHÃ Auditor"
+REGEX_DATA_POR_EXTENSO = re.compile(r"(?i)\bde\s+\w+\s+de\s+(?:19|20)\d\d\s*\.$")     # fim de um parágrafo do edital, não título
 REGEX_TURNO_CAPA = re.compile(r"(?im)(?:[-–—]\s*|^\W*)(manh[ãa]|tarde|noite)\b(?=\W*$|\s*[-–—)])")  # "– MANHÃ", linha "MANHÃ"
 REGEX_TURNO_PREFIXO = re.compile(r"(?i)^\s*(?:turno\s*:?\s*)?(manh[ãa]|tarde|noite)\s*(?:[-–—:]\s*|\s(?=\S))")  # "MANHÃ - AUDITOR", "TURNO: MANHÃ AUDITOR"
 REGEX_COR_NO_FIM = re.compile(r"(?i)\s*\((?:branca|verde|amarela|azul|rosa|cinza)\)\s*$")    # "... PROVA TIPO 1 (BRANCA)"
@@ -466,8 +554,8 @@ def _linhas_do_gabarito(texto):
     # um "c" minúsculo no meio das respostas (Câmara 2023, Área XIII) fazia a seção inteira se perder
     marca = [bool(REGEX_MARCA.fullmatch(x)) or x.isdigit() for x in saida]
     for i in range(1, len(saida) - 1):
-        if marca[i - 1] and marca[i + 1] and re.fullmatch(r"[a-e]\*{0,2}", saida[i]):
-            saida[i] = saida[i].upper()
+        if marca[i - 1] and marca[i + 1] and re.fullmatch(r"[a-e]\*{0,2}|[A-E]\.", saida[i]):     # "C." (RFB, curso de 2024)
+            saida[i] = saida[i].upper().rstrip(".")
     return saida
 
 
@@ -487,7 +575,7 @@ def _cabecalho_antes(L, i):
     partes = []
     for j in range(i - 1, max(-1, i - 4), -1):
         if L[j].isdigit() or REGEX_MARCA.fullmatch(L[j]) or REGEX_PAGINA.fullmatch(L[j]) \
-                or REGEX_FORA_DO_CABECALHO.search(L[j]):
+                or REGEX_FORA_DO_CABECALHO.search(L[j]) or REGEX_DATA_POR_EXTENSO.search(L[j]):
             break
         partes.insert(0, L[j])
     while partes and partes[0][:1].islower():     # título de cargo começa com maiúscula: o resto é prosa
@@ -502,7 +590,7 @@ def decompor_cabecalho(partes):
     m = REGEX_TURNO_CAB.search(h)
     if m:
         turno, h = _sem_acento(m.group(1)), h[:m.start()]
-    m = REGEX_TURNO_PREFIXO.match(h)
+    m = REGEX_TURNO_PREFIXO.match(h) or REGEX_TURNO_DEPOIS_DE_PROVA.match(h)
     if m:
         turno, h = _sem_acento(m.group(1)), h[m.end():]
     tipo = None
@@ -668,6 +756,46 @@ def _sem_sexo_no_titulo(secoes, evidencias):
     return saida
 
 
+REGEX_QUANTAS_QUESTOES = re.compile(r"(?i)conten(?:do|ha)\s+(\d+|[a-zçê]+)\s*(?:\([^)]*\)\s*)?quest")
+REGEX_PARTE_DA_CAPA = re.compile(r"(?im)^\s*prova\s+(?:objetiva\s+)?p?(i{1,3}|[1-3])\s*(?:$|[-–—])")
+REGEX_PARTE_DO_TITULO = re.compile(r"(?i)[-–—]\s*prova\s+(i{1,3}|[1-3])\s*$")
+
+
+def questoes_da_capa(capa):
+    m = REGEX_QUANTAS_QUESTOES.search(capa or "")
+    if not m:
+        return None
+    return int(m.group(1)) if m.group(1).isdigit() else NUMEROS.get(_sem_acento(m.group(1)))
+
+
+def _da_mesma_parte(base, capa):
+    """O cargo que faz duas provas tem duas seções com o mesmo título. A capa separa: "PROVA II" (SEFAZ-AM 2022) e "contendo
+    30 questões" (CGU 2021: 80 de manhã, 30 à tarde). Se nada na capa bate com alguma seção, ficam todas."""
+    numero = lambda t: {"i": "1", "ii": "2", "iii": "3"}.get(t.lower(), t)
+    if m := REGEX_PARTE_DA_CAPA.search(REGEX_FIM_CAPA.split(capa or "", 1)[0]):
+        parte = [(k, s) for k, s in base if (x := REGEX_PARTE_DO_TITULO.search(s[0])) and numero(x.group(1)) == numero(m.group(1))]
+        base = parte or base
+    if n := questoes_da_capa(capa):
+        base = [(k, s) for k, s in base if len(s[3]) == n] or base
+        # prova básica comum: "Auditor - TI", "Auditor - Correição"... repetem as mesmas respostas e a capa diz só "Auditor"
+        if len(base) > 1 and all(len(s[3]) == n and s[3] == base[0][1][3] for _, s in base):
+            comum = os.path.commonprefix([s[0].split() for _, s in base])
+            if len(_tokens_cargo(" ".join(comum))) >= 2 and len({s[0] for _, s in base}) > 1:
+                k, s = base[0]
+                base = [(k, (" ".join(comum).strip(" -–—"), *s[1:]))]
+    return base
+
+
+def _titulo_mais_completo(escolhido, candidatos, ev):
+    """Outra seção que tem todas as palavras do cargo que a escolhida tem e mais alguma: "Oficial da PM - Enfermeiro" casava com
+    "Aluno Oficial PM" havendo "Oficiais Enfermeiros - Enfermagem" no mesmo PDF (PM-AM 2021)."""
+    def casadas(rotulo):
+        titulo = _tokens_cargo(rotulo)
+        return {t for nome in ev.nomes for t in nome if any(_parecidos(t, x) for x in titulo)}
+    minhas = casadas(escolhido[4])
+    return [c for c in candidatos if c[3] != escolhido[3] and casadas(c[4]) > minhas]
+
+
 def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
     """Seção do gabarito deste caderno, com a nota e o porquê (VinculoGabarito), ou None se o PDF não
     tem seção do tipo. Escolhe pelo tipo e turno e depois pelo cargo, conferido contra três fontes
@@ -682,7 +810,7 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
     # mesmo cargo e tipo, mas a prova do outro turno; se o turno elimina tudo, capa e gabarito divergem só no
     # rótulo do turno (TRF5: capa "TARDE", gabarito "Turno Manhã") e o turno não serve de filtro
     no_turno = [(k, s) for k, s in do_tipo if not (s[2] and turno_capa and s[2] != turno_capa)]
-    base = no_turno or do_tipo
+    base = _da_mesma_parte(no_turno or do_tipo, capa)
     comuns = pedacos_comuns(sc[0] for _, sc in base)
 
     def pontuar(ubiquos):
@@ -737,6 +865,12 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
     elif nota < NOTA_SEGURA and _tokens_cargo(rotulo) and ev.capa_identifica:
         v.conflito = True
         v.motivo = f"a seção '{rotulo.strip()}' não confere com o cargo da capa (nota {nota:.2f})"
+    elif not (nota >= NOTA_ALTA and (margem is None or margem >= 0.1)) and (melhores := _titulo_mais_completo(candidatos[0], candidatos, ev)):
+        if any(c[3] != melhores[0][3] for c in melhores):
+            v.conflito = True
+            v.motivo = f"a seção '{rotulo.strip()}' não tem a especialidade do cargo, e outras têm"
+        else:
+            v.respostas, v.rotulo, v.confianca = melhores[0][3], melhores[0][4].strip(), "media"
     else:
         v.respostas = respostas
         v.confianca = ("alta" if nota >= NOTA_ALTA and (margem is None or margem >= 0.1)
@@ -753,6 +887,7 @@ def gabarito_do_texto(texto, tipo, cargo, capa=None, url_prova=None):
 # ---------------------------------------------------------------- adapter ---
 class Fgv(BancaAdapter):
     id = "fgv"
+    versao_leitura = 1      # 1: cargos sem nome na página, curso de formação e 2ª aplicação separados, turno e parte no gabarito
     nome = "FGV"
 
     def listar_concursos(self, cliente: Cliente):
@@ -801,10 +936,13 @@ class Fgv(BancaAdapter):
     def listar_documentos(self, cliente, ref):
         html = cliente.get(ref.url).text
         docs = documentos_da_pagina(html, ref.url)
+        nomear_provas_sem_cargo(docs)
+        separar_aplicacoes(docs)
         vistos = {d.url for d in docs}
         for url, rotulo in subpaginas(html, ref):     # páginas-índice (tceba, see-pe, aleto...)
             sub = documentos_da_pagina(cliente.get(url).text, url)
             _nomear_cargos(sub, rotulo)
+            separar_aplicacoes(sub)
             docs += [d for d in sub if d.url not in vistos]
             vistos |= {d.url for d in sub}
         return docs
@@ -834,11 +972,7 @@ class Fgv(BancaAdapter):
                 numero=q["numero"], enunciado=q["enunciado"], alternativas=q["alternativas"],
                 texto_apoio=q["texto_apoio"], imagens=nomes, imagens_sha=shas,
                 disciplina_raw=q["disciplina"], juridica=q["disciplina_juridica"]))
-        m = re.search(r"(?i)conten(?:do|ha)\s+(\d+|[a-zçê]+)\s*(?:\([^)]*\)\s*)?quest", capa)
-        esperado = None
-        if m:
-            esperado = int(m.group(1)) if m.group(1).isdigit() else NUMEROS.get(_sem_acento(m.group(1)))
-        return CadernoLido(questoes, esperado, doc.data, doc.nivel or _nivel(capa))
+        return CadernoLido(questoes, questoes_da_capa(capa), doc.data, doc.nivel or _nivel(capa))
 
     def ler_gabarito(self, doc, cargo, textos):
         v = self.vincular_gabarito(doc, cargo, textos)

@@ -19,7 +19,7 @@ import requests
 from .adiantar import JANELA, Adiantador, PaginasGuardadas
 from .core.http import Cliente
 from .lote import ResumoConcurso, ano_do_concurso, coletar_e_resumir
-from .pipeline import VERSAO_EXTRATOR, Politica, adiantar, pasta_do_concurso, selecionar
+from .pipeline import ROTULO_COMUM, VERSAO_EXTRATOR, Politica, adiantar, pasta_do_concurso, selecionar
 
 # um concurso costuma aplicar a prova até ~3 anos depois do ano do slug ('dnit23' -> 2026),
 # e processos seletivos usam o ano de ingresso ('fempar27' faz prova em 2026)
@@ -129,7 +129,13 @@ def faltam_cargos(db, concurso_id, docs, politica):
 
 
 def gabarito_trocado(db, concurso_id, docs):
-    """Algum caderno do banco usa um gabarito que hoje se sabe ser de outro (adapters que dizem os `donos` de cada um)?"""
+    """Algum caderno do banco usa um gabarito que hoje se sabe ser de outro (adapters que dizem os `donos` de cada um) ou
+    de outra aplicação da mesma página (a prova de 2023 com o gabarito do curso de formação de 2026)?"""
+    aplicacao = {d.url: d.aplicacao for d in docs}
+    if any(aplicacao[prova] != aplicacao[gab] and not {aplicacao[prova], aplicacao[gab]} <= set(ROTULO_COMUM)
+           for prova, gab in db.con.execute("SELECT url_prova, url_gabarito FROM caderno WHERE concurso_id=?", (concurso_id,))
+           if prova in aplicacao and gab in aplicacao):
+        return True
     provas = {d.url: (d.cargo, d.capa) for d in docs if d.tipo_doc == "prova_objetiva"}
     donos = {}
     for g in docs:
@@ -140,14 +146,18 @@ def gabarito_trocado(db, concurso_id, docs):
         "AND COALESCE(gabarito_origem, '') != 'preliminar'", (concurso_id,)) if donos.get(provas.get(prova)))
 
 
-def _pedido(anos, politica):
-    """Identifica o que foi pedido: mudar os anos, os cargos ou o leitor invalida o que se viu antes."""
+def _pedido(anos, politica, adapter):
+    """Identifica o que foi pedido: mudar os anos, os cargos ou o leitor (o geral ou só o daquela banca) invalida o que se viu
+    antes."""
     base = repr((sorted(_conjunto(anos)), replace(politica or Politica(), ano=None, anos=None), VERSAO_EXTRATOR, VERSAO_LEITURA))
+    if versao := getattr(adapter, "versao_leitura", 0):
+        base += str(versao)
     return hashlib.sha256(base.encode()).hexdigest()[:12]
 
 
 def _assinatura(docs):
-    return hashlib.sha256(repr(sorted((d.tipo_doc, d.url, d.cargo or "", d.caderno_tipo or "", str(d.data or "")) for d in docs))
+    return hashlib.sha256(repr(sorted((d.tipo_doc, d.url, d.cargo or "", d.caderno_tipo or "", str(d.data or ""),
+                                       *([d.aplicacao] if d.aplicacao not in ROTULO_COMUM else [])) for d in docs))
                           .encode()).hexdigest()[:24]
 
 
@@ -158,22 +168,22 @@ def paginas_dispensadas(db, adapter, anos, politica, refazer=False):
     return {r[0].split(":", 1)[1]: r[1] for r in db.con.execute(
         """SELECT concurso_id, situacao FROM coleta_vista WHERE concurso_id LIKE ? AND pedido = ? AND
            (situacao = 'completo' AND em > datetime('now', ?) OR situacao = 'fora' AND em > datetime('now', ?))""",
-        (f"{adapter.id}:%", _pedido(anos, politica), f"-{DIAS_COMPLETO} days", f"-{DIAS_FORA} days"))}
+        (f"{adapter.id}:%", _pedido(anos, politica, adapter), f"-{DIAS_COMPLETO} days", f"-{DIAS_FORA} days"))}
 
 
-def _anotar(db, cid, anos, politica, docs, situacao):
+def _anotar(db, cid, anos, politica, docs, situacao, adapter):
     with db.con:
         db.con.execute("INSERT OR REPLACE INTO coleta_vista (concurso_id, pedido, assinatura, situacao) VALUES (?,?,?,?)",
-                       (cid, _pedido(anos, politica), _assinatura(docs), situacao))
+                       (cid, _pedido(anos, politica, adapter), _assinatura(docs), situacao))
 
 
-def _igual_a_ultima(db, cid, anos, politica, docs):
+def _igual_a_ultima(db, cid, anos, politica, docs, adapter):
     """A página está como na última coleta, que terminou sem falha de rede?"""
     return db.con.execute(
         "SELECT 1 FROM coleta_vista WHERE concurso_id=? AND pedido=? AND assinatura=? "
         "AND NOT EXISTS (SELECT 1 FROM coleta_cargo c WHERE c.concurso_id = coleta_vista.concurso_id "
         "AND (c.situacao = 'temporaria' OR c.situacao = 'arquivo' AND coleta_vista.em <= datetime('now', ?)))",
-        (cid, _pedido(anos, politica), _assinatura(docs), f"-{HORAS_ARQUIVO} hours")).fetchone() is not None
+        (cid, _pedido(anos, politica, adapter), _assinatura(docs), f"-{HORAS_ARQUIVO} hours")).fetchone() is not None
 
 
 def _falta(db, cid, docs, anos, politica, sem_data):
@@ -265,7 +275,8 @@ def coletar_achados(descobertas, db, data_dir, anos, politica=None, cliente=None
         db.con.commit()
         if r.status != "erro":
             cid = f"{adapter.id}:{ref.slug}"
-            _anotar(db, cid, anos, politica, docs, "esperando" if _falta(db, cid, docs, anos, politica, aviso) else "completo")
+            _anotar(db, cid, anos, politica, docs, "esperando" if _falta(db, cid, docs, anos, politica, aviso) else "completo",
+                    adapter)
         fila[i] = None
         if adiantador:
             adiantador.esquecer(pasta_do_concurso(data_dir, adapter, ref))
@@ -292,7 +303,7 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
             palpite = ano_do_concurso(ref)
             if palpite and palpite < min(anos) and boas > len(abertos) / 2 and isinstance(docs, requests.HTTPError) and not so_listar:
                 sem_pagina.append(ref.slug)
-                _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, [], "fora")
+                _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, [], "fora", adapter)
                 continue
             erro = f"{type(docs).__name__}: {docs}"
             log(f"  ({i}/{len(abertos)}) {ref.slug}: página ilegível ({erro})")
@@ -306,7 +317,7 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
             # concurso do período cuja prova ainda não saiu: entra no relatório para não sumir em silêncio
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "vazio", detalhe=detalhe))
         elif situacao == "nao" and not so_listar:
-            _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, docs, "fora")
+            _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, docs, "fora", adapter)
     if sem_pagina:
         log(f"[{adapter.id}] {len(sem_pagina)} concurso(s) anteriores a {min(anos)} sem página no site; nova olhada em {DIAS_FORA} dias")
     log(f"[{adapter.id}] {len(achados)} concurso(s) com prova em {periodo}: "
@@ -318,7 +329,7 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
     for i, (ref, aviso, docs, paginas) in enumerate(achados, 1):
         cid = f"{adapter.id}:{ref.slug}"
         falta = refazer or _falta(db, cid, docs, anos, politica, aviso)
-        if falta and not refazer and _igual_a_ultima(db, cid, anos, politica, docs):
+        if falta and not refazer and _igual_a_ultima(db, cid, anos, politica, docs, adapter):
             log(f"[{adapter.id}] ({i}/{len(achados)}) {ref.slug}: nada novo na página desde a última coleta")
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "pulado", detalhe="nada novo na página"))
         elif falta:
@@ -326,5 +337,5 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
         else:
             log(f"[{adapter.id}] ({i}/{len(achados)}) {ref.slug}: já no banco, com gabarito definitivo")
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "pulado", detalhe="já coletado"))
-            _anotar(db, cid, anos, politica, docs, "completo")
+            _anotar(db, cid, anos, politica, docs, "completo", adapter)
     return resumos, fila

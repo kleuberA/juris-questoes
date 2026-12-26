@@ -15,7 +15,7 @@ from .core.models import alternativas_validas
 from .core.pdf import ligaduras_perdidas
 
 CONTROLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f�]")
-CABECALHO = re.compile(r"(?i)(?:EXAME\s+D[EO]\s+ORDEM\s+UNIFICADO[^.?!]{0,40}?(?:TIPO|P[áa]gina)|\bTipo\s+\w+\s*[–-]\s*P[áa]gina\s+\d+|PROVA\s+APLICADA\s+EM|"
+CABECALHO = re.compile(r"(?i)(?:EXAME\s+D[EO]\s+ORDEM\s+UNIFICADO[^.?!]{0,40}?(?:TIPO|P[áa]gina)|\bTipo\s+\w+\s*[–-]\s*P[áa]gina\s+\d+|PROVA\s+APLICADA\s+EM\s*:?\s*\d{1,2}/|"
                        r"P[áa]gina\s+\d+\s+de\s+\d+)")
 LIMITE_ALTERNATIVA = 1500
 
