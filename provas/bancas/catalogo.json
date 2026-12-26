@@ -416,5 +416,178 @@
     "data": "2021-10-24"
    }
   ]
+ },
+ {
+  "banca": "cesgranrio",
+  "slug": "cnu-2024",
+  "nome": "Concurso Público Nacional Unificado (CNU) 2024",
+  "ano": 2024,
+  "orgao": "MGI",
+  "esfera": "federal",
+  "pagina": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas",
+  "provas": [
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/manha/prova-7-gabarito-1-gestao-governamental-e-administacao-publica-manha.pdf",
+    "cargo": "Blocos 1 a 7 - Conhecimentos Gerais (manhã)",
+    "com_discursiva": true,
+    "n": 20,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-manha.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 7 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/manha/prova-8-gabarito-1-nivel-intermediario-manha.pdf",
+    "cargo": "Bloco 8 - Nível Intermediário (manhã)",
+    "com_discursiva": true,
+    "n": 15,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-manha.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 8 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/tarde/prova-9-gabarito-1-infraestrutura-exatas-e-engenharia-tarde.pdf",
+    "cargo": "Bloco 1 - Infraestrutura, Exatas e Engenharia (tarde)",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-tarde.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 1 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/tarde/prova-10-gabarito-1-tecnologia-dados-e-informacao-tarde.pdf",
+    "cargo": "Bloco 2 - Tecnologia, Dados e Informação (tarde)",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-tarde.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 2 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/tarde/prova-11-gabarito-1-ambiental-agrario-e-biologicas-tarde.pdf",
+    "cargo": "Bloco 3 - Ambiental, Agrário e Biológicas (tarde)",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-tarde.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 3 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/tarde/prova-12-gabarito-1-trabalho-e-saude-do-servidor-tarde.pdf",
+    "cargo": "Bloco 4 - Trabalho e Saúde do Servidor (tarde)",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-tarde.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 4 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/tarde/prova-13-gabarito-1-educacao_-saude_desenvolvimento-social-e-direitos-humanos-tarde.pdf",
+    "cargo": "Bloco 5 - Educação, Saúde, Desenvolvimento Social e Direitos Humanos (tarde)",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-tarde.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 5 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/tarde/prova-14-gabarito-1-setores-economicos-e-regulacao-tarde.pdf",
+    "cargo": "Bloco 6 - Setores Econômicos e Regulação (tarde)",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-tarde.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 6 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/tarde/prova-15-gabarito-1-gestao-governamental-e-administracao-publica-tarde.pdf",
+    "cargo": "Bloco 7 - Gestão Governamental e Administração Pública (tarde)",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-tarde.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 7 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   },
+   {
+    "url": "https://www.gov.br/gestao/pt-br/concursonacional/caderno-de-provas/tarde/prova-16-gabarito-1-nivel-intermediario-tarde.pdf",
+    "cargo": "Bloco 8 - Nível Intermediário (tarde)",
+    "n": 45,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.gov.br/gestao/pt-br/concursonacional/gabaritos-finais/cpnu2024_gabaritosoficiais_todos-os-blocos-tarde.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BLOCO 8 –",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2024-08-18"
+   }
+  ]
  }
 ]

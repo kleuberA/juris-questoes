@@ -293,5 +293,35 @@ class Paralelo(unittest.TestCase):
         self.assertEqual(paralelo.mapear(dobro, range(500), minimo=10, bloco=7), [2 * x for x in range(500)])
 
 
+class SegundaLeituraDosFormatosNovos(unittest.TestCase):
+    def test_varias_provas_em_colunas_na_mesma_pagina(self):        # CNU 2024: "1- E", uma coluna por eixo, "Anulada"
+        import tempfile
+        from pathlib import Path
+        import pymupdf
+        from provas.core import gabarito_posicional as g
+        blocos = ["ECEBADECBA" + "CADEBEBBDC" + "ADBCC*EECA", "CADCEACBAC" + "CABCEDAEEA" + "ABCEECEDBA"]
+        with tempfile.TemporaryDirectory() as t, pymupdf.open() as d:
+            pagina = d.new_page()
+            for b, letras in enumerate(blocos):
+                for n, letra in enumerate(letras, 1):
+                    x, y = 80 + 100 * ((n - 1) // 10), 100 + 300 * b + 23 * ((n - 1) % 10)
+                    pagina.insert_text((x, y), f"{n}-", fontsize=11)
+                    pagina.insert_text((x + 22, y), "Anulada" if letra == "*" else letra, fontsize=11)
+            d.save(str(Path(t) / "g.pdf"))
+            trechos = g.ler_trechos(Path(t) / "g.pdf")
+        for letras in blocos:
+            guardadas = {n: (l, False) for n, l in enumerate(letras, 1)}
+            self.assertEqual(g.conferir(guardadas, trechos)[0], set(guardadas))
+            errada = {**guardadas, 3: ("A" if letras[2] != "A" else "B", False)}
+            self.assertNotIn(3, g.conferir(errada, trechos)[0])
+
+    def test_resposta_impressa_no_item_sem_codigo(self):            # AGSUS
+        from provas.core.gabarito_posicional import _respostas_no_texto
+        self.assertEqual(_respostas_no_texto("1 CORRETO | Texto. 2 ERRADO - ANULADO | Texto. 3 ERRADO | Texto."), [(1, "C"), (2, "*"), (3, "E")])
+        self.assertEqual(_respostas_no_texto("4 B0702515 - ALTERADO PARA ERRADO | Texto."), [(4, "E")])
+        self.assertEqual(_respostas_no_texto("ITEM 1 GABARITO: CERTO JULGUE O ITEM. Texto. ITEM 2 GABARITO: ANULADO x"), [(1, "C"), (2, "*")])
+        self.assertEqual(_respostas_no_texto("o item 3 CORRETO segundo a banca"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

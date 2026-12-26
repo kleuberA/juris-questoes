@@ -649,6 +649,25 @@ def outro_turno(url_gabarito, cargo, capa):
     return VinculoGabarito(None, motivo=f"o gabarito é do turno '{gabarito}' e a prova é do turno '{prova}'", conflito=True)
 
 
+REGEX_SEXO = re.compile(r"(?i)\s*[-–(]\s*(?:masculino|feminino)\s*\)?\s*$")
+
+
+def _sem_sexo_no_titulo(secoes, evidencias):
+    """"Soldado - Masculino" e "Soldado - Feminino" com as mesmas respostas são uma prova só (PM-CE), e às vezes o
+    gabarito só traz um deles (PM-RJ 2024): o sexo, que nem a capa nem a página citam, sai do título. Se a capa cita o
+    sexo, ou as respostas diferem, os títulos ficam como estão."""
+    if re.search(r"(?i)masculin|feminin", " ".join(str(e or "") for e in evidencias)):
+        return secoes
+    grupos = {}
+    for s in secoes:
+        grupos.setdefault((REGEX_SEXO.sub("", s[0]), s[1], s[2]), []).append(s)
+    saida = []
+    for (rotulo, *_), grupo in grupos.items():
+        iguais = grupo[0][0] != rotulo and all(s[3] == grupo[0][3] for s in grupo)
+        saida += [(rotulo, *grupo[0][1:])] if iguais else grupo
+    return saida
+
+
 def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
     """Seção do gabarito deste caderno, com a nota e o porquê (VinculoGabarito), ou None se o PDF não
     tem seção do tipo. Escolhe pelo tipo e turno e depois pelo cargo, conferido contra três fontes
@@ -657,7 +676,7 @@ def vincular_gabarito(texto, tipo, cargo, capa=None, url_prova=None):
     ev = evidencias_do_caderno(cargo, capa, url_prova)
     turno_capa = turno_da_capa(capa)
     tipo = tipo if tipo is not None else tipo_da_capa(capa)
-    secoes = secoes_do_gabarito(texto) or _secoes_pelo_regex(texto)
+    secoes = _sem_sexo_no_titulo(secoes_do_gabarito(texto) or _secoes_pelo_regex(texto), [cargo, capa, url_prova])
     do_tipo = [(k, s) for k, s in enumerate(secoes)       # sem tipo na página nem na capa: o desempate não adivinha
                if tipo is None or str(s[1] or "").upper() == str(tipo).upper()]
     # mesmo cargo e tipo, mas a prova do outro turno; se o turno elimina tudo, capa e gabarito divergem só no

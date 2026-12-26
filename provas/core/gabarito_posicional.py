@@ -12,7 +12,7 @@ import re
 from bisect import bisect_right
 from collections import defaultdict
 
-NUMERO = re.compile(r"0*(\d{1,3})[ºª.):]?")
+NUMERO = re.compile(r"0*(\d{1,3})[ºª.):]?[-–]?")          # "11", "11.", "11-"
 JUNTOS = re.compile(r"0*(\d{1,3})[.)\-–:]+([A-E]|\*|ANULADA)(\*{0,2})", re.I)     # "01-A", "13.B"
 MARCA = re.compile(r"\*?([A-E])\*{0,2}|(\*{1,2}|#|[XN]|anulad[ao]s?|nula)", re.I)
 TRACO = re.compile(r"[-–—:.|]+")
@@ -28,7 +28,7 @@ def _marca(t):
 
 
 def _pares_da_pagina(palavras):
-    """[(número, marca, x, y)] nos dois arranjos: número acima da marca e número à esquerda."""
+    """[(número, marca, x, y)] em cada arranjo: número acima da marca, à esquerda, e uma lista por coluna alinhada."""
     nums, marcas, juntos, linhas = [], [], [], defaultdict(list)
     for x0, y0, x1, y1, t in palavras:
         t = t.strip()
@@ -39,7 +39,7 @@ def _pares_da_pagina(palavras):
             juntos.append((int(m.group(1)), _marca(m.group(2)) or ANULADA, x0, (y0 + y1) / 2))
         if (m := _marca(t)) is not None:
             marcas.append((x0, y0, x1, y1, m))
-    acima, esquerda = [], list(juntos)
+    acima, esquerda, pela_margem = [], list(juntos), []
     por_faixa = defaultdict(list)
     for n in nums:
         por_faixa[int((n[0] + n[2]) / 2) // 20].append(n)
@@ -54,7 +54,18 @@ def _pares_da_pagina(palavras):
                  if w[2] <= x0 + 1 and abs((w[1] + w[3]) / 2 - cy) < alt * 0.4 and not TRACO.fullmatch(w[4])]
         if antes and (n := NUMERO.fullmatch(max(antes, key=lambda w: w[2])[4])):
             esquerda.append((int(n.group(1)), m, cx, cy))
-    return acima, esquerda
+            pela_margem.append((int(n.group(1)), m, x0, cy))       # "Anulada" é mais larga que "B": só a margem as alinha
+    # colunas de verdade: margens a menos de 3 pontos umas das outras são a mesma (a grade fixa de `_trechos` partia a coluna)
+    colunas, anterior = {}, None
+    for x in sorted({p[2] for p in pela_margem}):
+        colunas[x] = colunas[anterior] if anterior is not None and x - anterior < 3 else colunas.get(anterior, -1) + 1
+        anterior = x
+    # cada coluna é um arranjo à parte: com várias provas na página, o fim da 1ª coluna de uma emendava no começo da 2ª
+    # coluna de outra (CNU 2024: 1-10 do bloco 2 com 11-20 do bloco 1)
+    por_coluna = defaultdict(list)
+    for n, m, x, y in pela_margem:
+        por_coluna[colunas[x]].append((n, m, 0, y))
+    return acima, esquerda, *por_coluna.values()
 
 
 def _trechos(pares):
@@ -76,7 +87,9 @@ def _trechos(pares):
 
 
 # Provas que já trazem a resposta impressa em cada questão (Cebraspe): não há tabela nenhuma para ler pela posição
-NO_ITEM = re.compile(r"(?<!\S)(\d{1,3}) [A-Z]\d{5,} [-–] (CORRETO|ERRADO|ANULADO)\b(?: [-–] (ANULADO))?")
+NO_ITEM = re.compile(r"(?<!\S)(\d{1,3}) (?:[A-Z]\d{5,} [-–] (?:ALTERADO PARA )?(CORRETO|ERRADO|ANULADO)\b(?: [-–] (ANULADO))?"
+                     r"|(?:ALTERADO PARA )?(CORRETO|ERRADO)(?: [-–] (ANULADO))? \|)")          # AGSUS 2026, sem o código do item
+ITEM_ROTULADO = re.compile(r"(?<!\S)ITEM (\d{1,3}) GABARITO: (CERTO|ERRADO|ANULADO)\b")      # AGSUS 2025
 CABECALHO_QUESTAO = re.compile(r"(?<!\S)(?:QUEST[ÃA]O|Quest[ãa]o) (\d{1,3})(?!\S)")
 ABRE_JUSTIFICATIVAS = re.compile(r"(?<!\S)(?:\|\|)?JUSTIFICATIVAS(?:\|\|)?(?!\S)")
 LETRA_JUSTIFICADA = re.compile(r"\|\|([A-E])\|\||(?:(?<=JUSTIFICATIVAS )|(?<=\*/)|(?<=\*/ ))([A-E]) ?[-–]")
@@ -86,7 +99,8 @@ JUSTIFICATIVA_CE = re.compile(r"(?<!\S)JUSTIFICATIVA ?[-–:] ?(?i:(cert)[oa]|(e
 
 def _respostas_no_texto(texto):
     """[(número, marca)] das respostas impressas junto de cada questão, na ordem em que o PDF foi gravado."""
-    itens = [(int(n), ANULADA if a or r == "ANULADO" else r[0]) for n, r, a in NO_ITEM.findall(texto)]
+    itens = [(int(n), ANULADA if a or b or r == "ANULADO" else (r or s)[0]) for n, r, a, s, b in NO_ITEM.findall(texto)] \
+        or [(int(n), ANULADA if r == "ANULADO" else r[0]) for n, r in ITEM_ROTULADO.findall(texto)]
     if itens:
         return itens
     cabecalhos = [(m.start(), m.end(), int(m.group(1))) for m in CABECALHO_QUESTAO.finditer(texto)]

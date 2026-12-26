@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlparse
 
 from .bancas.base import BancaAdapter
 from .core.db import Banco
-from .core.http import Cliente, temporario
+from .core.http import ArquivoForaDoAr, Cliente, temporario
 from .core.models import CARGO_UNICO, Caderno, GabaritoItem, Relatorio
 from .core.normalize import normalizar, slug
 
@@ -92,6 +92,27 @@ def _descartar_se_nao_for_objetiva(lido, minimo=0.5):
         lido.alertas.append(f"só {com_alternativas} de {len(lido.questoes)} itens têm alternativas: "
                             "caderno sem questões de múltipla escolha (discursivo?), nada importado")
         lido.questoes = []
+
+
+REGEX_OUTRO_DOCUMENTO = re.compile(
+    r"(?i)^\s*(resultado\s+(?:preliminar\s+|definitivo\s+|final\s+)?da\s+prova\s+objetiva)\b")
+REGEX_CAPA_DISCURSIVA = re.compile(r"(?im)^\s*prova\s+(?:escrita\s+)?discursiva\b[^\n]{0,30}$")
+
+
+def outro_documento(caminho):
+    """O que é o PDF, quando não é prova objetiva: lista de resultados (cpnu2: 6 mil páginas de inscritos) ou caderno só
+    discursivo publicado entre as objetivas. None na dúvida: caderno vazio continua aparecendo no diagnóstico."""
+    import pymupdf
+    try:
+        with pymupdf.open(str(caminho)) as d:
+            capa = d[0].get_text()
+    except Exception:
+        return None
+    if REGEX_OUTRO_DOCUMENTO.match(capa) and re.search(r"(?i)inscri[çc][ãa]o", capa):
+        return "lista de resultados"
+    if REGEX_CAPA_DISCURSIVA.search(capa) and not re.search(r"(?i)objetiv|m[úu]ltipla", capa):
+        return "prova discursiva"
+    return None
 
 
 def ler(adapter, doc, caminho, saida):
@@ -392,6 +413,11 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     if completo:
                         break
                 doc, sha, lido, nome_pasta, fidelidade = escolhido
+                outro = None if lido.questoes else outro_documento(baixar(doc)[0])
+                if outro:
+                    db.tirar_vazio(concurso.id, doc.url)
+                    log(f"  [fora   ] {cargo}: o PDF é {outro}, não prova objetiva")
+                    continue
                 rel_img = f"{adapter.id}/{ref.slug}/cadernos/{nome_pasta}/imagens"
                 for q in lido.questoes:
                     q.imagens = [f"{rel_img}/{n}" for n in q.imagens]
@@ -435,7 +461,8 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
             db.anotar_coleta(concurso.id, cargo, fase, "ok")
         except Exception as exc:    # um cargo ruim não derruba o concurso inteiro
             depois = temporario(exc)
-            db.anotar_coleta(concurso.id, cargo, fase, "temporaria" if depois else "definitiva")
+            db.anotar_coleta(concurso.id, cargo, fase, "arquivo" if isinstance(exc, ArquivoForaDoAr) else
+                             "temporaria" if depois else "definitiva")
             resultados.append(Resultado(cargo, None, erro=f"{type(exc).__name__}: {exc}"))
             log(f"  [{'depois ' if depois else 'erro   '}] {cargo}: "
                 + (f"{exc} (a próxima coleta tenta de novo)" if depois else f"{type(exc).__name__}: {exc}"))

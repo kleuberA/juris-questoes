@@ -52,6 +52,33 @@ class TestNumeracao(unittest.TestCase):
         solta = prova([1]) + ["3 de maio de 2020 foi a data do evento anunciado aqui no texto"]
         self.assertEqual(len(L.parse_questoes(solta)), 1)
 
+    def test_codigo_interno_no_lugar_do_numero(self):         # CBMERJ 2023, ALEP 2024, CM Fortaleza 2024
+        for codigo in ("NMCB109-00_08", "uestão NSCE016-00_06"):
+            linhas = prova(range(1, 8))
+            linhas[linhas.index("4")] = codigo
+            self.assertEqual([x["numero"] for x in L.parse_questoes(linhas)], list(range(1, 8)))
+            linhas = prova(range(1, 8))
+            linhas[linhas.index("7")] = codigo                      # a última
+            self.assertEqual(len(L.parse_questoes(linhas)), 7)
+
+    def test_codigo_interno_ao_lado_do_numero_nao_conta(self):
+        linhas = prova(range(1, 8))
+        linhas.insert(linhas.index("4"), "NMCB109-00_08")           # o número 4 também foi impresso
+        self.assertEqual([x["numero"] for x in L.parse_questoes(linhas)], list(range(1, 8)))
+        linhas = prova([1, 2, 3, 6, 7])
+        linhas.insert(linhas.index("6"), "NMCB109-00_08")           # falta mais de uma: não adivinha qual é
+        self.assertEqual(len(L.parse_questoes(linhas)), 3)
+
+    def test_questao_n_travessao_com_o_enunciado_na_linha_seguinte(self):       # IBGE 2021
+        linhas = prova(range(1, 6))
+        linhas[linhas.index("3")] = "Questão 3 – "
+        self.assertEqual(len(L.parse_questoes(linhas)), 5)
+
+    def test_numero_no_topo_da_coluna_nao_e_cabecalho(self):        # PM-CE 2021: "5" colado no cabeçalho
+        texto = (312, 62, 452, 110, "Analise o seguinte texto humorístico:", 1, 0)
+        self.assertTrue(L._numero_no_topo([(312, 45, 320, 56, "5 \n", 0, 0), texto], 0))
+        self.assertFalse(L._numero_no_topo([(555, 45, 560, 56, "5 \n", 0, 0), texto], 0))      # número da página
+
     def test_sequencia_curta_demais_nao_inventa_questoes(self):
         self.assertEqual(L.parse_questoes(prova([7, 8])), [])
 
@@ -141,6 +168,35 @@ class GabaritoDeOutroCargo(unittest.TestCase):
         texto = "Cargo X - TIPO 1\n" + "\n".join(map(str, range(1, 21))) + "\n" + "\n".join(letras)
         (secao,) = secoes_do_gabarito(texto)
         self.assertEqual((len(secao[3]), secao[3][6].letra), (20, "A"))
+
+
+class GabaritoPorSexo(unittest.TestCase):
+    """PM-CE 2021 e PM-RJ 2024: a seção diz "Soldado - Masculino", e a capa não fala em sexo."""
+
+    @staticmethod
+    def _vincular(secoes, capa="SOLDADO DA PM-CE\nTipo 1", cargo="Soldado"):
+        from unittest import mock
+        from provas.bancas import fgv
+        from provas.core.models import GabaritoItem
+        feitas = [(r, "1", None, {n: GabaritoItem(l) for n, l in enumerate(letras, 1)}, None) for r, letras in secoes]
+        with mock.patch.object(fgv, "secoes_do_gabarito", lambda t: feitas):
+            v = fgv.vincular_gabarito("", "1", cargo, capa, None)
+        return "".join(i.letra for i in v.respostas.values()) if v.respostas else None
+
+    def test_mesmas_respostas_sao_uma_prova_so(self):
+        self.assertEqual(self._vincular([("Soldado Policial Militar - Feminino", "ABCDEA"),
+                                         ("Soldado Policial Militar - Masculino", "ABCDEA")]), "ABCDEA")
+        self.assertEqual(self._vincular([("Soldado Policial Militar - Masculino", "ABCDEA")],
+                                        "SOLDADO POLICIAL MILITAR CLASSE C\nTIPO 1", "Soldado Policial Militar Classe C"), "ABCDEA")
+
+    def test_respostas_diferentes_nao_sao_escolhidas(self):
+        self.assertIsNone(self._vincular([("Soldado Policial Militar - Feminino", "ABCDEA"),
+                                          ("Soldado Policial Militar - Masculino", "EEEEEE")]))
+
+    def test_capa_que_diz_o_sexo_continua_valendo(self):
+        from provas.bancas.fgv import _sem_sexo_no_titulo
+        s = [("Soldado - Masculino", "1", None, {}, None)]
+        self.assertEqual(_sem_sexo_no_titulo(s, ["Soldado", "SOLDADO FEMININO"]), s)
 
 
 class GabaritoDoOutroTurno(unittest.TestCase):

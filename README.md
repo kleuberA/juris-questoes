@@ -1,7 +1,7 @@
 # Juris Questões
 
 Coleta provas de concurso no site das bancas e dos órgãos, liga cada questão ao gabarito oficial e **prova a resposta contra o
-PDF** antes de deixá-la sair. Bancas: FGV, Cebraspe, OAB, Vunesp, AOCP, Fundatec, IBGP e provas próprias de tribunais e MPs.
+PDF** antes de deixá-la sair. Bancas: FGV, Cebraspe, OAB, Vunesp, AOCP, Fundatec, IBGP, Cesgranrio (CNU 2024) e provas próprias de tribunais e MPs.
 
 ```bash
 pip install -r requirements.txt

@@ -241,5 +241,55 @@ class Caderno(unittest.TestCase):
                 self.assertEqual(bool(banca.vincular_gabarito(doc, "c", [(gab, "x")]).respostas), aceito)
 
 
+class ProvaJaComAsRespostas(unittest.TestCase):
+    """AGSUS 2025 e 2026: o único arquivo é o caderno com a resposta impressa em cada item."""
+
+    def _pdf(self, paginas):
+        import tempfile
+        from pathlib import Path
+        import pymupdf
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        doc = pymupdf.open()
+        for linhas in paginas:
+            pagina = doc.new_page()
+            for x, y, t in linhas:
+                pagina.insert_text((x, y), t, fontsize=9)
+        destino = Path(pasta.name) / "p.pdf"
+        doc.save(str(destino))
+        return destino
+
+    def test_item_com_barra(self):
+        from provas.bancas.cebraspe import ler_caderno_pdf, ler_respostas_pdf
+        marcas = ["CORRETO", "B0702397 - ERRADO", "ERRADO - ANULADO", "ALTERADO PARA ERRADO", "CORRETO", "ERRADO"]
+        linhas, y = [(200, 40, "GABARITO DEFINITIVO"), (76, 60, "CONHECIMENTOS ESPECÍFICOS")], 90
+        for n, marca in enumerate(marcas, 1):
+            if n == 4:
+                linhas.append((46, y, "Um paciente procurou a unidade de saúde do seu bairro."))      # parágrafo recuado
+                y += 12
+            linhas += [(28, y, f"Acerca do tema {n}, julgue o item a seguir."), (28, y + 15, str(n)),
+                       (46, y + 15, f"{marca} | O texto do item {n} começa"), (46, y + 26, "e termina aqui.")]
+            y += 50
+        pdf = self._pdf([linhas])
+        tipo, questoes = ler_caderno_pdf(pdf)
+        self.assertEqual((tipo, [q["numero"] for q in questoes]), ("certo_errado", [1, 2, 3, 4, 5, 6]))
+        for q in questoes:
+            self.assertEqual(q["enunciado"], f"O texto do item {q['numero']} começa e termina aqui.")
+            self.assertTrue(q["apoio"].endswith(f"Acerca do tema {q['numero']}, julgue o item a seguir."))
+        self.assertTrue(questoes[3]["apoio"].startswith("Um paciente"))
+        self.assertEqual("".join(ler_respostas_pdf(pdf)[n] for n in range(1, 7)), "CEXECE")
+
+    def test_item_rotulado(self):
+        from provas.bancas.cebraspe import ler_itens_rotulados
+        texto = "BLOCO I\n" + "".join(
+            f"ITEM {n}\nGABARITO: {r}\nNo caso, a Lei n.º {n} vale.\nCONSIDERANDO O CASO, JULGUE O ITEM A SEGUIR.\nO texto\ndo item {n}.\n"
+            for n, r in enumerate(["CERTO", "ERRADO", "ANULADO", "CERTO", "ERRADO"], 1))
+        questoes = ler_itens_rotulados(texto)
+        self.assertEqual("".join(q["resposta"] for q in questoes), "CEXCE")
+        self.assertEqual(questoes[1]["enunciado"], "O texto do item 2.")
+        self.assertEqual(questoes[1]["apoio"], "No caso, a Lei n.º 2 vale. CONSIDERANDO O CASO, JULGUE O ITEM A SEGUIR.")
+        self.assertEqual(ler_itens_rotulados(texto.replace("ITEM 3", "ITEM 9")), [])        # numeração não fecha
+
+
 if __name__ == "__main__":
     unittest.main()
