@@ -1259,6 +1259,7 @@ Medido no registro de uma execução com 738 concursos.
 **Não refazer o que não mudou** (`busca.py`, tabela `coleta_vista`). Concurso com preliminar ou caderno com defeito era relido inteiro a
 cada execução (789 cadernos). Agora cada página tem uma assinatura (documentos publicados + versão do leitor):
 - completo: a página só é reaberta depois de 7 dias; só provas de outros anos: 30 dias;
+- parado: ver a seção 43
 - esperando (falta o definitivo, ou o PDF não dá para ler): a página é aberta sempre, e os cadernos só são relidos se ela mudou, se
   `VERSAO_LEITURA` subiu ou se um download falhou por rede.
 
@@ -1416,7 +1417,32 @@ o gabarito por eixo: 420 respostas confirmadas, 8 anuladas, 2 a conferir. Noutro
 | Selecon (e quem publica no selecao.net.br) | robots.txt do servidor dos arquivos proíbe tudo |
 | Cesgranrio, Consulplan, Quadrix, IDECAN | o site recusa acesso automático (403); da Cesgranrio há o CNU 2024, publicado pelo governo |
 | IADES | robots.txt proíbe os robôs de IA, então não foi testado daqui |
-| Fundep | página de concursos realizados fora do ar |
+| Fundep | página de concursos realizados fora do ar; os arquivos novos estão no selecao.net.br, que proíbe tudo |
+| IBADE | site aberto, mas só 4 dos 96 concursos têm o caderno publicado: não compensa um leitor próprio |
 | Fepese | não respondeu |
 
 TRF3, TRF5 e TRT1 também recusam acesso automático.
+
+## 43. Coleta mais rápida, leituras velhas e gabaritos que faltavam (2026-12-26)
+
+**Velocidade.** O diagnóstico mostrou 4.251 s de coleta em 88 min de rodada.
+- O PDF do gabarito era relido para cada cargo do concurso. Agora o texto e as seções ficam na memória enquanto o arquivo é o mesmo
+  (`core/pdf.por_arquivo`, por caminho, tamanho e data). Em sefazam22, `coletar` com os arquivos já baixados caiu de 6,3 s para 2,5 s.
+- `parado` (`busca.py`): falta algo, mas a última prova tem mais de um ano e nada falhou por rede. A página espera 7 dias, como a dos completos.
+- A segunda passada de um concurso com gabarito trocado só acontece se, depois da primeira, ainda há divergência.
+- `questao_alias` ganhou índice por questão: apagar questão órfã varria a tabela inteira.
+- O relatório e o `diagnostico.txt` listam os concursos mais demorados.
+
+**Leituras velhas** (`db.tirar_leituras_velhas`). A coleta lê um tipo de cada prova; os outros tipos deixados por versões antigas nunca eram
+corrigidos e contradiziam a leitura nova. Sai o caderno antigo quando há outro da mesma prova (metade ou mais das questões em comum), inteiro, com
+definitivo, lido 6 h ou mais depois, e os dois divergem. O que foi corrigido ou conferido à mão fica. Tipos da mesma coleta que divergem continuam
+na revisão. Depois, `curar_gabaritos` libera as questões em que todos os cadernos concordam e troca a resposta guardada que nenhum deles dá mais.
+
+**Gabarito x cargo (FGV, `versao_leitura` 2).** Código colado ao nome do arquivo ("enfermagemnm205"), jornada (30 h x 40 h), títulos que só
+diferem numa palavra (TJ-RN 2023), especialidades listadas na capa (HUEM 2025) e "5 questões discursivas" tomado pelo total (TCE-PA 2024). Em 960
+pares prova x gabarito, 950 ficaram iguais, 10 ganharam respostas e nenhum perdeu.
+
+**Gabarito comum por nível (Cebraspe, `versao_leitura` 1).** DEPEN 2020: 8 cadernos tinham só as respostas dos específicos. A regra
+(`_parte_por_nivel`) só vale quando a função do cargo separa os níveis sem dúvida.
+
+**Sem solução nos arquivos publicados:** ApexBrasil 2021 (gabarito é imagem) e DPE-RS 2021 (a página não tem o gabarito em texto).

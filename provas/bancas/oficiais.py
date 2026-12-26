@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..core.leitor import juntar, ler_questoes, ler_respostas, linhas_do_pdf, paginas_sem_texto, recortar
 from ..core.models import Concurso, GabaritoItem, QuestaoLida, VinculoGabarito
+from ..core.pdf import texto_corrido
 from .base import BancaAdapter, CadernoLido, ConcursoRef, Documento
 
 CATALOGO = Path(__file__).with_name("catalogo.json")
@@ -63,9 +64,7 @@ def ler_prova(pdf, pasta_saida, trecho=None, erratas=None):
 
 def ler_gabarito_pdf(pdf, apos=None, tipo=None, n=None, anuladas=()):
     """VinculoGabarito do PDF de gabarito (que pode ser o próprio PDF da prova)."""
-    import pymupdf
-    with pymupdf.open(str(pdf)) as d:
-        texto = "\n".join(p.get_text() for p in d)
+    texto = texto_corrido(pdf)
     respostas, motivo = ler_respostas(texto, apos, tipo, n)
     if not respostas:
         return VinculoGabarito(None, motivo=motivo)

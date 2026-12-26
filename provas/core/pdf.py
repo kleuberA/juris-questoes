@@ -1,8 +1,31 @@
 """Extração de texto de PDFs: escolhe o leitor com menos lixo e repara palavras partidas."""
 import functools
+import os
 import re
 
 REGEX_ILEGIVEL = re.compile(r"[\x00-\x08\x0e-\x1f�]")
+
+
+def por_arquivo(ler, guardar=64):
+    """Guarda o resultado de `ler(caminho)` enquanto o arquivo for o mesmo. O PDF de gabarito de um concurso serve a todos os
+    cargos e era relido por cada um: 80% do tempo do processo que grava o banco. Quem recebe não pode alterar o resultado."""
+    @functools.lru_cache(maxsize=guardar)
+    def guardado(caminho, _tamanho, _mudou_em):
+        return ler(caminho)
+
+    @functools.wraps(ler)
+    def lido(caminho):
+        s = os.stat(caminho)
+        return guardado(str(caminho), s.st_size, s.st_mtime_ns)
+    return lido
+
+
+@por_arquivo
+def texto_corrido(caminho):
+    """O texto das páginas na ordem do PDF, sem escolha de leitor nem reparo: é o que as tabelas de gabarito pedem."""
+    import pymupdf
+    with pymupdf.open(caminho) as d:
+        return "\n".join(p.get_text() for p in d)
 
 
 def _vocabulario(textos, minimo=2):

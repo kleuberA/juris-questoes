@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS coleta_cargo (         -- como terminou a última ten
 );
 CREATE TABLE IF NOT EXISTS coleta_vista (         -- como a página do concurso estava na última coleta (ver busca.py)
   concurso_id TEXT PRIMARY KEY, pedido TEXT NOT NULL, assinatura TEXT NOT NULL,
-  situacao TEXT NOT NULL,                         -- completo | esperando | fora
+  situacao TEXT NOT NULL,                         -- completo | parado | esperando | fora
   em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
@@ -148,6 +148,8 @@ class Banco:
         correcao.garantir_tabela(self.con)
         self.con.executescript(ESQUEMA_REMOVIDAS)
         colunas = {r[1] for r in self.con.execute("PRAGMA table_info(caderno)")}
+        # sem ele, apagar uma questão percorre a tabela inteira de leituras já vistas
+        self.con.execute("CREATE INDEX IF NOT EXISTS ix_alias_questao ON questao_alias (questao_id)")
         for coluna in ("gabarito_urls TEXT", "gabarito_origem TEXT"):     # opcionais: a versão do esquema não muda
             if coluna.split()[0] not in colunas:
                 self.con.execute(f"ALTER TABLE caderno ADD COLUMN {coluna}")
@@ -682,19 +684,67 @@ class Banco:
                 chave = (k["concurso_id"], k["cargo_id"], k["fase"])
                 inteiros[chave] = max(inteiros[chave], k["lidas"])
         pedacos = [k for k in linhas if 2 * k["lidas"] < inteiros[(k["concurso_id"], k["cargo_id"], k["fase"])]
-                   and not self.con.execute(
-                       """SELECT 1 FROM aplicacao a WHERE a.caderno_id = ? AND (
-                          EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = a.questao_id)
-                          OR EXISTS (SELECT 1 FROM conferencia c WHERE c.questao_id = a.questao_id))""", (k["id"],)).fetchone()]
+                   and not self._mexida_por_voce(k["id"])]
+        return self._tirar_cadernos(pedacos)
+
+    def _tirar_cadernos(self, cadernos):
         with self.con:
-            for k in pedacos:
+            for k in cadernos:
                 self.con.execute("DELETE FROM aplicacao WHERE caderno_id=?", (k["id"],))
                 self.con.execute("DELETE FROM caderno WHERE id=?", (k["id"],))
-        if pedacos:
+        if cadernos:
             self.limpar_orfas()
-            for cid in {k["concurso_id"] for k in pedacos}:
+            for cid in {k["concurso_id"] for k in cadernos}:
                 self.verificar_cruzado(cid)
-        return len(pedacos)
+        return len(cadernos)
+
+    def tirar_leituras_velhas(self, horas=6):
+        """A coleta relê um tipo de cada prova; os outros tipos que uma versão antiga do leitor deixou no banco nunca mais são
+        corrigidos, e passam a contradizer a leitura nova (PM-AM 2021: tipo 4 de 2025 com o gabarito de outro cargo) ou a
+        repetir as questões dela com outro texto. Sai o caderno antigo quando há outro do mesmo cargo e fase, inteiro, com
+        gabarito definitivo e lido pelo menos `horas` depois, que é a mesma prova (metade ou mais das questões em comum) e os
+        dois divergem na resposta ou no conteúdo. O que você corrigiu ou conferiu fica. Devolve quantos."""
+        grupos = defaultdict(list)
+        for k in self.con.execute(
+                """SELECT id, concurso_id, cargo_id, fase, n_questoes_esperado, gabarito_situacao, qa_status,
+                          julianday(coletado_em) * 24 AS hora FROM caderno
+                   WHERE (concurso_id, cargo_id, fase) IN (SELECT concurso_id, cargo_id, fase FROM caderno
+                          GROUP BY 1, 2, 3 HAVING COUNT(*) > 1 AND (julianday(MAX(coletado_em)) - julianday(MIN(coletado_em))) * 24 >= ?)""",
+                (horas,)).fetchall():
+            grupos[(k["concurso_id"], k["cargo_id"], k["fase"])].append(k)
+        saem = []
+        for lista in grupos.values():
+            respostas = {k["id"]: self._respostas(k["id"]) for k in lista}
+            inteiros = [k for k in lista if k["gabarito_situacao"] == "definitivo" and respostas[k["id"]]
+                        and len(respostas[k["id"]]) >= (k["n_questoes_esperado"] or 0)
+                        and sum(r is None for r in respostas[k["id"]].values()) * 10 <= len(respostas[k["id"]])]
+            if not inteiros:
+                continue
+            novo = max(inteiros, key=lambda k: k["hora"])
+            certas = respostas[novo["id"]]
+            for k in lista:
+                minhas = respostas[k["id"]]
+                comuns = minhas.keys() & certas.keys()
+                if novo["hora"] - k["hora"] < horas or 2 * len(comuns) < len(minhas) or not minhas:
+                    continue
+                if (len(comuns) < len(minhas) or any(minhas[q] != certas[q] for q in comuns)) and not self._mexida_por_voce(k["id"]):
+                    saem.append(k)
+        return self._tirar_cadernos(saem)
+
+    def _respostas(self, caderno_id):
+        """{questão: texto que o gabarito do caderno aponta (a posição original), "anulada" ou None sem resposta}."""
+        saida = {}
+        for q, letra, situacao, letras in self.con.execute(
+                "SELECT questao_id, letra, gabarito_status, letras_json FROM aplicacao WHERE caderno_id=?", (caderno_id,)):
+            mapa, i = json.loads(letras or "[]"), ord(letra) - 65 if letra else -1
+            saida[q] = "anulada" if situacao == "anulada" else mapa[i] if 0 <= i < len(mapa) else None
+        return saida
+
+    def _mexida_por_voce(self, caderno_id):
+        return self.con.execute(
+            """SELECT 1 FROM aplicacao a WHERE a.caderno_id = ? AND (
+               EXISTS (SELECT 1 FROM questao_corrigida c WHERE c.questao_id = a.questao_id)
+               OR EXISTS (SELECT 1 FROM conferencia c WHERE c.questao_id = a.questao_id))""", (caderno_id,)).fetchone() is not None
 
     def limpar_orfas(self):
         """Apaga questão que nenhum caderno usa mais (leitura antiga que uma recoleta substituiu).
@@ -714,7 +764,8 @@ class Banco:
         """Tira o motivo 'gabarito' de questão que hoje está consistente. O motivo é pegajoso de
         propósito (só a revisão manual o tirava), mas ele nasce de leituras antigas: gabarito casado
         com o cargo errado, preliminar contra definitivo. Cura quando TODAS as aplicações têm
-        resposta, concordam entre si (anuladas à parte) e batem com a resposta guardada; o alerta
+        resposta e concordam entre si (anuladas à parte); se todas dão a mesma e a guardada é outra, a
+        guardada veio de uma leitura que não existe mais (PM-AM 2021) e é trocada. O alerta
         correspondente também sai do caderno. Questão corrigida à mão não é tocada. Devolve quantas."""
         filtro, args = ("AND k.concurso_id = ?", (concurso_id,)) if concurso_id else ("", ())
         candidatas = self.con.execute(
@@ -735,8 +786,15 @@ class Banco:
                 elif a["gabarito_status"] != "anulada":
                     mapa, i = json.loads(a["letras_json"]), ord(a["letra"]) - 65
                     ordens.add(mapa[i] if 0 <= i < len(mapa) else None)
-            if ordens != {q["alt_correta_ordem"]}:
+            if len(ordens) != 1 or None in ordens:
                 continue
+            if ordens != {q["alt_correta_ordem"]}:
+                certa = ordens.pop()
+                self.con.execute("""UPDATE questao SET alt_correta_ordem=?, alt_correta_texto=(
+                                    SELECT texto FROM alternativa WHERE questao_id=? AND ordem=?) WHERE id=?""",
+                                 (certa, q["id"], certa, q["id"]))
+                if self.con.execute("SELECT 1 FROM sqlite_master WHERE name='questao_confianca'").fetchone():
+                    self.con.execute("DELETE FROM questao_confianca WHERE questao_id=?", (q["id"],))
             restantes = sorted(m for m in q["qa_motivo"].split(",") if m and m != "gabarito")
             self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
                              (",".join(restantes), "revisar" if restantes else "ok", q["id"]))

@@ -242,7 +242,7 @@ def _maquina():
     return f"{platform.system()} {platform.release()}, Python {platform.python_version()}, {os.cpu_count()} núcleos ({nucleos(4)} usados nas contas)"
 
 
-def gerar(caminho_db, destino=None, tempos=(), falhas_da_coleta=(), gravar=False):
+def gerar(caminho_db, destino=None, tempos=(), falhas_da_coleta=(), gravar=False, demorados=()):
     """(linhas do diagnóstico, linhas do resumo com a comparação). `tempos`: [(etapa, segundos)]; `gravar` guarda as medidas."""
     con = sqlite3.connect(str(caminho_db))
     try:
@@ -257,6 +257,9 @@ def gerar(caminho_db, destino=None, tempos=(), falhas_da_coleta=(), gravar=False
             velhos = dict(json.loads(r[1])) if r else {}
             linhas.append("\n== TEMPO DE CADA PARTE")
             linhas += [f"  {s:7.0f} s  {nome}" + (f"  (antes {velhos[nome]:.0f} s)" if nome in velhos else "") for nome, s in tempos]
+        if demorados:
+            linhas.append("\n== CONCURSOS MAIS DEMORADOS NA COLETA")
+            linhas += [f"  {s:7.0f} s  {onde}" for onde, s in demorados]
         if falhas_da_coleta:
             linhas.append("\n== CONCURSOS QUE NÃO PUDERAM SER COLETADOS")
             linhas += [f"  {onde}: {_curto(por, 160)}" for onde, por in falhas_da_coleta[:30]]

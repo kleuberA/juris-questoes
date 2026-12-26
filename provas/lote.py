@@ -21,6 +21,7 @@ class ResumoConcurso:
     questoes: int = 0
     detalhe: str = ""
     alertas: list = field(default_factory=list)
+    segundos: float = 0
 
 
 def ano_do_concurso(ref):
@@ -121,6 +122,12 @@ def coletar_e_resumir(adapter, ref, db, data_dir, politica, cliente, log=print, 
     return r
 
 
+def mais_demorados(resumos, quantos=15, minimo=10):
+    """[("fgv:pmam21", segundos)] dos concursos que mais seguraram a coleta."""
+    lentos = sorted((r for r in resumos if r.segundos >= minimo), key=lambda r: -r.segundos)[:quantos]
+    return [(f"{r.banca}:{r.slug}", round(r.segundos, 1)) for r in lentos]
+
+
 def imprimir_relatorio(resumos, log=print):
     log("\n" + "=" * 78)
     log("RELATÓRIO DO LOTE")
@@ -143,6 +150,8 @@ def imprimir_relatorio(resumos, log=print):
         f"{tot('revisar')} em revisar, {tot('falhas')} com erro; "
         f"{sum(r.status == 'erro' for r in resumos)} concurso(s) falharam por inteiro, "
         f"{sum(r.status == 'vazio' for r in resumos)} sem nenhum caderno.")
+    if lentos := mais_demorados(resumos, 5):
+        log("mais demorados: " + ", ".join(f"{onde} {s:.0f} s" for onde, s in lentos))
     por_banca = {}
     for r in resumos:
         por_banca.setdefault(r.banca, []).append(r)

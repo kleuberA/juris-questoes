@@ -19,10 +19,12 @@ texto do item não se mistura com o comando seguinte.
 """
 import re
 import unicodedata
+from collections import Counter
 from datetime import datetime
 
 from ..core.http import Cliente
 from ..core.models import GabaritoItem, QuestaoLida, VinculoGabarito
+from ..core.pdf import por_arquivo
 from .base import BancaAdapter, CadernoLido, ConcursoRef, Documento
 
 API = "https://apis.cebraspe.org.br/cebraspe/eventos"
@@ -272,6 +274,35 @@ def _conferir_pelo_codigo(provas, gabs, cargos):
         g.donos = {(p.cargo, p.capa) for p in provas if any(x is g for x in pares[id(p)])}
 
 
+POR_NIVEL = re.compile(r"^CONHECIMENTOS (BASICOS|GERAIS|COMPLEMENTARES)(?: PARA (?:TODOS )?OS?)?(?: -)? CARGOS? DE NIVEL (SUPERIOR|MEDIO)$")
+
+
+def _parte_por_nivel(provas, gabs):
+    """Um caderno só por cargo e o gabarito comum publicado por nível ("... PARA TODOS OS CARGOS DE NÍVEL SUPERIOR", "... PARA O
+    CARGO DE NÍVEL MÉDIO", DEPEN 2020). A página não diz o nível de cada cargo; só há certeza quando o médio é UM cargo ("O
+    CARGO") e, tirando um, todos os cargos daquela data têm a mesma função ("Especialista ...") e ele outra ("Agente ...")."""
+    por_data = {}
+    for g in gabs:
+        if not g.donos and g.tipo_doc == "gabarito_def" and (m := POR_NIVEL.match(_norm(chave(g.rotulo)))):
+            por_data.setdefault(str(g.data or ""), []).append((g, m.group(2), bool(re.search(r"\bCARGOS\b", _norm(g.rotulo)))))
+    if len(por_data) != 1:
+        return
+    (comuns,) = por_data.values()
+    plural = {nivel: {p for _, n, p in comuns if n == nivel} for nivel in ("SUPERIOR", "MEDIO")}
+    if plural != {"SUPERIOR": {True}, "MEDIO": {False}}:
+        return
+    com_especifico = {d for g in gabs if g.tipo_doc == "gabarito_def" and "CONHECIMENTOS ESPECIFICOS" in _norm(g.rotulo) for d in g.donos}
+    minhas = [p for p in provas if (p.cargo, p.capa) in com_especifico]
+    funcao = {p.url: re.sub(r"^CARGO \d+: ", "", _norm(p.cargo or "")).split(" ")[0] for p in minhas}
+    contagem = Counter(funcao.values()).most_common()
+    if len(contagem) != 2 or contagem[1][1] != 1 or contagem[0][1] < 3:
+        return
+    for g, nivel, _ in comuns:
+        for p in minhas:
+            if (funcao[p.url] == contagem[1][0]) == (nivel == "MEDIO"):
+                _dono(g, p)
+
+
 COMUM = re.compile(r"^CONHECIMENTOS (BASICOS|GERAIS|COMPLEMENTARES)(?: PARA TODOS OS CARGOS)?$")
 
 
@@ -376,6 +407,7 @@ def documentos_do_evento(evento):
     _conferir_pelo_codigo(provas, gabs, cargos)
     _partes_do_cargo_sem_numero(provas, gabs)
     _parte_comum(provas, gabs)
+    _parte_por_nivel(provas, gabs)
     com_gabarito = {d for g in gabs for d in getattr(g, "donos", ())}
     for p in provas:
         # "..._COM_JUSTIFICATIVA.PDF" sem gabarito nenhum na página (PG-DF 2019): a resposta está impressa em cada questão. Entra
@@ -901,6 +933,11 @@ REGEX_JUSTIFICATIVA_NA_LINHA = re.compile(r"(?im)^\s*(?:\|\|)?JUSTIFICATIVAS?(?:
 
 
 def ler_respostas_pdf(pdf):
+    return dict(_respostas_do_pdf(pdf))
+
+
+@por_arquivo
+def _respostas_do_pdf(pdf):
     """Respostas pela POSIÇÃO no PDF do gabarito: em cada bloco, a marca fica logo abaixo do número do item (ou
     ao lado, no formato '1 C'). Se o PDF perde uma marca, só aquele item fica sem resposta; pela ordem do texto
     (ler_respostas) o bloco inteiro de 20 se desalinharia. Fica com o que der mais respostas."""
@@ -967,6 +1004,7 @@ def gabarito_de_respostas(resp):
 class Cebraspe(BancaAdapter):
     id = "cebraspe"
     nome = "Cebraspe"
+    versao_leitura = 1      # 1: gabarito comum publicado por nível (DEPEN 2020)
 
     def __init__(self):
         super().__init__()
