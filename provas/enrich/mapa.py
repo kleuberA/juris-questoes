@@ -98,9 +98,10 @@ def _garantir_etapas(con):
     de cada uma, para a view existir; o mapa sai vazio até elas rodarem."""
     from .. import revisao, servidor
     from . import alinhamento, desatualizada, disciplinas, interpretacao, lei_provavel, normas, vizinhos
-    for esquema in (normas.ESQUEMA, interpretacao.ESQUEMA, alinhamento.ESQUEMA, disciplinas.ESQUEMA, servidor.ESQUEMA, revisao.ESQUEMA,
+    for esquema in (normas.ESQUEMA, interpretacao.ESQUEMA, disciplinas.ESQUEMA, servidor.ESQUEMA, revisao.ESQUEMA,
                     vizinhos.ESQUEMA, lei_provavel.ESQUEMA, desatualizada.ESQUEMA):
         con.executescript(esquema)
+    alinhamento.garantir(con)
     colunas = {r[1] for r in con.execute("PRAGMA table_info(questao_artigo)")}
     if colunas and "revisado" not in colunas:       # tabela de antes da revisão manual
         con.execute("ALTER TABLE questao_artigo ADD COLUMN revisado INTEGER NOT NULL DEFAULT 0")

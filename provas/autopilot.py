@@ -59,6 +59,8 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
 
     caminho = data / "provas.db"
     etapa = _Etapas()
+    from . import diagnostico
+    diagnostico.fotografar(caminho)
     etapa(f"1. coleta: {', '.join(bancas)} | anos {min(anos)}-{max(anos)}")
     resumos = buscar_bancas([obter_adapter(b) for b in bancas], db, data, anos, Politica(), cliente, refazer,
                             conexoes=conexoes, processos=processos)
@@ -126,7 +128,6 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
 
     from .painel import gerar
     print(f"  abra no navegador: {gerar(caminho, data, 'painel.html').resolve()}")
-    from . import diagnostico
     destino = Path(diagnostico.ARQUIVO)
     falhas = [(f"{r.banca}:{r.slug}", r.detalhe) for r in resumos if r.status == "erro"]
     if igual and not novas and not falhas and destino.exists():

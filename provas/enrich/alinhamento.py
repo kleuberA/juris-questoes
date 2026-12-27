@@ -32,7 +32,7 @@ from ..paralelo import mapear
 from .normas import REGEX_ARTIGO, mencoes_de_normas
 from .vetores import Postos, Trechos, Vocabulario
 
-VERSAO = 1
+VERSAO = 3
 LIMIAR_LITERAL = 0.5           # sobreposição mínima (fração das trincas do lado menor) para `ok`
 TRINCAS_OK = 6                 # e pelo menos tantas trincas em comum: com 3-4, frase comum casa por acaso
 TRINCAS_CONFIRMADA = 4         # transcrição mais curta vale se o BM25 escolhe o mesmo artigo (duas evidências)
@@ -40,6 +40,7 @@ MIN_TRINCAS = 3                # mínimo para sugerir (revisar)
 PESO_RUBRICA = 3               # o nome do artigo ("Roubo") vale por 3 ocorrências no BM25
 PESO_PRIOR = 0.1               # quanto vale ser artigo muito cobrado: nota = bm25/maior + 0,1 * ln(1 + vezes).
                                # Medido 2026-11-08: 1º lugar 48,0% -> 52,8% (798 questões; 0,05: 50,5%; 0,2: 49,5%)
+PESO_CAPUT = 0.4               # quanto da nota do caput vai para os incisos dele (Indice.melhor_trecho)
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_artigo_inferido (
@@ -51,9 +52,17 @@ CREATE TABLE IF NOT EXISTS questao_artigo_inferido (
   status TEXT NOT NULL CHECK (status IN ('ok','revisar')),
   evidencia TEXT,                     -- trecho do dispositivo que casou (literal) ou rubrica (bm25)
   versao INTEGER NOT NULL,
+  certeza REAL,                       -- rerank em 1º: a confiança comparada com o limiar (o diagnóstico mostra os que quase passaram)
   PRIMARY KEY (questao_id, rank)
 );
 """
+
+
+def garantir(con):
+    con.executescript(ESQUEMA)
+    if "certeza" not in {r[1] for r in con.execute("PRAGMA table_info(questao_artigo_inferido)")}:      # tabela de versão anterior
+        con.execute("ALTER TABLE questao_artigo_inferido ADD COLUMN certeza REAL")
+
 
 _VAZIAS = """a o e é de da do das dos em no na nos nas um uma uns umas que se ou por para com sem ao aos à às
 pelo pela pelos pelas sua seu suas seus como mais mas não ser são ter tem foi será este esta esse essa isso
@@ -101,6 +110,7 @@ class Sugestao:
     trincas: int = 0
     confirmada: bool = False     # o BM25 escolheu o mesmo artigo em 1º lugar
     contestada: bool = False     # a própria questão aponta para outro artigo (ver `contestar`): não confirma
+    certeza: float | None = None # rerank em 1º: a confiança que se comparou com o limiar
     aprovado: bool = False       # rerank: a probabilidade passou do limiar medido (enrich/reranker.py)
 
     @property
@@ -157,6 +167,41 @@ class Indice:
                 for w, f in t.items():
                     postos[w].append((i, idf[w] * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
             self.bm25[nid] = (nomes, Postos(postos, n))
+        self.passagens = {nid: self._passagens(nid) for nid in self.unidades}
+
+    def _passagens(self, nid, k1=1.2, b=0.75):
+        """BM25 de cada dispositivo (caput, inciso, parágrafo) da lei, não do artigo inteiro: num artigo enorme (CF, arts. 5º e 37)
+        qualquer questão acha palavras, e o inciso cobrado some no meio. -> (notas, o caput de cada um, o artigo de cada um)"""
+        artigos, tf = [], []
+        for artigo, _, texto in self.unidades[nid]:
+            nome = self.rubrica.get((nid, artigo)) if not artigos or artigos[-1] != artigo else None     # o nome do crime vai no caput
+            artigos.append(artigo)
+            tf.append(Counter(self.vocabulario.aprender(palavras(nome) + palavras(texto))[0]))
+        n, tam = len(tf), [sum(t.values()) + 4 for t in tf]     # + 4: inciso de uma palavra não vale mais que um parágrafo
+        media, df = sum(tam) / n, Counter(w for t in tf for w in t)
+        postos = defaultdict(list)
+        for i, t in enumerate(tf):
+            for w, f in t.items():
+                idf = math.log(1 + (n - df[w] + 0.5) / (df[w] + 0.5))
+                postos[w].append((i, idf * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
+        primeiro, numero = {}, {a: j for j, a in enumerate(self.bm25[nid][0])}
+        caput = [primeiro.setdefault(a, i) for i, a in enumerate(artigos)]
+        return Postos(postos, n), np.array(caput), np.array([numero[a] for a in artigos])
+
+    def melhor_trecho(self, texto, normas):
+        """{(norma, artigo): nota do dispositivo dele mais parecido}. O inciso leva junto parte da nota do caput, que é quem diz do
+        que ele trata ("Compete ao Supremo: I - ...")."""
+        q, saida = sorted(set(palavras(texto))), {}
+        for nid in sorted(normas & self.passagens.keys()):
+            postos, caput, artigo = self.passagens[nid]
+            s = postos.somar(q)
+            if s is None:
+                continue
+            nomes = self.bm25[nid][0]
+            notas = np.zeros(len(nomes))
+            np.maximum.at(notas, artigo, s + PESO_CAPUT * np.where(caput != np.arange(len(caput)), s[caput], 0))
+            saida.update(((nid, nomes[i]), float(notas[i])) for i in np.flatnonzero(notas).tolist())
+        return saida
 
     @classmethod
     def usar(cls, con, pronto=None):
@@ -387,13 +432,13 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
     `so_texto`: sem o reordenador (é dele que o reordenador aprende)."""
     con = sqlite3.connect(str(caminho_db))
     con.execute("PRAGMA foreign_keys = ON")
-    con.executescript(ESQUEMA)
+    garantir(con)
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name='norma_dispositivo'").fetchone():
         con.close()
         return {"sem_texto_de_lei": 1}
     indice = Indice.usar(con, indice)
     quest, normas_q = _carregar(con)
-    from .lei_provavel import normas_inferidas
+    from .lei_provavel import CERTEZA_TENTAR, normas_a_tentar, normas_inferidas
     for q, ns in normas_inferidas(con).items():      # quem não cita lei: procura na lei provável (medida)
         normas_q.setdefault(q, set()).update(ns)
     from .interpretacao import normas_de_contexto, questoes_com_cobrado
@@ -407,15 +452,20 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
     con.execute("DELETE FROM questao_artigo_inferido")
     contagem = Counter()
     com_texto = indice.normas
+    tentar = {q: ns for q, ns in normas_a_tentar(con).items() if q not in normas_q} if modelo_rr else {}
+    normas_q.update(tentar)
     alvos = [(q, normas) for q in quest if q not in com_artigo and (normas := normas_q.get(q, set()) & com_texto)]
     itens = [(q, normas, quest[q], ctx.alts.get(q, []) if ctx is not None else None) for q, normas in alvos]
     if ctx is not None:
         ctx.so_prever()
     for (q, _), sugestoes in zip(alvos, mapear(_sugerir, {"indice": indice, "ctx": ctx, "modelo": modelo_rr}, itens)):
+        if q in tentar:         # a lei é só palpite: sem um artigo confirmado, nem ela nem o artigo aparecem
+            sugestoes = [s for s in sugestoes if s.status == "ok" and (s.certeza or 0) >= CERTEZA_TENTAR]
+            contagem["lei_confirmada_pelo_artigo"] += bool(sugestoes)
         if ctx is not None:
             contagem["questoes_com_rerank_ok"] += any(s.metodo == "rerank" and s.status == "ok" for s in sugestoes)
-        con.executemany("INSERT INTO questao_artigo_inferido VALUES (?,?,?,?,?,?,?,?,?)",
-                        [(q, k, s.norma_id, s.artigo, s.metodo, s.score, s.status, s.evidencia, VERSAO)
+        con.executemany("INSERT INTO questao_artigo_inferido VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        [(q, k, s.norma_id, s.artigo, s.metodo, s.score, s.status, s.evidencia, VERSAO, s.certeza)
                          for k, s in enumerate(sugestoes)])
         contagem["questoes_com_sugestao"] += bool(sugestoes)
         contagem["questoes_com_artigo_literal_ok"] += any(s.status == "ok" for s in sugestoes)
@@ -431,8 +481,8 @@ def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
     lista = reordenar(ctx, q, normas, modelo)
     certeza, lista = confianca(lista, len(normas), modelo), lista[:n]
     limiar = modelo.get("limiar")
-    rr = [Sugestao(l[0], l[1], "rerank", round(p, 3), ctx.indice.rubrica.get(l),
-                   aprovado=(i == 0 and limiar is not None and certeza >= limiar)) for i, (l, p) in enumerate(lista)]
+    rr = [Sugestao(l[0], l[1], "rerank", round(p, 3), ctx.indice.rubrica.get(l), certeza=round(certeza, 3) if i == 0 else None,
+                   aprovado=(i == 0 and limiar is not None and certeza >= limiar)) for i, (l, p, _) in enumerate(lista)]
     lit_ok = [s for s in sugestoes if s.status == "ok"]
     resto = [s for s in sugestoes if s.metodo.startswith("literal") and s.status != "ok"]
     saida = []

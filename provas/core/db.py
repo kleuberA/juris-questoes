@@ -132,7 +132,7 @@ _JUSTIFICATIVA = re.compile(r"\bJUSTIFICATIVAS?\s*(?::|[A-E]\s*[-–])")
 
 
 # comentário da banca que entrou no enunciado, e a marca com que ela fecha o comentário antes do comando seguinte
-_JUSTIFICATIVA_NO_ENUNCIADO = re.compile(r"\s*\bJUSTIFICATIVA\s*[-–:]\s*(?i:certo|errado|correto|incorreto|anulad[oa])\b.*", re.S)
+_JUSTIFICATIVA_NO_ENUNCIADO = re.compile(r"\s*\bJ?USTIFICATIVA\s*[-–:]\s*(?i:certo|errado|correto|incorreto|anulad[oa])\b.*", re.S)
 _ATE_O_FIM_DA_JUSTIFICATIVA = re.compile(r"^.*<FimJust>\s*", re.S)
 
 
@@ -140,6 +140,40 @@ def sem_comentario_da_banca(enunciado, apoio):
     """(enunciado, apoio) sem a justificativa ("...tema. JUSTIFICATIVA - Certo. Tanto a CF...") nem o que vem até "<FimJust>"."""
     limpo = _JUSTIFICATIVA_NO_ENUNCIADO.sub("", enunciado or "")
     return (limpo if len(limpo) >= 15 else enunciado), _ATE_O_FIM_DA_JUSTIFICATIVA.sub("", apoio or "") or None
+
+
+# "...conformidade. JUSTIFICATIVAS A - Errado...": a banca comenta as cinco depois da última linha de uma delas. O que vem antes é a alternativa
+_JUSTIFICATIVA_NA_ALTERNATIVA = re.compile(r"\s+J?USTIFICATIVAS?\s*(?::|[A-E]\s*[-–]\s|QUEST[ÃA]O\s+ANULADA|$).*", re.S)
+# título da próxima parte da prova colado na última alternativa
+_TITULO_NO_FIM = re.compile(r"(?<=[.;!?)\d])\s+(?:(?:Bloco|M[ÓO]DULO)\s+[IVX]+\s*[:\-–]?\s*(?:Direito|Conhecimentos|CONHECIMENTOS|Noções|Língua)\b"
+                            r"|(?:CONHECIMENTOS|Conhecimentos)\s+(?:ESPEC[ÍI]FICOS|Espec[íi]ficos|ESPECIALIZADOS|B[ÁA]SICOS|B[áa]sicos|GERAIS|Gerais)\b)[^.;?!]{0,200}$")
+
+
+# "seu ex- marido", "equipara- se": a palavra foi quebrada no fim da linha do PDF ("pré- e pós-operatório" é assim mesmo)
+_HIFEN_SOLTO = re.compile(r"\b((?:[Ee]x|[Pp]ós|[Pp]ré|[Vv]ice|[Aa]nti)-) (?=(?!(?:e|ou)\b)[a-zà-ú])|(?<=[a-zà-ú]{2})(-) (?=(?:se|lhes?|l[oa]s?|me|nos)\b)")
+
+
+def sem_hifen_solto(texto):
+    return _HIFEN_SOLTO.sub(lambda m: m[1] or m[2], texto) if texto and "- " in texto else texto
+
+
+def alternativas_limpas(textos):
+    """As alternativas sem a justificativa da banca e sem o título da parte seguinte da prova (em prova de duas colunas ele cola em
+    qualquer uma, não só na última)."""
+    def limpa(t):
+        for _ in range(3):              # uma limpeza pode descobrir a outra: "R$ 130.000. JUSTIFICATIVAS CONHECIMENTOS ESPECÍFICOS"
+            nova = _TITULO_NO_FIM.sub("", _JUSTIFICATIVA_NA_ALTERNATIVA.sub("", t)) or t
+            if nova == t:
+                break
+            t = nova
+        return t
+    return [limpa(sem_hifen_solto(t)) if t else t for t in textos]
+
+
+def alternativa_engoliu_texto(alternativas):
+    """Uma alternativa muito maior que as outras: o texto-base ou o rascunho seguinte entrou nela (5 de 5 lidas em 2026-12-27)."""
+    tam = sorted(len(t or "") for t in alternativas)
+    return len(tam) > 2 and tam[-1] > 400 and tam[-1] > 6 * sum(tam[:-1]) / (len(tam) - 1)
 
 
 def resposta_vazada(alternativas):
@@ -629,7 +663,7 @@ class Banco:
                 continue
             if ligaduras_perdidas(" ".join([q["enunciado"] or "", q["texto_apoio"] or "", *alts[q["id"]]])):
                 ruins[q["id"]] = "simbolos"
-            elif resposta_vazada(alts[q["id"]]):
+            elif resposta_vazada(alts[q["id"]]) or alternativa_engoliu_texto(alts[q["id"]]):
                 ruins[q["id"]] = "alternativas"
             elif q["id"] in depois_de_vazia and alts[q["id"]]:
                 ruins[q["id"]] = "enunciado"
@@ -639,18 +673,26 @@ class Banco:
         return len(ruins)
 
     def tirar_comentarios_da_banca(self):
-        """Tira da questão guardada o comentário da banca que entrou no enunciado ou no texto de apoio (entrou antes de o leitor
-        reconhecê-lo). O id fica: o hash do texto limpo passa a apontar para ela. Devolve quantas mudaram."""
+        """Tira da questão guardada o comentário da banca que entrou no enunciado, no texto de apoio ou numa alternativa, e o
+        título da parte seguinte da prova colado na última; junta a palavra quebrada no hífen (entraram antes de o leitor reconhecê-los). O id fica: o hash do texto limpo passa a apontar para ela. Devolve quantas mudaram."""
         mudadas = 0
-        for q in self.con.execute("SELECT id, enunciado, texto_apoio FROM questao WHERE texto_apoio LIKE '%<FimJust>%' "
-                                  "OR enunciado GLOB '*JUSTIFICATIVA*'").fetchall():
-            enunciado, apoio = sem_comentario_da_banca(q["enunciado"], q["texto_apoio"])
-            if (enunciado, apoio) == (q["enunciado"], q["texto_apoio"]):
+        for q in self.con.execute("""SELECT id, enunciado, texto_apoio, alt_correta_ordem AS certa FROM questao q WHERE texto_apoio LIKE '%<FimJust>%'
+                OR enunciado GLOB '*USTIFICATIVA*' OR enunciado GLOB '*[a-zé]- [a-z]*' OR EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = q.id AND (
+                t.texto GLOB '*USTIFICATIVA*' OR t.texto GLOB '*[a-zé]- [a-z]*' OR t.texto GLOB '* [Bb]loco [IVX]*' OR t.texto GLOB '* M[ÓO]DULO [IVX]*'
+                OR t.texto GLOB '* CONHECIMENTOS *' OR t.texto GLOB '* Conhecimentos *'))""").fetchall():
+            enunciado, apoio = sem_comentario_da_banca(sem_hifen_solto(q["enunciado"]), q["texto_apoio"])
+            antes = self._alternativas(q["id"])
+            depois = alternativas_limpas(antes)
+            if (enunciado, apoio, depois) == (q["enunciado"], q["texto_apoio"], antes):
                 continue
-            alts = dict(enumerate(self._alternativas(q["id"])))
-            self.con.execute("UPDATE questao SET enunciado=?, texto_apoio=?, texto_norm=? WHERE id=?",
-                             (enunciado, apoio, dedupe.texto_norm(enunciado, apoio, alts), q["id"]))
+            alts = dict(enumerate(depois))
+            certa = depois[q["certa"]] if q["certa"] is not None and q["certa"] < len(depois) else None
+            self.con.execute("UPDATE questao SET enunciado=?, texto_apoio=?, texto_norm=?, alt_correta_texto=coalesce(?, alt_correta_texto) WHERE id=?",
+                             (enunciado, apoio, dedupe.texto_norm(enunciado, apoio, alts), certa, q["id"]))
+            self.con.executemany("UPDATE alternativa SET texto=? WHERE questao_id=? AND ordem=?", [(t, q["id"], i) for i, t in alts.items()])
             self.con.execute("INSERT OR IGNORE INTO questao_alias VALUES (?,?)", (hash_questao(enunciado, alts, apoio), q["id"]))
+            if depois != antes:         # era o motivo de ela estar "a conferir": confere de novo com o texto limpo
+                self._marcar(q["id"], {"alternativas"} if dedupe.defeitos(enunciado, depois) else set())
             mudadas += 1
         self.con.commit()
         return mudadas
@@ -694,7 +736,7 @@ class Banco:
         g = self._carregar(qid)
         if ligaduras_perdidas(" ".join([g["enunciado"], g["apoio"] or "", *g["alts"]])):
             conjunto.add("simbolos")
-        if resposta_vazada(g["alts"]):
+        if resposta_vazada(g["alts"]) or alternativa_engoliu_texto(g["alts"]):
             conjunto.add("alternativas")
         self.con.execute("UPDATE questao SET qa_motivo=?, qa_status=? WHERE id=?",
                          (",".join(sorted(conjunto)), "revisar" if conjunto else "ok", qid))

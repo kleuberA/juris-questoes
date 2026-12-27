@@ -36,9 +36,9 @@ class TestMapa(unittest.TestCase):
                        confianca, status, trecho, versao) VALUES (?, 0, 'dl:2848:1940', '155', 'enunciado',
                        'enunciado', 'explicita', 1, 'ok', 'art. 155 do CP', 1)""", (self.furto,))
         con.execute("""INSERT INTO questao_artigo_inferido VALUES (?, 0, 'dl:2848:1940', '121', 'bm25', 3.2,
-                       'revisar', 'Homicídio simples', 1)""", (self.outras[0],))
+                       'revisar', 'Homicídio simples', 1, NULL)""", (self.outras[0],))
         con.execute("""INSERT INTO questao_artigo_inferido VALUES (?, 0, 'dl:2848:1940', '999', 'bm25', 1.0,
-                       'revisar', '', 1)""", (self.furto,))      # tem citação: a inferência não entra
+                       'revisar', '', 1, NULL)""", (self.furto,))      # tem citação: a inferência não entra
         con.commit()
         con.close()
 

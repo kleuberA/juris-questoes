@@ -101,7 +101,7 @@ class TestNoMapa(unittest.TestCase):
                        'enunciado', 'explicita', 1, 'ok', 'art. 157 do CP', 1)""", (self.qid,))
         con.execute("INSERT INTO questao_norma_papel VALUES (?, 'dl:2848:1940', 'enunciado')", (self.qid,))
         con.execute("""INSERT INTO questao_artigo_inferido VALUES (?, 0, 'dl:3689:1941', '367', 'literal_enunciado',
-                       0.9, 'ok', 'Art. 367', 1)""", (self.qid,))
+                       0.9, 'ok', 'Art. 367', 1, NULL)""", (self.qid,))
         con.commit()
         con.close()
 

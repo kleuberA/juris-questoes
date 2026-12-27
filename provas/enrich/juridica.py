@@ -19,7 +19,7 @@ reconhece a questão de Direito mesmo sem lei nem artigo citado. Ele tira do "n�
 "revisar" e só decide sozinho com vocabulário conhecido suficiente (ARQUITETURA.md, seção 34).
 
 Desde a VERSAO 4 (2026-12-26) o modelo também confere o "sim": citar uma norma só basta quando a pergunta se apoia nela
-(`apoiada_na_norma`), e regra e texto que se contradizem dão "revisar" (seção 44).
+(`apoiada_na_norma`), e regra e texto que se contradizem dão "revisar" (seção 44). A VERSAO 6 descarta com texto até 20% o que não tem disciplina conhecida nem termo jurídico (seção 46).
 
 A disciplina vem de `questao_disciplina` (enrich/disciplinas.py), que só aceita o cabeçalho quando o
 texto o confirma. Do texto de apoio só contam o comando ("Com base na Lei X, julgue os itens") e o caso hipotético: provas de Português
@@ -35,7 +35,7 @@ from ..core.paralelo import mapear
 from . import texto_juridico
 
 NIVEIS = ("sim", "revisar", "nao")
-VERSAO = 5
+VERSAO = 6
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_juridica (
@@ -134,6 +134,8 @@ NAO_ATE = 0.35          # regra diz "não", mas o texto passa disto: vai para "r
 SIM_DESDE = 0.80        # regra em dúvida e texto acima disto: "sim"
 SIM_CONTRA_ROTULO = 0.95
 NAO_SEM_REGRA = 0.15    # regra em dúvida e texto abaixo disto: "não"
+NAO_SEM_TERMO = 0.20    # idem, sem nenhum termo jurídico: lidas 38 até 25% em 2026-12-27, a única de Direito tinha 24%
+REGRAS_SEM_TERMO = {"dominio_desconhecido", "texto_fraco"}
 MIN_EVIDENCIAS = 5      # palavras conhecidas do modelo para ele dizer "não" sozinho
 NAO_CURTO, MIN_EVIDENCIAS_CURTO = 0.10, 2       # questão curta ("o ponto do boxplot é"): menos palavras, mas o texto mais claro
 NAO_COM_ROTULO = 0.05    # disciplina de Direito só sugerida (rótulo que vazou da seção ao lado): abaixo disto é Linux, contabilidade...
@@ -223,7 +225,8 @@ def classificar(enunciado, alternativas, disciplina_raw=None, banca_id=None, car
         # disciplina de Direito sugerida só pelo vocabulário não segura a questão; pelo cabeçalho ou cargo, segura
         rotulo_juridico = (d.get("juridica") and d.get("origem") != "conteudo") or _rotulo(disciplina_raw) is True
         sabe = texto_juridico.evidencias(texto)
-        if p < (NAO_COM_ROTULO if rotulo_juridico else NAO_SEM_REGRA) and sabe >= MIN_EVIDENCIAS or \
+        ate = NAO_COM_ROTULO if rotulo_juridico else NAO_SEM_TERMO if regra in REGRAS_SEM_TERMO else NAO_SEM_REGRA
+        if p < ate and sabe >= (MIN_EVIDENCIAS if p < NAO_SEM_REGRA else 2 * MIN_EVIDENCIAS) or \
                 p < NAO_CURTO and not rotulo_juridico and sabe >= MIN_EVIDENCIAS_CURTO:
             return "nao", pontos, "assunto_fora_do_direito", motivos
     return nivel, pontos, regra, motivos

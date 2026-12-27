@@ -32,7 +32,7 @@ class TestDiagnostico(ComBanco):
         self.con.commit()
         destino = Path(self.tmp.name) / "d.txt"
         linhas, resumo = diagnostico.gerar(self.caminho, destino, [("5. lei", 40.0)], [("fgv:x", "fora do ar")])
-        self.assertTrue(any("nenhuma questão lida" in x and "+1  PIOROU" in x for x in resumo))
+        self.assertTrue(any("nenhuma questão lida" in x and "+1  piorou" in x for x in resumo))
         texto = destino.read_text(encoding="utf-8")
         for trecho in ("(antes 100 s)", "fgv:x: fora do ar", "PDF sem texto", "http://x/p.pdf"):
             self.assertIn(trecho, texto)
@@ -50,7 +50,7 @@ class TestDiagnostico(ComBanco):
                              [(q,) for q in qs[1:]])
         for q, notas in ((qs[2], (0.1,)), (qs[3], (0.5, 0.45)), (qs[4], (0.7, 0.1))):
             for k, p in enumerate(notas):
-                self.con.execute("INSERT INTO questao_artigo_inferido VALUES (?,?,'lei:1:1990',?,'rerank',?,'revisar',NULL,1)", (q, k, str(k), p))
+                self.con.execute("INSERT INTO questao_artigo_inferido VALUES (?,?,'lei:1:1990',?,'rerank',?,'revisar',NULL,1,NULL)", (q, k, str(k), p))
         self.con.execute("INSERT INTO questao_removida (questao_id, motivo) VALUES (?, 'x')", (qs[5],))
         motivos = {q: m for q, (m, _, _) in diagnostico._por_que_sem_artigo(self.con).items()}
         self.assertNotIn(qs[5], motivos)            # a que você tirou não conta

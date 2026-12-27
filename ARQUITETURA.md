@@ -1519,3 +1519,36 @@ para 3.582). Os rótulos à mão continuam com 1 erro em "nao" (345 certos) e 5 
   lendo o enunciado inteiro: sem os itens, confirmava 12% a menos e não errava menos.
 - `mapa.duvidas` barra também lei sem dono ("Lei Orgânica do Município Alfa", `lei_sem_dono`) e lei que só aparece numa alternativa errada enquanto as
   questões parecidas apontam outra (`lei_so_na_errada`: 9 erradas ou duvidosas em 18, contra 1 em 31 quando apontam a mesma).
+
+## 46. A régua passou a ser a leitura à mão, e o diagnóstico diz o que mudou (2026-12-27)
+
+O diagnóstico da rodada anterior mostrava números caindo sem dizer por quê. Medidas no banco de teste (28 mil questões): questões com artigo confirmado,
+2.402 para 3.103 (765 ganharam, 64 perderam, 9 trocaram). Num sorteio de 55 das que ganharam, feito antes da última regra, 52 ou 53 estavam certas.
+
+**A régua.** `avaliacao/artigos.csv` tem 353 questões que não citam o artigo, lidas uma a uma (linha vazia = nenhum artigo de lei responde). Com 100 ou
+mais delas no banco, o limiar do reordenador sai delas. Antes saía das que citam o artigo, que medem mal: em questão de vários itens a citação é a de um
+item só, e na que pede a INCORRETA pode ser o artigo errado (`reranker.mede_direito` tira as duas). Parte dos rótulos veio de sorteio entre as
+confirmadas, então o acerto conferido (205 de 211 pelo reordenador) é um pouco otimista.
+
+**Artigo.**
+- `Indice.melhor_trecho`: cada inciso e parágrafo é comparado sozinho e leva parte da nota do caput. No art. 5º da CF a nota do artigo inteiro se diluía.
+- Com isso e as leis corrigidas, a 95% de acerto as confirmáveis entre as lidas à mão passaram de 99 para 180 de 299.
+- `lei_provavel.normas_a_tentar`: a lei abaixo do limite (nota >= 0,70) passou a ser procurada. Só vale se um artigo dela tiver certeza >= 0,90; senão, nem
+  aparece. Lidas 118: nesse corte, 1 erro em 60; com o artigo entre 0,85 e 0,90, 5 em 38; com a lei abaixo de 0,70, 4 em 20. Os cortes foram escolhidos
+  nessa mesma leitura; o diagnóstico sorteia seis por rodada para continuar conferindo.
+
+**Texto das leis (`leis.VERSAO` 4).** O artigo revogado ou com nota no fim engolia o título do seguinte, em 430 lugares: o art. 350 do Código Penal,
+revogado, virava "Fuga de pessoa presa", valendo. As páginas guardadas são divididas de novo, sem baixar.
+
+**Leitura.** Saem das alternativas a justificativa da banca e o título da parte seguinte da prova; "ex- marido" volta a ser "ex-marido". Também nas
+questões já guardadas: 505 limpas no banco de teste, e as aprovadas foram de 27.686 para 27.946. Alternativa muito maior que as outras (engoliu o texto
+seguinte) vai para conferência.
+
+**É de Direito? (`juridica.VERSAO` 6).** Disciplina desconhecida ou texto fraco com menos de 20% e nenhum termo jurídico sai sozinha, se há palavras
+bastantes para decidir. À mão: "sim" 452 de 457, "nao" 349 de 350.
+
+**Diagnóstico.** O autopilot fotografa o banco no começo (`rodada_foto`). No fim, o arquivo lista cada tipo de troca de selo, de filtro e de artigo, com o
+motivo e exemplos. Traz também acerto por faixa de certeza, as que quase foram confirmadas com o 1º e o 2º da disputa, as de Direito sem lei, e vigias novas.
+Exemplos são sorteados. "Caiu, veja O QUE MUDOU" fica para números que podem cair porque a exigência subiu.
+
+**Não feito.** Lei só citada pelo nome antigo (CPC de 1973), textos que o Planalto não tem (códigos de ética, leis estaduais e municipais).
