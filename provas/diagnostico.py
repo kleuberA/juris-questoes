@@ -15,9 +15,12 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ESQUEMA = """CREATE TABLE IF NOT EXISTS rodada_historico (
-  id INTEGER PRIMARY KEY, medidas TEXT NOT NULL, tempos TEXT NOT NULL, em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);"""
+  id INTEGER PRIMARY KEY, medidas TEXT NOT NULL, tempos TEXT NOT NULL, em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS rodada_foto (      -- como cada questão estava quando a rodada começou (`fotografar`)
+  questao_id TEXT PRIMARY KEY, selo TEXT, nivel TEXT, artigos TEXT NOT NULL) WITHOUT ROWID;"""
 ARQUIVO = "diagnostico.txt"
-ROTULOS_JURIDICA = Path(__file__).resolve().parent.parent / "avaliacao" / "juridica.csv"
+AVALIACAO = Path(__file__).resolve().parent.parent / "avaliacao"
+ROTULOS_JURIDICA, ROTULOS_ARTIGO = AVALIACAO / "juridica.csv", AVALIACAO / "artigos.csv"
 EXEMPLOS = 4
 LUGARES = 8
 VISIVEL = "NOT EXISTS (SELECT 1 FROM questao_removida rm WHERE rm.questao_id = {q})"
@@ -32,6 +35,9 @@ MEDIDAS = {
     "juridica_revisar": ("em dúvida se são de Direito", -1), "artigo_barrado": ("artigos barrados na conferência final", -1),
     "texto_defeito": ("questões com defeito de leitura", -1),
 }
+
+# sobem e descem quando a exigência muda, não só quando a leitura melhora ou piora
+EXPLICADAS = {"artigo_ok", "lei_sem_artigo", "sem_lei", "juridica_revisar", "artigo_barrado"}
 
 
 def _tem(con, tabela):
@@ -51,7 +57,10 @@ def _causa(alerta):
     """O alerta sem os números e nomes do caso, para juntar os iguais."""
     alerta = re.sub(r"\(\[.*?\]\)|\[.*?\]|'[^']*'|\"[^\"]*\"", "", str(alerta))
     alerta = re.sub(r"^quest(?:ão|ões)\s+[\d, e]+:\s*", "", alerta)
-    return _curto(re.sub(r"\d+(?:[.,]\d+)*", "N", alerta), 100).strip(" :;,()") or "sem descrição"
+    alerta = re.sub(r"\d+(?:[.,]\d+)*", "N", alerta)
+    alerta = re.sub(r"\(nº N.*$", "(nº ...)", alerta)                      # a lista de questões não separa causas iguais
+    alerta = re.sub(r"\bN(?:\s*(?:,|e|;|a|-)\s*N)+\b", "N...", alerta)
+    return _curto(alerta, 100).strip(" :;,()") or "sem descrição"
 
 
 def _alertas(texto):
@@ -102,14 +111,100 @@ def _comparar(agora, antes):
         linha = f"  {rotulo:40} {agora[k]:>8}"
         if antes and k in antes:
             d = agora[k] - antes[k]
-            linha += f"  {d:+d}" + ("" if not d or not bom else "  melhorou" if d * bom > 0 else "  PIOROU") if d else "  igual"
+            linha += f"  {d:+d}" + ("" if not bom else "  melhorou" if d * bom > 0 else "  caiu, veja O QUE MUDOU" if k in EXPLICADAS else "  piorou") \
+                if d else "  igual"
         yield linha
+    if agora["juridica_sim"]:
+        partes = [f"{m['artigo_ok'] / m['juridica_sim']:.0%}" for m in (antes, agora) if m and m.get("juridica_sim")]
+        yield f"  de cada 100 questões de Direito, com artigo confirmado: {' -> '.join(partes)}"
+
+
+def fotografar(caminho_db):
+    """Guarda como cada questão está agora (selo, se é de Direito, artigos confirmados), para o diagnóstico do fim da rodada dizer
+    quais mudaram e por quê. O autopilot chama antes de mexer em qualquer coisa."""
+    con = sqlite3.connect(str(caminho_db))
+    try:
+        _preparar(con)
+        with con:
+            con.execute("DELETE FROM rodada_foto")
+            con.execute(f"""INSERT INTO rodada_foto SELECT q.id, c.selo, CASE WHEN {VISIVEL.format(q='q.id')} THEN j.nivel ELSE 'fora' END, COALESCE(x.a, '')
+                FROM questao q LEFT JOIN questao_confianca c ON c.questao_id = q.id LEFT JOIN questao_juridica j ON j.questao_id = q.id
+                LEFT JOIN (SELECT questao_id, group_concat(norma_id || '#' || artigo || '#' || fonte, '|') AS a FROM questao_artigo
+                           WHERE status = 'ok' GROUP BY 1) x ON x.questao_id = q.id""")
+    finally:
+        con.close()
+
+
+def _o_que_mudou(con):
+    foto = {q: (s, n, a) for q, s, n, a in con.execute("SELECT questao_id, selo, nivel, artigos FROM rodada_foto")}
+    if not foto:
+        return
+    yield "\n== O QUE MUDOU, QUESTÃO A QUESTÃO, DESDE O COMEÇO DESTA RODADA"
+    selos, niveis = dict(con.execute("SELECT questao_id, selo FROM questao_confianca")), {}
+    visivel = {q for (q,) in con.execute(f"SELECT id FROM questao q WHERE {VISIVEL.format(q='q.id')}")}
+    niveis = {q: n if q in visivel else "fora" for q, n in con.execute("SELECT questao_id, nivel FROM questao_juridica")}
+    agora = defaultdict(dict)
+    for q, n, a, f, s in con.execute("SELECT questao_id, norma_id, artigo, fonte, status FROM questao_artigo"):
+        agora[q][n, a] = (f, s)
+    barrados = {(q, n, a): m for q, n, a, m in con.execute("SELECT questao_id, norma_id, artigo, motivo FROM questao_artigo_duvida")}
+    nomes = {"sim": "de Direito", "revisar": "em dúvida", "nao": "não é de Direito", "fora": "fora do estudo"}
+    for titulo, velho, novo, rot in (("selo da resposta", 0, selos, {}), ("é de Direito?", 1, niveis, nomes)):
+        troca, casos = Counter(), defaultdict(list)
+        for q, antes in sorted(foto.items()):
+            a, b = antes[velho], novo.get(q)
+            if a and b and a != b:
+                troca[f"{rot.get(a, a)} -> {rot.get(b, b)}"] += 1
+                casos[f"{rot.get(a, a)} -> {rot.get(b, b)}"].append(q)
+        yield f"  {titulo}: " + ("nenhuma troca" if not troca else f"{sum(troca.values())} trocas")
+        yield from _lista(troca, {k: _textos(con, qs, 3) for k, qs in casos.items()}, 6)
+    conta, casos = Counter(), defaultdict(list)
+    for q in sorted(foto.keys() | agora.keys()):
+        antes = dict((tuple(x.split("#")[:2]), x.split("#")[2]) for x in foto.get(q, ("", "", ""))[2].split("|") if x)
+        depois = {k: f for k, (f, s) in agora.get(q, {}).items() if s == "ok"}
+        if antes.keys() == depois.keys():
+            continue
+        if antes and not depois:
+            k = min(antes)
+            if (q, *k) in barrados:
+                por = f"barrado na conferência ({barrados[(q, *k)]})"
+            elif k in agora.get(q, {}):
+                por = "continua sugerido, abaixo da certeza exigida agora"
+            else:
+                por = "o método passou a apontar outro artigo" if agora.get(q) else "o método não aponta mais nenhum"
+            nome = f"perdeu o artigo ({FONTES.get(antes[k], antes[k])}): {por}"
+            caso = f"era {k[0]} art. {k[1]}"
+        elif depois and not antes:
+            k = min(depois)
+            nome = ("questão nova com artigo" if q not in foto else "ganhou o artigo") + f" ({FONTES.get(depois[k], depois[k])})"
+            caso = f"{k[0]} art. {k[1]}"
+        else:
+            nome = "trocou de artigo"
+            caso = " -> ".join(", ".join(f"{n} art. {a}" for n, a in sorted(d)) for d in (antes, depois))
+        conta[nome] += 1
+        casos[nome].append((q, caso))
+    yield "  artigo confirmado: " + ("nada mudou" if not conta else f"{sum(conta.values())} mudanças")
+    yield from _lista(conta, {k: [f"{caso} | {t}" for (q, caso), t in zip(sel, _textos(con, [q for q, _ in sel], len(sel), sortear=False))]
+                              for k, v in casos.items() for sel in [_sortear(v)]}, 14)
+
+
+def _sortear(casos, n=EXEMPLOS):
+    """Exemplos espalhados, os mesmos para a mesma lista: os primeiros da ordem eram sempre iguais e não diziam nada de novo."""
+    casos = list(casos)
+    return casos if len(casos) <= n else random.Random(len(casos)).sample(casos, n)
+
+
+def _textos(con, ids, n=EXEMPLOS, sortear=True, tamanho=150):
+    saida = []
+    for q in _sortear(ids, n) if sortear else ids:
+        texto = con.execute("SELECT enunciado FROM questao WHERE id=?", (q,)).fetchone()
+        saida.append(f"{q[:12]} | {_curto(texto[0] if texto else 'não está mais no banco', tamanho)}")
+    return saida
 
 
 def _lista(contagem, exemplos=None, n=LUGARES):
     for chave, k in sorted(contagem.items(), key=lambda t: (-t[1], str(t[0])))[:n]:
         yield f"  {k:7}  {chave}"
-        for e in (exemplos or {}).get(chave, ())[:EXEMPLOS]:
+        for e in _sortear((exemplos or {}).get(chave, ())):
             yield f"             ex.: {e}"
     if len(contagem) > n:
         yield f"           … e mais {len(contagem) - n} tipo(s), {sum(sorted(contagem.values())[:-n])} caso(s)"
@@ -173,9 +268,14 @@ def _respostas(con):
 # Texto que a leitura não deveria deixar passar numa questão aprovada: cada vigia nasceu de um defeito que já aconteceu
 VIGIAS = (
     ("comentário da banca dentro do enunciado ou do texto de apoio (pode entregar a resposta)",
-     "(q.enunciado GLOB '*JUSTIFICATIVA [-–]*' OR q.texto_apoio LIKE '%<FimJust>%')"),
+     "(q.enunciado GLOB '*USTIFICATIVA [-–]*' OR q.texto_apoio LIKE '%<FimJust>%')"),
     ("justificativa da banca dentro de uma alternativa (entrega a resposta)",
-     "EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = q.id AND (t.texto LIKE '%JUSTIFICATIVA%A - %' OR t.texto LIKE '%JUSTIFICATIVA:%'))"),
+     "EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = q.id AND t.texto GLOB '*USTIFICATIVA*')"),
+    ("título da parte seguinte da prova colado numa alternativa",
+     "EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = q.id AND (t.texto GLOB '*[.;] Bloco [IVX]*' OR t.texto GLOB '*[.;] CONHECIMENTOS *' "
+     "OR t.texto GLOB '*[.;] MÓDULO [IVX]*' OR t.texto GLOB '*[.;] PROVA *'))"),
+    ("o enunciado começa no meio de uma frase", "q.enunciado GLOB '[a-zà-ú]*' AND COALESCE(q.texto_apoio, '') = ''"),
+    ("duas alternativas iguais", "(SELECT COUNT(*) - COUNT(DISTINCT trim(t.texto)) FROM alternativa t WHERE t.questao_id = q.id) > 0"),
     ("a questão anterior do caderno ficou sem alternativas",
      "EXISTS (SELECT 1 FROM aplicacao a JOIN aplicacao b ON b.caderno_id = a.caderno_id AND b.numero = a.numero - 1 WHERE a.questao_id = q.id "
      "AND NOT EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = b.questao_id) "
@@ -192,7 +292,7 @@ def _vigias(con):
         achadas = con.execute(f"SELECT q.id, q.enunciado FROM questao q WHERE q.qa_status = 'ok' AND {VISIVEL.format(q='q.id')} "
                               f"AND {onde} ORDER BY q.id").fetchall()
         yield f"  {len(achadas):7}  {nome}"
-        for q, texto in achadas[:EXEMPLOS]:
+        for q, texto in _sortear(achadas):
             conc, cad, num = con.execute("SELECT k.concurso_id, k.id, a.numero FROM aplicacao a JOIN caderno k ON k.id = a.caderno_id "
                                          "WHERE a.questao_id = ? ORDER BY k.id LIMIT 1", (q,)).fetchone() or ("?", "?", "?")
             yield f"             ex.: {q[:12]} questão {num} do caderno {cad} {conc} | {_curto(texto, 100)}"
@@ -209,7 +309,7 @@ def _furos_nas_leis(con):
             numeros[n].add(int(m[0]))
     furos = {n: [i for i in range(1, max(s)) if i not in s] for n, s in numeros.items()}
     furos = sorted(((n, f) for n, f in furos.items() if f), key=lambda x: (-len(x[1]), x[0]))
-    yield f"\n== TEXTO DAS LEIS: ARTIGOS QUE FALTAM NA NUMERAÇÃO ({len(furos)} de {len(numeros)} leis; poucos são falhas do próprio site)"
+    yield f"\n== TEXTO DAS LEIS: ARTIGOS QUE FALTAM NA NUMERAÇÃO ({len(furos)} de {len(numeros)} leis; quase sempre a própria página do Planalto pula os revogados)"
     for n, f in furos[:LUGARES]:
         yield f"  {len(f):7}  {n}: {', '.join(map(str, f[:12]))}{'...' if len(f) > 12 else ''}"
 
@@ -242,14 +342,16 @@ def _rotulos_juridica():
 
 def _juridicas(con):
     yield "\n== É DE DIREITO? COMO O FILTRO DECIDIU (sim fica, revisar fica em dúvida, nao sai sozinha)"
-    grupos, exemplos, baixa = defaultdict(Counter), defaultdict(list), []
+    grupos, exemplos, baixa, certezas = defaultdict(Counter), defaultdict(list), [], defaultdict(Counter)
     rot, conta, erros = _rotulos_juridica(), Counter(), []
     for q, nivel, regra, motivos, texto in con.execute("SELECT j.questao_id, j.nivel, j.regra, j.motivos, q.enunciado FROM questao_juridica j "
                                                        "JOIN questao q ON q.id = j.questao_id ORDER BY j.questao_id"):
         nome = REGRAS.get(regra, regra)
         grupos[nivel][nome] += 1
         m = _CERTEZA.search(motivos)
-        if nivel == "revisar" and len(exemplos[nome]) < EXEMPLOS:
+        if nivel == "revisar" and m:
+            certezas[nome][min(int(m.group(1)) // 10, 9)] += 1
+        if nivel == "revisar":
             exemplos[nome].append(f"{q[:12]} {m.group(0).split(': ')[1] if m else ''} | {_curto(texto, 130)}")
         if nivel == "sim" and m and int(m.group(1)) < 50:
             baixa.append((int(m.group(1)), q, texto))
@@ -261,6 +363,9 @@ def _juridicas(con):
     for nivel in ("sim", "revisar", "nao"):
         yield f"  {nivel}: {sum(grupos[nivel].values())}"
         yield from ("  " + x for x in _lista(grupos[nivel], exemplos if nivel == "revisar" else None, 10))
+    yield "  em dúvida, por quanto o texto parece de Direito (quantas em 0-9%, 10-19%, ... 90-100%): mostra onde um limite resolveria"
+    for nome, faixas in sorted(certezas.items(), key=lambda t: -sum(t[1].values())):
+        yield f"    {' '.join(f'{faixas[i]:5}' for i in range(10))}  {nome}"
     yield f"  aceitas como Direito com o texto dizendo menos de 50% (só entram porque citam a lei em que se apoiam): {len(baixa)}"
     for p, q, texto in sorted(baixa)[:EXEMPLOS * 2]:
         yield f"             ex.: {q[:12]} {p}% | {_curto(texto, 130)}"
@@ -354,7 +459,7 @@ def _por_que_sem_artigo(con):
         elif not leis[q] & com_texto:
             motivo = "a lei foi identificada, mas o texto dela não foi baixado"
         else:
-            motivo = "lei só provável, sem certeza para procurar o artigo"
+            motivo = "lei só provável, e nenhum artigo dela passou da certeza exigida"
         saida[q] = (motivo, notas[q][0][0] if notas.get(q) else None, leis.get(q, set()) - com_texto)
     return saida
 
@@ -383,6 +488,82 @@ def _artigos(con):
         yield from _lista(sem_texto, n=12)
 
 
+def _quase_confirmados(con):
+    """Os que ficaram perto do limite, com os dois primeiros da disputa: lendo estes se descobre o sinal que falta."""
+    r = con.execute("SELECT modelo FROM calibracao_reranker WHERE id=1").fetchone()
+    limiar = (json.loads(r[0]) if r else {}).get("limiar")
+    linhas = con.execute(f"""SELECT i.questao_id, i.certeza FROM questao_artigo_inferido i JOIN {DE_DIREITO} d ON d.id = i.questao_id
+                             WHERE i.metodo = 'rerank' AND i.certeza IS NOT NULL AND NOT EXISTS (SELECT 1 FROM questao_artigo a
+                             WHERE a.questao_id = i.questao_id AND a.status = 'ok') ORDER BY 1""").fetchall()
+    if not linhas:
+        return
+    faixas = Counter(min(int(c * 10), 9) for _, c in linhas)
+    yield f"\n== ARTIGO SUGERIDO QUE NÃO FOI CONFIRMADO: A CERTEZA DE CADA UM (exigida hoje: {limiar if limiar is not None else 'nenhuma basta'})"
+    yield "  " + ", ".join(f"{i * 10}-{i * 10 + 9}%: {faixas[i]}" for i in range(10) if faixas[i])
+    perto = [(q, c) for q, c in linhas if limiar is None or limiar - 0.12 <= c < limiar]
+    yield f"  perto do limite: {len(perto)}. Sorteados, com o 1º e o 2º da disputa:"
+    for q, c in random.Random(len(perto)).sample(perto, min(8, len(perto))):
+        texto, certa = con.execute("SELECT enunciado, alt_correta_texto FROM questao WHERE id=?", (q,)).fetchone()
+        yield f"    {q[:12]} {c:.0%} | {_curto(texto, 200)} => {_curto(certa, 110) or '?'}"
+        for n, a, p in con.execute("SELECT norma_id, artigo, score FROM questao_artigo_inferido WHERE questao_id=? AND metodo='rerank' ORDER BY rank LIMIT 2", (q,)):
+            lei = con.execute("SELECT texto FROM norma_dispositivo WHERE norma_id=? AND artigo=? AND vigente=1 ORDER BY seq LIMIT 1", (n, a)).fetchone()
+            yield f"       {p:.2f} {n} art. {a}: {_curto(lei[0] if lei else '?', 110)}"
+
+
+def _sem_lei(con):
+    """De Direito e sem lei: a lei provável ficou perto? É doutrina? É lei que o detector não conhece?"""
+    sql = f"FROM {DE_DIREITO} d WHERE NOT EXISTS (SELECT 1 FROM questao_lei l WHERE l.questao_id = d.id)"
+    ids = [q for (q,) in con.execute(f"SELECT d.id {sql} ORDER BY 1")]
+    if not ids:
+        return
+    prov = {q: (n, x) for q, n, x in con.execute("SELECT questao_id, norma_id, COALESCE(nota, votos) FROM questao_norma_inferida")}
+    disc = dict(con.execute("SELECT qd.questao_id, d.nome FROM questao_disciplina qd JOIN disciplina d ON d.id = qd.disciplina_id"))
+    yield f"\n== QUESTÕES DE DIREITO SEM LEI NENHUMA ({len(ids)})"
+    perto = Counter("sem palpite" if q not in prov else f"palpite com nota {min(int((prov[q][1] or 0) * 10), 9) * 10}% ou mais" for q in ids)
+    yield from _lista(perto, n=11)
+    yield "  lei que seria o palpite:"
+    casos = defaultdict(list)
+    for q in ids:
+        if q in prov:
+            casos[prov[q][0]].append(q)
+    yield from _lista(Counter({n: len(v) for n, v in casos.items()}), {n: _textos(con, v, 2) for n, v in casos.items() if len(v) > 5}, 10)
+    yield "  disciplinas (os exemplos são os que nem palpite têm):"
+    por = defaultdict(list)
+    for q in ids:
+        por[disc.get(q, "sem disciplina")].append(q)
+    yield from _lista(Counter({d: len(v) for d, v in por.items()}),
+                      {d: _textos(con, [q for q in v if q not in prov], 2) for d, v in por.items() if len(v) > 5}, 10)
+
+
+def _artigos_lidos_a_mao(con):
+    """O resultado final (todos os métodos juntos) conferido com as questões lidas à mão (avaliacao/artigos.csv)."""
+    certos = defaultdict(set)
+    try:
+        with open(ROTULOS_ARTIGO, encoding="utf-8") as f:
+            for r in csv.DictReader(f, delimiter=";"):
+                certos[r["questao_id"]] |= {(r["norma_id"], r["artigo"])} if r["artigo"] else set()
+    except OSError:
+        return
+    conta, erros, aqui = defaultdict(Counter), [], 0
+    for comeco, g in certos.items():
+        for (q,) in con.execute("SELECT id FROM questao WHERE id >= ? AND id < ?", (comeco, comeco + "g")).fetchall():
+            aqui += 1
+            dados = con.execute("SELECT norma_id, artigo, fonte FROM questao_artigo WHERE questao_id=? AND status='ok'", (q,)).fetchall()
+            for n, a, fonte in dados:
+                conta[fonte][(n, a) in g] += 1
+                if (n, a) not in g:
+                    erros.append(f"{q[:12]} confirmou {n} art. {a}; o certo é {' ou '.join(f'{x} art. {y}' for x, y in sorted(g)) or 'nenhum artigo de lei'}"
+                                 f" | {_textos(con, [q], tamanho=110)[0].split(' | ', 1)[1]}")
+            conta["sem artigo confirmado"][True] += not dados
+    if aqui:
+        yield f"  conferido com {aqui} questões lidas à mão que estão neste banco:"
+        for fonte, c in sorted(conta.items(), key=lambda t: -sum(t[1].values())):
+            yield (f"    {c[True]:5}  ficaram sem artigo confirmado" if fonte == "sem artigo confirmado" else
+                   f"    {c[True]:5} certas de {c[True] + c[False]}: {FONTES.get(fonte, fonte)}")
+        for e in erros[:15]:
+            yield f"             ERRO: {e}"
+
+
 def _precisao(con):
     yield "\n== ACERTO MEDIDO DE CADA MÉTODO (a meta é 90%; a do reordenador, 95%)"
     r = con.execute("SELECT modelo FROM calibracao_reranker WHERE id=1").fetchone()
@@ -393,10 +574,22 @@ def _precisao(con):
         yield f"  reordenador do artigo: acerta o 1º em {m.get('reordenado_top1')} e entre os 10 em {m.get('reordenado_top10')} de {m.get('questoes')} questões"
         yield (f"    confirma {ok['casos']} delas com acerto de {ok['precisao']} (Wilson {ok['wilson']}, certeza >= {ok['limiar']})" if ok else
                "    não confirma nenhuma: a certeza exigida não foi atingida em nenhuma divisão")
+        nomes = {"lidas_a_mao": "nas lidas à mão", "citadas": "nas que citam o artigo (citação escondida)"}
+        if m.get("regua"):
+            yield f"    quem decide o limite são as questões {nomes[m['regua']][4:]}; acerto por faixa de certeza:"
+        for grupo, faixas in (m.get("faixas") or {}).items():
+            yield f"      {nomes[grupo]}: " + ", ".join(f"{a:.0%}-{b:.0%}: {certas} de {n}" for a, b, n, certas in faixas)
+    yield from _artigos_lidos_a_mao(con)
     for tabela, nome in (("calibracao_lei_provavel", "lei provável"), ("calibracao_vizinho", "questões parecidas")):
         if _tem(con, tabela):
             for regra, lim, casos, prec, wil in con.execute(f"SELECT regra, limiar, casos, precisao, wilson FROM {tabela} ORDER BY 1"):
                 yield f"  {nome}, {regra}: {prec} em {casos} (Wilson {wil})" + ("" if lim is not None else "  DESLIGADA: não atinge a meta")
+    por_palpite = con.execute("""SELECT a.questao_id, a.norma_id, a.artigo, i.nota FROM questao_artigo a JOIN questao_norma_inferida i
+        ON i.questao_id = a.questao_id AND i.norma_id = a.norma_id AND i.status = 'revisar'
+        WHERE a.status = 'ok' AND a.fonte = 'inferido_rerank' AND NOT EXISTS (SELECT 1 FROM questao_norma c WHERE c.questao_id = a.questao_id) ORDER BY 1""").fetchall() if _tem(con, "questao_norma_inferida") else []
+    yield f"  lei só provável que o artigo confirmou: {len(por_palpite)} questões. Sorteadas, para conferir:"
+    for q, n, a, nota in _sortear(por_palpite, 6):
+        yield f"             ex.: {n} art. {a} (nota da lei {nota}) | {_textos(con, [q])[0]}"
     linhas = con.execute("""SELECT fonte_sugerida, SUM(decisao='certo'), COUNT(*) FROM questao_artigo_revisao
                             WHERE fonte_sugerida IS NOT NULL AND status_sugerido='ok' GROUP BY 1 ORDER BY 3 DESC""").fetchall()
     for fonte, certas, n in linhas:
@@ -410,11 +603,20 @@ def _precisao(con):
         for q, certo, dado, p in e["exemplos"]:
             texto = con.execute("SELECT enunciado FROM questao WHERE id=?", (q,)).fetchone()
             yield f"             ex.: certo {certo} | respondeu {dado} (nota {p}) | {_curto(texto[0] if texto else '', 160)}"
+    if modelo.get("erros_a_mao"):
+        yield "  e nas questões lidas à mão (certeza de quem ainda não tinha visto a questão):"
+        for q, certo, dado, p in modelo["erros_a_mao"]:
+            yield f"             ex.: certo {certo} | respondeu {dado} (certeza {p:.0%}) | {_textos(con, [q])[0]}"
 
 
 def _maquina():
     from .paralelo import nucleos
     return f"{platform.system()} {platform.release()}, Python {platform.python_version()}, {os.cpu_count()} núcleos ({nucleos(4)} usados nas contas)"
+
+
+def _versoes():
+    from .enrich import alinhamento, juridica, lei_provavel, leis, mapa, vizinhos
+    return "regras: " + ", ".join(f"{m.__name__.split('.')[-1]} {m.VERSAO}" for m in (juridica, leis, lei_provavel, alinhamento, vizinhos, mapa) if hasattr(m, "VERSAO"))
 
 
 def gerar(caminho_db, destino=None, tempos=(), falhas_da_coleta=(), gravar=False, demorados=()):
@@ -427,7 +629,7 @@ def gerar(caminho_db, destino=None, tempos=(), falhas_da_coleta=(), gravar=False
         antes = json.loads(r[0]) if r else None
         resumo = [f"  comparado com a rodada de {r[2][:16]}:" if r else "  primeira rodada com diagnóstico: a comparação começa na próxima",
                   *_comparar(agora, antes)]
-        linhas = ["DIAGNÓSTICO DO SISTEMA (cole este arquivo inteiro na conversa)", _maquina(), "\n== NÚMEROS", *resumo]
+        linhas = ["DIAGNÓSTICO DO SISTEMA (cole este arquivo inteiro na conversa)", _maquina(), _versoes(), "\n== NÚMEROS", *resumo]
         if tempos:
             velhos = dict(json.loads(r[1])) if r else {}
             linhas.append("\n== TEMPO DE CADA PARTE")
@@ -438,7 +640,7 @@ def gerar(caminho_db, destino=None, tempos=(), falhas_da_coleta=(), gravar=False
         if falhas_da_coleta:
             linhas.append("\n== CONCURSOS QUE NÃO PUDERAM SER COLETADOS")
             linhas += [f"  {onde}: {_curto(por, 160)}" for onde, por in falhas_da_coleta[:30]]
-        for parte in (_cadernos, _respostas, _juridicas, _conferencia_dos_artigos, _artigos, _precisao):
+        for parte in (_o_que_mudou, _cadernos, _respostas, _juridicas, _conferencia_dos_artigos, _precisao, _artigos, _quase_confirmados, _sem_lei):
             linhas += parte(con)
         linhas += _amostra(con, _um(con, "SELECT COALESCE(MAX(id), 0) FROM rodada_historico"))
         if gravar:

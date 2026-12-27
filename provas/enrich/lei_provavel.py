@@ -249,6 +249,11 @@ def calibrar_comparacao(base, grupos, concurso):
 # (0,68, quando a grade começava em 0,50) a precisão caiu de 90% para 80% (70 lidas). Por isso o piso, a exigência de ser de Direito e de a lei ter texto.
 PISO_COMPARACAO = 0.90
 SUGERIR_COMPARACAO = 0.3        # abaixo disto nem como sugestão
+# A lei abaixo do limite não vale sozinha, mas pode ser PROCURADA: se um artigo dela passa de uma certeza maior que a exigida dos
+# outros, são duas evidências (as parecidas apontam a lei; o texto do artigo casa com a questão). ARQUITETURA.md, seção 46.
+# Lidas à mão 118 questões: com a lei >= 0,70 e o artigo >= 0,90, 1 erro em 60; com o artigo entre 0,85 e 0,90, 5 em 38; lei < 0,70, 4 em 20.
+PISO_TENTAR = 0.70              # nota da lei
+CERTEZA_TENTAR = 0.90           # certeza do artigo
 GRADE_COMPARACAO = [round(PISO_COMPARACAO + 0.02 * i, 2) for i in range(5)]     # 0,90 ... 0,98
 
 
@@ -341,5 +346,15 @@ def normas_inferidas(con):
     try:
         return {q: {n} for q, n in con.execute(
             "SELECT questao_id, norma_id FROM questao_norma_inferida WHERE status = 'ok'")}
+    except sqlite3.OperationalError:        # banco de antes desta etapa
+        return {}
+
+
+def normas_a_tentar(con):
+    """{questão: {norma}} de Direito cuja lei provável ficou abaixo do limite, mas perto: só vale se um artigo dela for confirmado."""
+    try:
+        return {q: {n} for q, n in con.execute(
+            """SELECT i.questao_id, i.norma_id FROM questao_norma_inferida i JOIN questao_juridica j ON j.questao_id = i.questao_id
+               WHERE i.status = 'revisar' AND i.nota >= ? AND j.nivel = 'sim'""", (PISO_TENTAR,))}
     except sqlite3.OperationalError:        # banco de antes desta etapa
         return {}

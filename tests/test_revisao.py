@@ -37,9 +37,9 @@ class Revisao(unittest.TestCase):
                         [("dl:2848:1940", 1, "155", "Art. 155 - Subtrair, para si ou para outrem, coisa alheia móvel", "Furto", 1),
                          ("dl:2848:1940", 2, "157", "Art. 157 - Subtrair coisa móvel alheia, mediante grave ameaça", "Roubo", 1)])
         self.q1, self.q2 = [r[0] for r in con.execute("SELECT questao_id FROM aplicacao ORDER BY numero")]
-        con.execute("""INSERT INTO questao_artigo_inferido VALUES (?, 0, 'dl:2848:1940', '157', 'bm25', 3.0, 'revisar', '', 1)""",
+        con.execute("""INSERT INTO questao_artigo_inferido VALUES (?, 0, 'dl:2848:1940', '157', 'bm25', 3.0, 'revisar', '', 1, NULL)""",
                     (self.q1,))
-        con.execute("""INSERT INTO questao_artigo_inferido VALUES (?, 0, 'dl:2848:1940', '155', 'bm25', 2.0, 'revisar', '', 1)""",
+        con.execute("""INSERT INTO questao_artigo_inferido VALUES (?, 0, 'dl:2848:1940', '155', 'bm25', 2.0, 'revisar', '', 1, NULL)""",
                     (self.q2,))
         con.commit()
         con.close()

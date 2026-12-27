@@ -27,7 +27,7 @@ from bs4 import BeautifulSoup
 from ..core.http import Cliente, sha256_arquivo, temporario
 from . import normas
 
-VERSAO = 3             # muda quando o divisor muda: as páginas em cache são divididas de novo, sem baixar
+VERSAO = 4             # muda quando o divisor muda: as páginas em cache são divididas de novo, sem baixar
 DIAS_SEM_FONTE = 30    # norma que o Planalto não tinha: só procura de novo depois disso (ou se a lista de endereços mudar)
 DIAS_CACHE = 90        # texto mais velho que isso é baixado de novo (a lei pode ter mudado), poucas por coleta
 RENOVAR_POR_COLETA = 40
@@ -335,7 +335,7 @@ REGEX_ART = re.compile(r"^(?:Art\s?|Ar(?=\.)|At(?=\.)|Artigo(?=\s+[\d.]+\s*[º°
 REGEX_ART_PARTIDO = re.compile(r"^(Art\.\s*\d)\s(\d\.)")               # "Art. 5 7. (VETADO)" depois do 56
 # "Arts. 52 a 58. (Revogados...)", "Art. 561. e Art. 562. (Revogado...)": uma linha só para vários artigos
 _N_ART = r"(\d{1,4}(?:\.\d{3})?)\s*[º°o]?\s*\.?"
-REGEX_FAIXA = re.compile(rf"^Arts?\s?\.?\s*{_N_ART}\s*(?:a|ao|e)\s+(?:Art\s?\.?\s*)?{_N_ART}\s*[-–—]?\s*\(\s*(?:Revogad|Vetad)", re.I)
+REGEX_FAIXA = re.compile(rf"^Arts?\s?\.?\s*{_N_ART}\s*(?:a|ao|e)\s+(?:Arts?\s?\.?\s*)?{_N_ART}\s*[-–—]?\s*\(\s*(?:Revogad|Vetad)", re.I)
 # tratados promulgados por decreto: "Artigo 4 - Direito à vida", parágrafos "1. Toda pessoa..."
 REGEX_ART_TRATADO = re.compile(r"^Artigo\s+(\d{1,3})(?:[º°o]|\b)\s*(?:[-–—.:]\s*(.*))?$", re.I)
 REGEX_PAR_TRATADO = re.compile(r"^(\d{1,2})\.\s+(?=[A-ZÀ-Ú])")
@@ -468,6 +468,22 @@ def _e_titulo(texto):
     return len(texto) <= 160 and not re.search(r"[.;:]\s*$", texto) and not REGEX_SO_NOTA.match(texto)
 
 
+REGEX_NOME = re.compile(r"(?!Penas?\b|Infração\s*[-–]|Penalidade|Medida\s+[Aa]dministrativa\s*[-–]|(?:Il|[IVXLC]+)\b)[A-ZÀ-Ú][A-Za-zà-úÀ-Ú]")        # não é "Pena - ...", "1. ...", "IX outras..."
+
+
+def _acabou(texto, proxima):
+    """O dispositivo já terminou? Terminou com pontuação; ou, antes das notas do Planalto, já tinha terminado ("...integralmente. (Redação dada
+    pela Lei...)") ou foi revogado: o título na linha seguinte é o nome do próximo artigo. Sem isto, o "Art. 350 - (Revogado pela Lei...)" do
+    Código Penal virava "Art. 350 - Fuga de pessoa presa", valendo, e o 351 ficava sem o nome do crime."""
+    if re.search(r"[.;:]\s*$", texto):
+        return True
+    sem_notas = REGEX_NOTA.sub(" ", texto).strip()
+    if sem_notas == texto.strip() or not (_e_titulo(proxima) and REGEX_NOME.match(proxima)):
+        return False
+    corpo = _rotulo_e_corpo(sem_notas).strip(" .;")
+    return bool(re.search(r"[.;:]\s*$", sem_notas) if corpo else re.search(r"\(\s*(?:revogad|vetad)", texto, re.I))
+
+
 def _maiusculo(texto):
     letras = [c for c in texto if c.isalpha()]
     return len(letras) >= 3 and all(c.isupper() for c in letras)
@@ -591,8 +607,7 @@ def dividir(html, norma_id):
             atual.rubrica = rubrica = texto     # "ARTIGO 4" / "Direito à vida": o título vem na linha seguinte
         elif atual is not None and (REGEX_SO_NOTA.match(texto) or re.search(r"\([^()]*$", atual.texto)):
             atual.texto += " " + texto          # a nota (ou o resto dela) costuma vir na linha seguinte
-        elif atual is not None and atual.vigente == vigente and not re.search(r"[.;:]\s*$", atual.texto) \
-                and len(texto) < 2000 and not (_nivel(texto) or _maiusculo(texto)):
+        elif atual is not None and atual.vigente == vigente and not _acabou(atual.texto, texto) and len(texto) < 2000 and not (_nivel(texto) or _maiusculo(texto)):
             atual.texto += " " + texto          # continuação depois de <br>
         else:
             atual = None                        # título ("Subseção I", "Roubo"): guardado para o próximo artigo
