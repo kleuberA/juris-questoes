@@ -111,6 +111,7 @@ class Sugestao:
     confirmada: bool = False     # o BM25 escolheu o mesmo artigo em 1º lugar
     contestada: bool = False     # a própria questão aponta para outro artigo (ver `contestar`): não confirma
     certeza: float | None = None # rerank em 1º: a confiança que se comparou com o limiar
+    cobre: float = 0.0           # quanto da questão está num dispositivo só do artigo (reranker, sinal `cobre`)
     aprovado: bool = False       # rerank: a probabilidade passou do limiar medido (enrich/reranker.py)
 
     @property
@@ -134,12 +135,14 @@ class Indice:
         chaves = defaultdict(lambda: ([], []))                # norma -> (trincas, dispositivo de cada uma)
         docs = defaultdict(lambda: defaultdict(list))          # norma -> artigo -> palavras
         self.rubrica = {}
+        self.em_quantos = Counter()                           # palavra -> em quantos dispositivos de todas as leis
         vistos = set()
         for nid, art, texto, rubrica, secao in con.execute(
                 f"SELECT norma_id, artigo, texto, rubrica, secao FROM norma_dispositivo {filtro} "
                 "ORDER BY norma_id, seq",
                 list(normas or ())):
             ws, nums = self.vocabulario.aprender(palavras(texto))
+            self.em_quantos.update(set(ws))
             k = len(self.unidades[nid])
             sh = {self.vocabulario.chave(*t) for t in trincas(nums)}
             self.unidades[nid].append((art, len(sh), texto))
@@ -201,6 +204,25 @@ class Indice:
             notas = np.zeros(len(nomes))
             np.maximum.at(notas, artigo, s + PESO_CAPUT * np.where(caput != np.arange(len(caput)), s[caput], 0))
             saida.update(((nid, nomes[i]), float(notas[i])) for i in np.flatnonzero(notas).tolist())
+        return saida
+
+    def cobertura(self, grupos, normas):
+        """[{(norma, artigo): fração}] para cada grupo de palavras: quanto dele está num dispositivo só do artigo (com o caput), no melhor
+        deles. A palavra rara vale mais. O BM25 soma o que casa; isto diz quanto da pergunta FICOU SEM par."""
+        ws = sorted({w for g in grupos for w in g})
+        total = sum(map(len, self.unidades.values()))
+        raro = np.array([math.log(1 + total / (1 + self.em_quantos[w])) for w in ws])
+        pesos = np.array([[w in g for w in ws] for g in map(set, grupos)], dtype=float).reshape(len(grupos), len(ws)) * raro
+        pesos /= np.maximum(pesos.sum(axis=1, keepdims=True), 1e-9)
+        saida = [{} for _ in grupos]
+        for nid in sorted(normas & self.passagens.keys()) if ws else ():
+            postos, caput, artigo = self.passagens[nid]
+            tem = postos.presenca(ws)
+            nomes = self.bm25[nid][0]
+            for d, partes in zip(saida, pesos @ (tem | tem[:, caput])):
+                notas = np.zeros(len(nomes))
+                np.maximum.at(notas, artigo, partes)
+                d.update(((nid, nomes[i]), float(notas[i])) for i in np.flatnonzero(notas).tolist())
         return saida
 
     @classmethod
@@ -455,15 +477,22 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
     contagem = Counter()
     com_texto = indice.normas
     tentar = {q: ns for q, ns in normas_a_tentar(con).items() if q not in normas_q} if modelo_rr else {}
-    normas_q.update({q: ns for q, (ns, _) in tentar.items()})
     alvos = [(q, normas) for q in quest if q not in com_artigo and (normas := normas_q.get(q, set()) & com_texto)]
+    alvos += [(q, {n}) for q in quest if q not in com_artigo for n in sorted(tentar.get(q, ({},))[0].keys() & com_texto)]
     itens = [(q, normas, quest[q], ctx.alts.get(q, []) if ctx is not None else None) for q, normas in alvos]
     if ctx is not None:
         ctx.so_prever()
-    for (q, _), sugestoes in zip(alvos, mapear(_sugerir, {"indice": indice, "ctx": ctx, "modelo": modelo_rr}, itens)):
+    prontas = defaultdict(list)
+    for (q, normas), sugestoes in zip(alvos, mapear(_sugerir, {"indice": indice, "ctx": ctx, "modelo": modelo_rr}, itens)):
+        prontas[q].append((normas, sugestoes))
+    for q, tentativas in prontas.items():
         if q in tentar:         # a lei é só palpite: sem um artigo confirmado, nem ela nem o artigo aparecem
-            sugestoes = [s for s in sugestoes if s.status == "ok" and (s.certeza or 0) >= tentar[q][1]]
+            sugestoes, achados = _a_tentada(*tentar[q], tentativas)
+            con.executemany("UPDATE questao_norma_candidata SET artigo=?, certeza=?, cobre=? WHERE questao_id=? AND norma_id=?",
+                            [(s.artigo, s.certeza, round(s.cobre, 3), q, s.norma_id) for s in achados])
             contagem["lei_confirmada_pelo_artigo"] += bool(sugestoes)
+        else:
+            sugestoes = tentativas[0][1]
         if ctx is not None:
             contagem["questoes_com_rerank_ok"] += any(s.metodo == "rerank" and s.status == "ok" for s in sugestoes)
         con.executemany("INSERT INTO questao_artigo_inferido VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -474,6 +503,16 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
     con.commit()
     con.close()
     return dict(contagem)
+
+
+def _a_tentada(leis, exigencias, tentativas):
+    """(o artigo confirmado na mais provável das leis em que ele foi procurado, ou nada; o 1º artigo de cada lei). `leis`: {norma: nota}."""
+    from .lei_provavel import aceita, lei_do_artigo
+    achados = {n: next((s for s in sugestoes if s.certeza is not None), None) for (n,), sugestoes in tentativas}
+    melhor = lei_do_artigo([(leis[n], s.certeza, n) for n, s in achados.items() if s])
+    do_melhor = next((sugestoes for (n,), sugestoes in tentativas if melhor and n == melhor[2]), [])
+    return ([s for s in do_melhor if s.status == "ok" and s.certeza is not None and aceita(exigencias, melhor[0], s.certeza, s.cobre)],
+            [s for s in achados.values() if s])
 
 
 CERTEZA_CONTRA_TRANSCRICAO = 0.90       # certeza do reordenador para o artigo dele valer no lugar do transcrito no enunciado
@@ -496,12 +535,12 @@ def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
     lista = reordenar(ctx, q, normas, modelo)
     certeza, lista = confianca(lista, len(normas), modelo), lista[:n]
     limiar = modelo.get("limiar")
-    rr = [Sugestao(l[0], l[1], "rerank", round(p, 3), ctx.indice.rubrica.get(l), certeza=round(certeza, 3) if i == 0 else None,
-                   aprovado=(i == 0 and limiar is not None and certeza >= limiar)) for i, (l, p, _) in enumerate(lista)]
+    rr = [Sugestao(l[0], l[1], "rerank", round(p, 3), ctx.indice.rubrica.get(l), certeza=round(certeza, 3) if i == 0 else None, cobre=x.get("cobre", 0.0),
+                   aprovado=(i == 0 and limiar is not None and certeza >= limiar)) for i, (l, p, x) in enumerate(lista)]
     lit_ok = [s for s in sugestoes if s.status == "ok"]
     for s in lit_ok:            # os dois métodos no mesmo artigo: a certeza do reordenador vale para a transcrição (normas_a_tentar exige uma)
         if rr and (s.norma_id, s.artigo) == (rr[0].norma_id, rr[0].artigo):
-            s.certeza = rr[0].certeza
+            s.certeza, s.cobre = rr[0].certeza, rr[0].cobre
     outro = [s for s in lit_ok if s.certeza is None] if rr else []
     if outro and _pergunta_unica(*ctx.quest[q]):
         for s in outro:

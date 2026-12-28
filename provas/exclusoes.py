@@ -44,6 +44,15 @@ def _de_legislacao(con):
     return "(" + " OR ".join(partes) + ")" if partes else "0"
 
 
+def _ids_de_legislacao(con):
+    """As mesmas questões de `_de_legislacao`, numa leitura só: para todas as disciplinas de uma vez."""
+    ids = set()
+    for tabela, filtro in (("questao_juridica", "nivel = 'sim'"), ("questao_lei", "status = 'ok'"), ("questao_artigo", "status = 'ok'")):
+        if _existe(con, tabela):
+            ids.update(q for q, in con.execute(f"SELECT DISTINCT questao_id FROM {tabela} WHERE {filtro}"))
+    return ids
+
+
 def previa(con, nome):
     """Quantas questões a disciplina tem, quantas são de legislação e quantas sairiam com e sem a proteção."""
     garantir(con)
@@ -62,20 +71,25 @@ def previa(con, nome):
 def aplicar(con, nome=None):
     """Sincroniza `questao_removida` com as exclusões (todas ou só `nome`). Devolve {disciplina: removidas}."""
     garantir(con)
-    leg = _de_legislacao(con)
-    regras = con.execute("SELECT nome, proteger FROM disciplina_excluida" + (" WHERE nome = ?" if nome else ""),
+    regras = con.execute("SELECT nome, proteger FROM disciplina_excluida" + (" WHERE nome = ?" if nome else "") + " ORDER BY nome",
                          (nome,) if nome else ()).fetchall()
-    saida = {}
+    legislacao = _ids_de_legislacao(con) if any(proteger for _, proteger in regras) else set()
+    devem, estao = {}, {}
     for disc, proteger in regras:
-        motivo = PREFIXO + disc
-        con.execute("DELETE FROM questao_removida WHERE motivo = ?", (motivo,))
-        con.execute(
-            f"""INSERT OR IGNORE INTO questao_removida (questao_id, motivo)
-                SELECT qd.questao_id, ? FROM questao_disciplina qd JOIN disciplina d ON d.id = qd.disciplina_id
-                WHERE d.nome = ? {f'AND NOT {leg}' if proteger else ''}""", (motivo, disc))
-        saida[disc] = con.execute("SELECT COUNT(*) FROM questao_removida WHERE motivo = ?", (motivo,)).fetchone()[0]
+        da_disciplina = {q for q, in con.execute("""SELECT qd.questao_id FROM questao_disciplina qd JOIN disciplina d ON d.id = qd.disciplina_id
+                                                    WHERE d.nome = ?""", (disc,))}
+        devem[disc] = da_disciplina - legislacao if proteger else da_disciplina
+        estao[disc] = {q for q, in con.execute("SELECT questao_id FROM questao_removida WHERE motivo = ?", (PREFIXO + disc,))}
+    # só o que mudou é gravado, e o que sai vem antes: a questão que trocou de disciplina excluída não se perde no caminho
+    for disc in devem:
+        con.executemany("DELETE FROM questao_removida WHERE questao_id = ? AND motivo = ?",
+                        [(q, PREFIXO + disc) for q in sorted(estao[disc] - devem[disc])])
+    for disc in devem:
+        con.executemany("INSERT OR IGNORE INTO questao_removida (questao_id, motivo) VALUES (?, ?)",
+                        [(q, PREFIXO + disc) for q in sorted(devem[disc] - estao[disc])])
     con.commit()
-    return saida
+    contagem = dict(con.execute("SELECT motivo, COUNT(*) FROM questao_removida GROUP BY 1"))
+    return {disc: contagem.get(PREFIXO + disc, 0) for disc in devem}
 
 
 def excluir(con, nome, proteger=True):

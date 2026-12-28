@@ -1676,3 +1676,44 @@ fala em federal, União ou na própria 8.112.
 
 **Tempo.** "limpeza e áreas" levou 122 s no PC e 6 s no container, com um banco de 154 mil. Lia as mesmas páginas repetidas vezes, com os 2 MB de cache do SQLite: 791 mil leituras, e 140 mil com 256 MB
 (`PRAGMA cache_size`). As áreas eram aplicadas duas vezes seguidas; agora uma. No container o tempo não muda: o ganho no PC só a próxima rodada mostra, e por isso "disciplinas excluídas" tem tempo próprio no log.
+
+## 51. Comparar melhor em vez de só exigir mais (2026-12-28)
+
+Partiu da rodada em que o artigo confirmado caiu de 20.806 para 20.075. A causa foi a seção 50: o limite subiu de 0,872 para 0,881 e explica 636 das 735 mudanças. Subir o limite troca quantidade por
+acerto; para ter os dois, a comparação tem de separar melhor o artigo certo do errado.
+
+**O que entrou no reordenador.** O BM25 soma o que casa e não diz quanto da pergunta ficou sem par. Dois sinais novos dizem, sempre num dispositivo só (inciso ou parágrafo, com o caput), a palavra
+rara valendo mais (`Indice.cobertura`):
+
+- `cobre`: a parte da pergunta e da resposta certa que o dispositivo tem;
+- `cobre_contraste`: idem, só com as palavras da resposta certa que nenhuma alternativa errada tem.
+
+E a questão lida à mão pesa 3 no treino (`PESO_A_MAO`), porque é o uso real. Em 10 divisões diferentes da validação cruzada, os casos acima do limite, com os mesmos 95% de acerto, foram de 376 para 449 (+19%).
+
+**Lei provável: procurar em três, com exigência por evidência.** Antes o artigo era procurado só na lei mais provável, com nota de 0,30 ou mais. Agora é procurado nas três primeiras (`questao_norma_candidata`),
+e a escolha junta a nota da lei e a certeza do artigo: com a citação escondida em 1.500 questões, a lei certa foi de 87,1% para 88,9%. A exigência (`lei_provavel.ACEITA`) passou a olhar também `cobre`:
+
+| regra | certas nas lidas | aceitas no banco de teste |
+|---|---|---|
+| a primeira escolhida, nas 152 lidas até ali | 46 de 48 | |
+| a mesma, em 60 lidas depois | 52 de 60 (87%) | |
+| a refeita, em 60 lidas depois dela | 55 de 60 (92%) | 367 |
+| a final, com `cobre` de 0,25 também na lei de nota alta | 118 de 124 (95%) | 322 |
+
+Os 95% da última linha são das mesmas questões que a escolheram, e podem estar um pouco altos. Regra escolhida e medida nas mesmas questões engana: a primeira perdeu 9 pontos na leitura seguinte.
+
+**Régua.** Das confirmações que o modelo novo acrescentou perto do corte, 74 foram lidas (56 com a lei citada, 18 com a lei provável certa): 7 erradas. Entraram 46 em `avaliacao/artigos.csv`, com o artigo certo no lugar do errado. O limite oscila com
+a régua: tirar 3 questões repetidas em `artigos_confirmados.csv` o levou de 0,856 para 0,850.
+
+**Medido e recusado**, na régua de 614 lidas (acerto em 1º: BM25 81%, reordenador 85,4%):
+
+- modelos neurais: embeddings e5-small 62,5%; cross-encoder mMARCO MiniLM 35,5%; bge-reranker-v2-m3 66%, a 6 a 8 pares por segundo. Somados ao reordenador, nenhum acrescentou acerto;
+- LSA, votos entre os buscadores, mais sinais na confiança, treinar com as próprias confirmações, softmax por questão: sem ganho, ou pior;
+- 9 divisões na validação cruzada em vez de 3: o limite desce para 0,846 a 0,857 e traz de volta a faixa que, lida, acerta menos.
+
+**Tempo.** "disciplinas excluídas" levou 264 s no PC: para cada disciplina apagava e regravava todas as questões, com uma consulta por questão. Agora lê uma vez e grava só a diferença: 3,4 s para 0,5 s no
+container, com o mesmo resultado em 69.796 linhas, e a data em que cada questão saiu se mantém. Procurar em três leis custa cerca de 15 s a mais no banco de teste (43 para 58 s no total).
+
+**Log.** Lista as questões de lei provável que quase confirmaram, com a nota da lei, a certeza do artigo e `cobre`.
+
+No banco de teste: 3.299 para 3.524 questões com artigo (300 ganharam, 75 perderam, 2 trocaram). A segunda execução não muda nada.

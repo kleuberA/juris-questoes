@@ -6,7 +6,8 @@ from pathlib import Path
 from provas import diagnostico
 from provas.core.db import alternativa_engoliu_texto, alternativas_limpas, sem_hifen_solto
 from provas.enrich import lei_provavel, leis, reranker
-from provas.enrich.alinhamento import Indice
+from provas.enrich.alinhamento import Indice, Sugestao, _a_tentada, palavras
+from provas.enrich.vetores import ajustar_logistica
 from tests.test_alinhamento import banco
 from tests.test_rodada_e_leituras import ComBanco
 
@@ -65,17 +66,59 @@ class TestArtigo(unittest.TestCase):
         self.assertEqual(max(notas, key=notas.get), ("dl:2848:1940", "157"))
         con.close()
 
-    def test_lei_a_tentar_so_de_direito_e_perto_do_limite(self):
+    def test_leis_a_tentar_so_de_direito_e_sem_lei_certa(self):
         con = sqlite3.connect(":memory:")
         self.assertEqual(lei_provavel.normas_a_tentar(con), {})        # banco de antes desta etapa
         con.executescript("""CREATE TABLE questao_norma_inferida (questao_id, norma_id, status, nota);
+            CREATE TABLE questao_norma_candidata (questao_id, norma_id, nota);
             CREATE TABLE questao_juridica (questao_id, nivel);
-            INSERT INTO questao_norma_inferida VALUES ('a','cf:1988','revisar',0.8), ('b','cf:1988','revisar',0.5), ('c','cf:1988','ok',0.95), ('d','cf:1988','revisar',0.8),
-                ('e','cf:1988','revisar',0.9), ('f','cf:1988','revisar',0.9), ('g','cf:1988','revisar',0.29);
-            INSERT INTO questao_juridica VALUES ('a','sim'), ('b','sim'), ('c','sim'), ('d','revisar'), ('e','revisar'), ('f','nao'), ('g','sim');""")
-        self.assertEqual(lei_provavel.normas_a_tentar(con),
-                         {"a": ({"cf:1988"}, 0.90), "b": ({"cf:1988"}, 0.97), "d": ({"cf:1988"}, 0.97), "e": ({"cf:1988"}, 0.90)})      # lei mais fraca, artigo mais certo
+            INSERT INTO questao_norma_inferida VALUES ('a','cf:1988','revisar',0.8), ('c','cf:1988','ok',0.95);
+            INSERT INTO questao_norma_candidata VALUES ('a','cf:1988',0.8), ('a','dl:2848:1940',0.1), ('c','cf:1988',0.95), ('d','cf:1988',0.9), ('f','cf:1988',0.9);
+            INSERT INTO questao_juridica VALUES ('a','sim'), ('c','sim'), ('d','revisar'), ('f','nao');""")
+        self.assertEqual(lei_provavel.normas_a_tentar(con), {"a": ({"cf:1988": 0.8, "dl:2848:1940": 0.1}, lei_provavel.ACEITA),
+                                                             "d": ({"cf:1988": 0.9}, lei_provavel.ACEITA_EM_DUVIDA)})
         con.close()
+
+    def test_lei_mais_fraca_pede_artigo_mais_certo(self):
+        def passa(nota, certeza, cobre, regra=lei_provavel.ACEITA):
+            return lei_provavel.aceita(regra, nota, certeza, cobre)
+        self.assertTrue(passa(0.75, 0.89, 0.30))
+        self.assertFalse(passa(0.75, 0.89, 0.10))       # o artigo quase não tem as palavras da questão
+        self.assertFalse(passa(0.50, 0.89, 0.60))
+        self.assertTrue(passa(0.50, 0.93, 0.60))
+        self.assertFalse(passa(0.20, 0.93, 0.60))
+        self.assertTrue(passa(0.20, 0.96, 0.35))
+        self.assertFalse(passa(0.05, 0.96, 0.40))
+        self.assertFalse(passa(0.75, 0.93, 0.60, lei_provavel.ACEITA_EM_DUVIDA))
+
+    def test_artigo_mais_certo_decide_entre_duas_leis(self):
+        """A 1ª lei por pouco, com artigo fraco, perde da 2ª com artigo quase certo; e a escolhida só vale se passar na exigência."""
+        def achado(norma, certeza, cobre=0.5, aprovado=True):
+            return ((norma,), [Sugestao(norma, "1", "rerank", 0.9, certeza=certeza, cobre=cobre, aprovado=aprovado)])
+        leis = {"cf:1988": 0.45, "dl:2848:1940": 0.40}
+        ok, todas = _a_tentada(leis, lei_provavel.ACEITA, [achado("cf:1988", 0.30, aprovado=False), achado("dl:2848:1940", 0.97)])
+        self.assertEqual([s.norma_id for s in ok], ["dl:2848:1940"])
+        self.assertEqual(len(todas), 2)
+        self.assertEqual(_a_tentada(leis, lei_provavel.ACEITA, [achado("cf:1988", 0.30, aprovado=False), achado("dl:2848:1940", 0.80)])[0], [])
+        self.assertEqual(_a_tentada(leis, lei_provavel.ACEITA, [(("cf:1988",), [])]), ([], []))
+
+    def test_cobertura_mede_o_que_ficou_sem_par(self):
+        con = sqlite3.connect(banco([]))
+        indice = Indice(con)
+        tudo, metade, nada = indice.cobertura([palavras("subtrair coisa"), palavras("subtrair xilofone"), []], {"dl:2848:1940"})
+        con.close()
+        roubo = ("dl:2848:1940", "157")
+        self.assertAlmostEqual(tudo[roubo], 1.0)
+        self.assertTrue(0 < metade[roubo] < 1)
+        self.assertEqual(nada, {})
+
+    def test_linha_que_vale_mais_puxa_o_ajuste(self):
+        """`vale`: a questão lida à mão pesa mais que a que cita o artigo; peso 1 em todas é o mesmo que não dar peso."""
+        linhas = [({"x": 0.0}, 0), ({"x": 0.0}, 1), ({"x": 1.0}, 0), ({"x": 1.0}, 1)]
+        igual, a_favor = ajustar_logistica(linhas, ("x",), vale=[1, 1, 1, 1]), ajustar_logistica(linhas, ("x",), vale=[1, 1, 1, 9])
+        for a, b in zip(ajustar_logistica(linhas, ("x",)), igual):
+            self.assertAlmostEqual(a, b)
+        self.assertGreater(a_favor[-1], igual[-1])
 
 
 class TestOQueMudou(ComBanco):
