@@ -116,6 +116,7 @@ def _inferir_e_aprender(caminho_db, inferir=True):
     print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
     partes("artigos alterados depois da prova")
     print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
+    partes("disciplinas excluídas")
     _filtrar_areas(caminho_db)
     partes("limpeza e áreas")
     print("tempo de cada parte:", partes)
@@ -123,11 +124,14 @@ def _inferir_e_aprender(caminho_db, inferir=True):
 
 
 def _filtrar_areas(caminho_db):
+    import sqlite3
     from . import limpeza
-    from .areas import aplicar_banco
-    n, figura = limpeza.aplicar_banco(caminho_db)        # antes das áreas: assim aparecem (e voltam) pela aba Limpeza
+    from .areas import resumo
+    n, figura = limpeza.aplicar_banco(caminho_db)        # aplica também as áreas, depois: assim as não jurídicas aparecem (e voltam) pela aba Limpeza
     print(f"removidas sozinhas: {n} não jurídicas e {figura} com imagem ou fórmula (veja e restaure no app, aba Limpeza)")
-    r = aplicar_banco(caminho_db)
+    con = sqlite3.connect(str(caminho_db))
+    r = resumo(con)
+    con.close()
     print(f"áreas de interesse: {r['dentro']} questões ficam, {r['fora']} fora das áreas (veja: python -m provas areas)")
 
 

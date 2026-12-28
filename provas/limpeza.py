@@ -205,6 +205,7 @@ def aplicar(con):
 
 def aplicar_banco(caminho_db):
     con = sqlite3.connect(str(caminho_db))
+    con.execute("PRAGMA cache_size = -262144")      # 256 MB: com os 2 MB de fábrica, relia as mesmas páginas (791 mil leituras; assim, 140 mil)
     try:
         return aplicar(con)
     finally:
