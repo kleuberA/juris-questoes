@@ -274,12 +274,16 @@ def _ajustar(linhas, l2=0.5, passos=3000, taxa=0.3):
 
 
 def _carregar(con):
+    """{questão: (enunciado, apoio, resposta certa)} das que citam artigo: as outras não têm citação a classificar."""
+    citam = {q for (q,) in con.execute("SELECT DISTINCT questao_id FROM questao_dispositivo WHERE artigo IS NOT NULL")}
     alts = defaultdict(dict)
     for q, o, t in con.execute("SELECT questao_id, ordem, texto FROM alternativa"):
-        alts[q][o] = t
+        if q in citam:
+            alts[q][o] = t
     quest = {}
     for q, enun, apoio, correta in con.execute("SELECT id, enunciado, texto_apoio, alt_correta_ordem FROM questao"):
-        quest[q] = (enun or "", apoio or "", alts[q].get(correta, "") if correta is not None else "")
+        if q in citam:
+            quest[q] = (enun or "", apoio or "", alts[q].get(correta, "") if correta is not None else "")
     return quest
 
 

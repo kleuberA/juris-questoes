@@ -38,12 +38,13 @@ class Calibracao(unittest.TestCase):
     def test_confere_com_as_outras_etapas(self):
         rot = ("cf:1988", "155")
         self.assertTrue(vizinhos.confere(rot, False, ("cf:1988", 0.6, "revisar"), None))
-        self.assertTrue(vizinhos.confere(rot, False, ("cf:1988", None, "ok"), rot))
+        self.assertTrue(vizinhos.confere(rot, False, ("cf:1988", None, "ok"), (rot, 0.9)))
         self.assertFalse(vizinhos.confere(rot, False, ("cf:1988", 0.3, "revisar"), None))      # lei provável fraca
         self.assertFalse(vizinhos.confere(rot, False, ("lei:5172:1966", 0.9, "ok"), None))     # outra lei
         self.assertFalse(vizinhos.confere(rot, False, None, None))                             # nenhuma etapa disse a lei
         self.assertTrue(vizinhos.confere(rot, True, None, None))
-        self.assertFalse(vizinhos.confere(rot, True, None, ("cf:1988", "156")))                # o texto da lei aponta outro artigo
+        self.assertFalse(vizinhos.confere(rot, True, None, (("cf:1988", "156"), 0.9)))                # o texto da lei aponta outro artigo
+        self.assertFalse(vizinhos.confere(rot, True, None, (rot, 0.4)))                        # o mesmo, mas quase no chute
 
     def test_vizinho_mais_parecido_vota_e_respeita_a_lei(self):
         rng = random.Random(3)

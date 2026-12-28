@@ -24,9 +24,11 @@ Uso direto em SQL:
   WHERE status='ok' AND ano=2026 GROUP BY 1,2 ORDER BY n DESC LIMIT 20;
 """
 import csv
+import gc
 import re
 import sqlite3
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 
 ESQUEMA = """
@@ -183,6 +185,65 @@ def duvidas(con, linhas):
         elif fonte == "inferido_rerank" and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
             saida[chave] = "lei_so_na_errada"
     return saida
+
+
+A_GUARDAR = ("questao_artigo", "questao_artigo_inferido", "questao_artigo_vizinho", "questao_norma_inferida", "questao_norma_candidata")
+
+
+def _tem(con, tabela):
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tabela,)).fetchone() is not None
+
+
+def desfazer_pela_metade(caminho_db):
+    """A rodada anterior parou no meio da etapa dos artigos (faltou memória, o computador desligou)? Volta aos artigos de antes dela. -> voltou?"""
+    con = sqlite3.connect(str(caminho_db))
+    try:
+        if not _tem(con, "antes_pronto"):
+            return False
+        with con:
+            for t in A_GUARDAR:
+                if _tem(con, f"antes_{t}") and _tem(con, t):
+                    colunas = [r[1] for r in con.execute(f"PRAGMA table_info(antes_{t})")]
+                    comuns = ", ".join(c for c in (r[1] for r in con.execute(f"PRAGMA table_info({t})")) if c in colunas)
+                    con.execute(f"DELETE FROM {t}")
+                    con.execute(f"INSERT INTO {t} ({comuns}) SELECT {comuns} FROM antes_{t} WHERE questao_id IN (SELECT id FROM questao)")
+            _esquecer(con)
+        return True
+    finally:
+        con.close()
+
+
+def _esquecer(con):
+    for t in ("pronto", *A_GUARDAR):
+        con.execute(f"DROP TABLE IF EXISTS antes_{t}")
+
+
+@contextmanager
+def ou_tudo_ou_nada(caminho_db):
+    """A etapa dos artigos apaga e refaz várias tabelas, em minutos. Se ela não chega ao fim, valem os artigos de antes: sem isso, uma queda no
+    meio deixava o banco com 13 mil artigos a menos até a rodada seguinte. A cópia fica no banco: serve também se o processo for morto."""
+    desfazer_pela_metade(caminho_db)
+    con = sqlite3.connect(str(caminho_db))
+    with con:
+        con.execute("BEGIN")
+        _esquecer(con)
+        for t in A_GUARDAR:
+            if _tem(con, t):
+                con.execute(f"CREATE TABLE antes_{t} AS SELECT * FROM {t}")
+        con.execute("CREATE TABLE antes_pronto (x)")     # por último: sem ela, a cópia não está inteira
+    con.close()
+    try:
+        yield
+    except BaseException:
+        gc.collect()                # conexão que a etapa interrompida deixou aberta
+        desfazer_pela_metade(caminho_db)
+        print("  a etapa dos artigos parou no meio: o banco voltou aos artigos de antes dela", flush=True)
+        raise
+    con = sqlite3.connect(str(caminho_db))
+    with con:
+        con.execute("BEGIN")
+        _esquecer(con)
+    con.close()
 
 
 def construir(caminho_db):

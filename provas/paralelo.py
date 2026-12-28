@@ -1,8 +1,9 @@
 """Contas pesadas divididas entre os núcleos do processador (processos: threads não aceleram conta em Python).
 
 Cada processo guarda uma cópia dos dados, e é a memória que acaba primeiro. Por isso: só se abrem os processos que cabem na memória livre, as
-questões vão em lotes pequenos, e se mesmo assim um processo morrer o que falta é refeito com menos processos (no fim, sem nenhum)."""
+questões vão em lotes pequenos, os blocos de números ficam num arquivo que todos leem (uma cópia só, para todos os processos), e se mesmo assim um processo morrer o que falta é refeito com menos processos (no fim, sem nenhum)."""
 import ctypes
+import mmap
 import multiprocessing
 import os
 import pickle
@@ -14,11 +15,14 @@ from pathlib import Path
 
 CONTEXTO = multiprocessing.get_context("spawn")     # o único do Windows: em todo lugar roda do mesmo jeito
 MINIMO = 3000                                       # menos itens que isto não paga abrir os processos
+BLOCO = 4096                                        # bloco de números deste tamanho para cima (bytes) vai para o arquivo comum
 LOTE = 200                                          # itens por envio: um lote de milhares de questões são dezenas de MB de uma vez
 FOLGA = 0.7                                         # parte da memória livre que os processos podem tomar
 BASE_DO_PROCESSO = 100e6                            # o Python com o numpy, antes dos dados
 VEZES_O_ARQUIVO = 3                                 # em memória, os dados com a conta ocupam 2,4 vezes o arquivo (medido)
 _dados = None
+uso = {}            # parte da etapa -> (menos processos que ela teve, quantos queria, memória livre na hora): vai para o diagnóstico
+_agora = []         # as contas desde a última `anotar_uso`
 
 # o numpy reserva memória para uma thread por núcleo em CADA processo (no Windows, centenas de MB). Os processos já dividem o trabalho: basta uma.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -54,6 +58,24 @@ def cabem(n, arquivo_bytes, livre):
     return min(n, int(livre * FOLGA / (BASE_DO_PROCESSO + VEZES_O_ARQUIVO * arquivo_bytes)))
 
 
+def anotar_uso(parte):
+    """A parte da etapa acabou: guarda o pior momento dela (com menos processos)."""
+    if _agora:
+        uso[parte] = min(_agora)
+        _agora.clear()
+
+
+def frase_do_uso():
+    return ", ".join(f"{p} {n} de {q}" + (f" ({livre / 1e9:.1f} GB livres)" if livre else "") for p, (n, q, livre) in uso.items())
+
+
+def cache_do_banco():
+    """PRAGMA cache_size para quem relê o banco inteiro: 256 MB (com os 2 MB de fábrica, 791 mil leituras; assim, 140 mil), ou um quarto da
+    memória livre quando ela é pouca."""
+    livre = memoria_livre()
+    return -int(min(256e6, max(16e6, livre / 4)) / 1024) if livre else -250_000
+
+
 def ignorar_ctrl_c():
     signal.signal(signal.SIGINT, signal.SIG_IGN)    # quem encerra é o processo principal
 
@@ -61,8 +83,39 @@ def ignorar_ctrl_c():
 def _preparar(arquivo):
     global _dados
     ignorar_ctrl_c()
+    _dados = _ler(arquivo)
+
+
+def _guardar(dados, arquivo):
+    """Grava os `dados` em dois arquivos: os blocos grandes do numpy, que os processos leem sem copiar, e o resto. -> bytes do resto, que é
+    o que cada processo guarda para si."""
+    onde = []
+    with open(f"{arquivo}.blocos", "wb") as g:
+        def separar(bloco):
+            b = bloco.raw()
+            if b.nbytes < BLOCO:
+                return True             # fica junto com o resto
+            g.write(b"\0" * (-g.tell() % 64))
+            onde.append((g.tell(), b.nbytes))
+            g.write(b)
+            return False
+        with open(arquivo, "wb") as resto:          # direto no arquivo: uma cópia inteira na memória seria o pico da etapa
+            pickle.dump(dados, resto, 5, buffer_callback=separar)
+            proprios = resto.tell()
+    with open(f"{arquivo}.onde", "wb") as g:
+        pickle.dump(onde, g)
+    return proprios
+
+
+def _ler(arquivo):
+    with open(f"{arquivo}.onde", "rb") as g:
+        onde = pickle.load(g)
     with open(arquivo, "rb") as f:
-        _dados = pickle.load(f)
+        if not onde:
+            return pickle.load(f)
+        with open(f"{arquivo}.blocos", "rb") as g:
+            tudo = memoryview(mmap.mmap(g.fileno(), 0, access=mmap.ACCESS_READ))
+        return pickle.load(f, buffers=[tudo[a:a + n] for a, n in onde])
 
 
 def _lote(f, itens):
@@ -80,9 +133,11 @@ def mapear(f, dados, itens, minimo=MINIMO, processos=None):
     prontos = {}
     with tempfile.TemporaryDirectory(prefix="provas-") as pasta:
         arquivo = Path(pasta) / "dados.pickle"
-        with open(arquivo, "wb") as g:
-            pickle.dump(dados, g, pickle.HIGHEST_PROTOCOL)
-        n = cabem(n, arquivo.stat().st_size, memoria_livre())
+        proprios, livre = _guardar(dados, arquivo), memoria_livre()
+        queria, n = n, cabem(n, proprios, livre)
+        _agora.append((n, queria, livre or 0))
+        if n < 2:
+            print(f"  (só {(livre or 0) / 1e9:.1f} GB de memória livre: esta conta segue sem processos auxiliares, mais devagar)", flush=True)
         while n >= 2 and len(prontos) < len(lotes):
             try:
                 with ProcessPoolExecutor(n, mp_context=CONTEXTO, initializer=_preparar, initargs=(str(arquivo),)) as grupo:
@@ -95,6 +150,7 @@ def mapear(f, dados, itens, minimo=MINIMO, processos=None):
                         raise
             except (BrokenProcessPool, MemoryError):
                 n //= 2
+                _agora.append((n, queria, memoria_livre() or 0))
                 print(f"  (faltou memória para os processos auxiliares: {len(prontos)} de {len(lotes)} partes prontas, o resto segue com {max(n, 1)})", flush=True)
     return [r for i, lote in enumerate(lotes) for r in (prontos[i] if i in prontos else _aqui(f, dados, lote))]
 

@@ -163,14 +163,16 @@ def literal_por_artigo(indice, texto, normas):
 class Contexto:
     """Tudo que os sinais precisam, carregado uma vez."""
 
-    def __init__(self, con, indice=None):
+    def __init__(self, con, indice=None, qs=None):
+        """`qs`: as questões que serão respondidas (sem isso, todas): só o texto delas fica na memória."""
         self.indice = indice or Indice(con)
-        self.quest, self.normas_q = _carregar(con)
+        self.rot = rotulos(con)
+        self.quest, self.normas_q = _carregar(con, so=None if qs is None else {*qs, *self.rot})
         self.alts = defaultdict(list)
         for q, t in con.execute("SELECT questao_id, texto FROM alternativa ORDER BY questao_id, ordem"):
-            self.alts[q].append(t or "")
-        self.textos = {q: f"{e} {c}" for q, (e, c) in self.quest.items()}
-        self.rot = rotulos(con)
+            if qs is None or q in qs:
+                self.alts[q].append(t or "")
+        self.textos = {q: f"{e} {c}" for q, (e, c) in self.quest.items() if q in self.rot}
         self.exp = Expansao(self.textos, self.rot)
         from .vizinhos import Base
         self.knn = Base(self.textos, self.rot) if len(self.rot) >= 30 else None
@@ -363,10 +365,11 @@ def _leis_da_questao(con, ctx):
 def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
     """Mede o BM25 e o reordenador (validação cruzada por questão) e grava o modelo e o limiar."""
     con = sqlite3.connect(str(caminho_db))
-    ctx = Contexto(con, Indice.usar(con, indice))
-    todas = ouro(con, ctx.indice)
+    indice = Indice.usar(con, indice)
+    todas, a_mao = ouro(con, indice), lidas_a_mao(con, indice)
+    ctx = Contexto(con, indice, {*todas, *a_mao})
     citadas = {q: g for q, g in todas.items() if q in ctx.quest and mede_direito(ctx.quest[q])}
-    mao = {q: g for q, g in lidas_a_mao(con, ctx.indice).items() if q not in todas}
+    mao = {q: g for q, g in a_mao.items() if q not in todas}
     leis = _leis_da_questao(con, ctx)
     con.close()
     alvos = [(q, leis.get(q, set()) & ctx.indice.normas, g) for q, g in (*citadas.items(), *mao.items())]

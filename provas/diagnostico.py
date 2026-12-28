@@ -124,6 +124,8 @@ def _comparar(agora, antes):
 def fotografar(caminho_db):
     """Guarda como cada questão está agora (selo, se é de Direito, artigos confirmados), para o diagnóstico do fim da rodada dizer
     quais mudaram e por quê. O autopilot chama antes de mexer em qualquer coisa."""
+    from .enrich.mapa import desfazer_pela_metade
+    desfazer_pela_metade(caminho_db)            # a comparação é com a última rodada inteira
     con = sqlite3.connect(str(caminho_db))
     try:
         _preparar(con)
@@ -649,10 +651,11 @@ def _precisao(con):
 
 
 def _maquina():
-    from .paralelo import memoria_livre, nucleos
+    from .paralelo import frase_do_uso, memoria_livre, nucleos
     livre = memoria_livre()
     return (f"{platform.system()} {platform.release()}, Python {platform.python_version()}, {os.cpu_count()} núcleos ({nucleos(4)} usados nas contas)"
-            + (f", {livre / 1e9:.1f} GB de memória livre" if livre else ""))
+            + (f", {livre / 1e9:.1f} GB de memória livre" if livre else "")
+            + (f"\n  processos auxiliares que couberam na memória em cada parte dos artigos: {uso}" if (uso := frase_do_uso()) else ""))
 
 
 def _versoes():

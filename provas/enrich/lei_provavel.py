@@ -215,8 +215,13 @@ def _de_exemplo(d, alvo):
 
 
 def _de_nova(d, alvo):
+    """([(nota, lei)] das melhores leis com texto, (nota, lei, sinais, vizinha) da melhor de todas). Só o que se usa: os sinais de todas as
+    leis de todas as questões, juntos, eram o maior gasto de memória da etapa."""
+    from .reranker import prob
     q, texto = alvo
-    return _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].pesar(termos(texto)), texto)
+    candidatas = _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].pesar(termos(texto)), texto)
+    notas = sorted(((prob(x, d["modelo"]), lei, x, viz) for lei, x, viz in candidatas), key=lambda e: e[:2], reverse=True)
+    return [e[:2] for e in notas if e[1] in d["leis"].leis][:TENTAR_LEIS], notas[0] if notas else None
 
 
 def calibrar_comparacao(base, grupos, concurso):
@@ -282,12 +287,19 @@ def executar(caminho_db, log=print):
         con.commit()
         con.close()
         return {"exemplos": len(rotulos), "sem_base": 1}
+    com_lei = {r[0] for r in con.execute("""SELECT DISTINCT questao_id FROM questao_norma_papel
+                                            WHERE papel IN ('enunciado', 'apoio', 'correta')""")}
+    candidatas = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel != 'nao'")} - com_lei
+    usadas = {*candidatas, *rotulos}            # só o texto destas fica na memória
     textos = {}
     alts = defaultdict(dict)
     for q, o, t in con.execute("SELECT questao_id, ordem, texto FROM alternativa"):
-        alts[q][o] = t
+        if q in usadas:
+            alts[q][o] = t
     for q, e, c, apoio in con.execute("SELECT id, enunciado, alt_correta_ordem, texto_apoio FROM questao"):
-        textos[q] = f"{contexto(apoio)} {e} {alts[q].get(c, '') if c is not None else ''}"
+        if q in usadas:
+            textos[q] = f"{contexto(apoio)} {e} {alts[q].get(c, '') if c is not None else ''}"
+    del alts
     base = Base(textos, rotulos)
     disc = Disciplinas(con, rotulos)
     leis = TextoDasLeis(con)
@@ -307,23 +319,18 @@ def executar(caminho_db, log=print):
         log(f"  lei provável, regra {nome:10}: nota >= {m['limiar']}  precisão {m['precisao']} em {m['casos']}"
             f" (Wilson {m['wilson']}), {base.n} exemplos")
     lim_votos, lim_disc = regras["votos"]["limiar"], regras["disciplina"]["limiar"]
-    com_lei = {r[0] for r in con.execute("""SELECT DISTINCT questao_id FROM questao_norma_papel
-                                            WHERE papel IN ('enunciado', 'apoio', 'correta')""")}
-    candidatas = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel != 'nao'")} - com_lei
     de_direito = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel = 'sim'")}
     linhas, tentar, contagem = [], [], Counter()
-    from .reranker import prob
     alvos = [q for q in candidatas if q in textos]
     prontas = {}
     if modelo is not None:
         base.so_prever()
-        prontas = dict(zip(alvos, mapear(_de_nova, {"base": base, "disc": disc, "leis": leis}, [(q, textos[q]) for q in alvos])))
+        prontas = dict(zip(alvos, mapear(_de_nova, {"base": base, "disc": disc, "leis": leis, "modelo": modelo}, [(q, textos[q]) for q in alvos])))
     for q in alvos:
         if modelo is not None:
             # uma regra só: a medição do modelo já cobre os casos que as outras duas pegariam
-            notas = sorted(((prob(x, modelo), lei, x, viz) for lei, x, viz in prontas[q]), key=lambda e: e[:2], reverse=True)
-            tentar += [(q, lei, round(nota, 3)) for nota, lei, *_ in [e for e in notas if e[1] in leis.leis][:TENTAR_LEIS]]
-            escolhida = notas[0] if notas else None
+            melhores, escolhida = prontas[q]
+            tentar += [(q, lei, round(nota, 3)) for nota, lei in melhores]
             if escolhida is None or escolhida[0] < SUGERIR_COMPARACAO:
                 continue
             nota, norma, x, (sim, viz) = escolhida

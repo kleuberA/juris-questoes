@@ -1729,3 +1729,31 @@ No PC, com 232 mil questões, a etapa 5 parou com `MemoryError` em dois processo
 - se um processo morre, as partes prontas ficam e o resto é refeito com metade dos processos, e no fim sem nenhum. Antes a rodada inteira caía.
 
 O resultado é o mesmo no banco de teste, também matando um processo no meio. O banco completo não está no container: a memória usada lá só aparece na rodada seguinte. O diagnóstico mostra a memória livre.
+
+## 53. Etapa dos artigos com pouca memória, queda no meio e questões parecidas (2026-12-28)
+
+A rodada seguinte à seção 52 terminou, mas a etapa 5 foi de 660 para 2.063 s: com 1,0 GB livre, só cabia um processo ou nenhum.
+
+**Menos memória, mesmo resultado.** Medido num banco com 154 mil questões e 193 mil dispositivos:
+
+- os blocos de números (numpy) vão num arquivo à parte, que todos os processos leem com `mmap`: uma cópia só, em vez de uma por processo (`paralelo._guardar`, `_ler`);
+- só fica na memória o texto das questões que a parte vai usar (`_carregar(so=...)`, `Contexto(qs=...)`), e das leis só o começo de cada dispositivo depois de pronto o índice;
+- a lei provável é escolhida dentro do processo auxiliar; antes voltavam os sinais de todas as leis de todas as questões;
+- `cache_do_banco`: o cache do SQLite na limpeza é de 256 MB ou de um quarto da memória livre.
+
+| | antes | depois |
+|---|---|---|
+| pico somado, lei provável | 2.452 MB | 1.724 MB |
+| pico somado, artigos | 2.158 MB | 1.582 MB |
+| processos que cabem com 1 GB livre, artigos | 1 | 2 |
+| tempo da etapa, com memória de sobra | 290 s | 237 s |
+
+**Tudo ou nada.** Matar a etapa no meio deixava o banco sem os artigos do reordenador até a rodada seguinte (3.564 para 1.305 no banco de teste). `mapa.ou_tudo_ou_nada` guarda as cinco tabelas antes de começar;
+se a etapa cai, voltam na hora, ou no começo da rodada seguinte se o processo foi morto (`desfazer_pela_metade`).
+
+**Questões parecidas.** O reordenador agora também tem de dar ao mesmo artigo certeza de 0,6 ou mais, inclusive quando a lei é só provável, caso que esta parte não olhava. No banco de teste saíram 6 confirmações: 3 erradas e 3 certas.
+O corte foi escolhido nas mesmas questões lidas, então o ganho precisa ser conferido no próximo diagnóstico.
+
+**Medido e recusado:** tratar "a Constituição do Estado Alfa" como lei inventada e procurar na CF, e procurar em leis prováveis quando a lei citada não tem texto. Ganhou 4 confirmações, 2 delas erradas.
+
+**Log.** O fim da etapa e o diagnóstico dizem quantos processos couberam em cada parte e a memória livre na hora.
