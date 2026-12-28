@@ -71,12 +71,13 @@ class TestArtigo(unittest.TestCase):
         self.assertEqual(lei_provavel.normas_a_tentar(con), {})        # banco de antes desta etapa
         con.executescript("""CREATE TABLE questao_norma_inferida (questao_id, norma_id, status, nota);
             CREATE TABLE questao_norma_candidata (questao_id, norma_id, nota);
-            CREATE TABLE questao_juridica (questao_id, nivel);
+            CREATE TABLE questao_juridica (questao_id, nivel, regra);
             INSERT INTO questao_norma_inferida VALUES ('a','cf:1988','revisar',0.8), ('c','cf:1988','ok',0.95);
-            INSERT INTO questao_norma_candidata VALUES ('a','cf:1988',0.8), ('a','dl:2848:1940',0.1), ('c','cf:1988',0.95), ('d','cf:1988',0.9), ('f','cf:1988',0.9);
-            INSERT INTO questao_juridica VALUES ('a','sim'), ('c','sim'), ('d','revisar'), ('f','nao');""")
+            INSERT INTO questao_norma_candidata VALUES ('a','cf:1988',0.8), ('a','dl:2848:1940',0.1), ('c','cf:1988',0.95), ('d','cf:1988',0.9), ('f','cf:1988',0.9), ('g','cf:1988',0.7);
+            INSERT INTO questao_juridica VALUES ('a','sim','x'), ('c','sim','x'), ('d','revisar','x'), ('f','nao','x'), ('g','sim','copia_da_lei');""")
         self.assertEqual(lei_provavel.normas_a_tentar(con), {"a": ({"cf:1988": 0.8, "dl:2848:1940": 0.1}, lei_provavel.ACEITA),
-                                                             "d": ({"cf:1988": 0.9}, lei_provavel.ACEITA_EM_DUVIDA)})
+                                                             "d": ({"cf:1988": 0.9}, lei_provavel.ACEITA_EM_DUVIDA),
+                                                             "g": ({"cf:1988": 0.7}, lei_provavel.ACEITA_EM_DUVIDA)})   # virou "sim" pela cópia
         con.close()
 
     def test_lei_mais_fraca_pede_artigo_mais_certo(self):

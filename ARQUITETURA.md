@@ -1757,3 +1757,23 @@ O corte foi escolhido nas mesmas questões lidas, então o ganho precisa ser con
 **Medido e recusado:** tratar "a Constituição do Estado Alfa" como lei inventada e procurar na CF, e procurar em leis prováveis quando a lei citada não tem texto. Ganhou 4 confirmações, 2 delas erradas.
 
 **Log.** O fim da etapa e o diagnóstico dizem quantos processos couberam em cada parte e a memória livre na hora.
+
+## 54. O que o gabarito dá como verdadeiro e copia a lei (2026-12-28)
+
+O reordenador compara a questão inteira com o artigo. Só que muita resposta certa (ou item verdadeiro) é a própria frase da lei, e isso é prova direta. `enrich/copia.py` procura, em todas as leis com texto,
+o dispositivo que repete a resposta certa, o enunciado com a resposta, cada item que o gabarito confirma (I/II/III ou V/F) ou o enunciado de quem é "Certo".
+Exige 6 sequências de três palavras iguais, 60% da frase, e que o segundo artigo mais parecido fique longe. Perguntas que pedem a incorreta ou a exceção não valem.
+
+**Quando não vale.** Lei estadual ou municipal costuma copiar a federal: com lei citada sem texto no banco, ou questão de servidor de estado, nada é confirmado fora das leis citadas.
+
+**Medido no banco de teste (28 mil questões):** 3.518 para 3.562 questões com artigo confirmado (57 ganhas, 13 perdidas) e outras 48 com o artigo corrigido ou completado.
+Das 44 ganhas pela cópia, lidas uma a uma, 1 está claramente errada (985081). Na régua lida à mão, 132 de 133 artigos dados pela cópia conferem; o acerto por questão ficou igual (97,3%), com mais questões.
+A segunda rodada não muda nada. São 2 s por rodada.
+
+**A cópia não ensina as outras etapas.** Usar as cópias como exemplo do reordenador, ou contar na lei provável as questões que viraram "de Direito" por elas, mexia no corte (0,841 a 0,859 em vez de 0,850):
+no primeiro caso saíam 67 artigos, quase todos certos; no segundo entravam 30 questões da régua com 4 erradas. Também por isso `interpretacao.comando` não foi mudado para "…, à exceção de uma. Assinale-a.": só a cópia trata esse caso.
+
+**Transcrições.** Trecho curto igual ao artigo perde para o reordenador quando ele aponta outro artigo, ou quando dá ao mesmo certeza abaixo de 0,50 numa pergunta de resposta única.
+Das 13 questões perdidas, a maior parte vem daqui: saem erros lidos à mão e também algumas certas.
+
+**Log.** O diagnóstico separa os tempos da etapa 3 (levou 228 s sem nada novo e não se sabia em quê), mostra as cópias por origem, quantas questões viraram de Direito por elas e 12 exemplos.

@@ -319,7 +319,8 @@ def executar(caminho_db, log=print):
         log(f"  lei provável, regra {nome:10}: nota >= {m['limiar']}  precisão {m['precisao']} em {m['casos']}"
             f" (Wilson {m['wilson']}), {base.n} exemplos")
     lim_votos, lim_disc = regras["votos"]["limiar"], regras["disciplina"]["limiar"]
-    de_direito = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel = 'sim'")}
+    # quem virou de Direito por copiar a lei (enrich/copia.py) já tem o artigo; contar aqui mexia no corte do reordenador (0,850 para 0,841)
+    de_direito = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel = 'sim' AND regra IS NOT 'copia_da_lei'")}
     linhas, tentar, contagem = [], [], Counter()
     alvos = [q for q in candidatas if q in textos]
     prontas = {}
@@ -376,7 +377,7 @@ def normas_a_tentar(con):
     saida = {}
     try:
         for q, n, nota, nivel in con.execute(
-                """SELECT c.questao_id, c.norma_id, c.nota, j.nivel FROM questao_norma_candidata c JOIN questao_juridica j ON j.questao_id = c.questao_id
+                """SELECT c.questao_id, c.norma_id, c.nota, CASE WHEN j.regra = 'copia_da_lei' THEN 'revisar' ELSE j.nivel END FROM questao_norma_candidata c JOIN questao_juridica j ON j.questao_id = c.questao_id
                    WHERE j.nivel IN ('sim', 'revisar') AND NOT EXISTS (SELECT 1 FROM questao_norma_inferida i
                    WHERE i.questao_id = c.questao_id AND i.status = 'ok') ORDER BY 1, 2"""):
             saida.setdefault(q, ({}, ACEITA if nivel == "sim" else ACEITA_EM_DUVIDA))[0][n] = nota

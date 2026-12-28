@@ -382,6 +382,7 @@ def _juridicas(con):
 
 
 FONTES = {"citado": "a questão cita o artigo", "inferido_literal_enunciado": "o enunciado transcreve o artigo", "inferido_vizinho": "questão parecida já rotulada",
+          "inferido_copia": "a resposta certa (ou o item certo) copia o artigo",
           "inferido_rerank": "parecença com o texto da lei (reordenador)", "revisado": "sua revisão",
           "citado_contexto": "artigo citado só como contexto", "citado_distrator": "artigo citado numa alternativa errada",
           "citado_faixa": "citado dentro de uma faixa (arts. X a Y)"}
@@ -398,6 +399,11 @@ def _conferencia_dos_artigos(con):
     yield "\n== ARTIGOS: DE ONDE VEIO CADA CONFIRMAÇÃO E O QUE A CONFERÊNCIA FINAL BARROU"
     for fonte, ok, rev in con.execute("SELECT fonte, SUM(status='ok'), SUM(status!='ok') FROM questao_artigo GROUP BY 1 ORDER BY 2 DESC, 1"):
         yield f"  {ok:7}  confirmados, {rev} só sugeridos: {FONTES.get(fonte, fonte)}"
+    if _tem(con, "questao_artigo_copia"):
+        partes = con.execute("SELECT de, COUNT(*), SUM(parte < 0.7), SUM(parte >= 0.9) FROM questao_artigo_copia GROUP BY 1 ORDER BY 2 DESC").fetchall()
+        yield "  cópias da lei por origem (com menos de 70% do texto na lei; com 90% ou mais): " + ("; ".join(f"{d} {n} ({f}; {c})" for d, n, f, c in partes) or "nenhuma")
+        novas = con.execute("SELECT COUNT(*) FROM questao_juridica WHERE regra = 'copia_da_lei'").fetchone()[0] if _tem(con, "questao_juridica") else 0
+        yield f"  questões dadas como de Direito só por copiarem a lei: {novas}"
     motivos, exemplos = Counter(), defaultdict(list)
     for q, n, a, motivo, texto in con.execute("SELECT d.questao_id, d.norma_id, d.artigo, d.motivo, (SELECT trecho FROM questao_dispositivo t "
                                               "WHERE t.questao_id = d.questao_id AND t.norma_id = d.norma_id AND t.artigo = d.artigo LIMIT 1) "
@@ -419,7 +425,7 @@ def _conferencia_dos_artigos(con):
         yield from _lista(funcoes, n=12)
 
 
-AMOSTRA = {"questões aceitas como de Direito": 8, "questões descartadas sozinhas": 8, "artigos confirmados": 5}
+AMOSTRA = {"questões aceitas como de Direito": 8, "questões descartadas sozinhas": 8, "artigos confirmados": 5, "inferido_copia": 12}
 
 
 def _amostra(con, rodada):
@@ -433,12 +439,12 @@ def _amostra(con, rodada):
         yield f"  {titulo}:"
         for q in sorteio.sample(ids, min(len(ids), AMOSTRA[titulo])):
             yield f"    {q[:12]} | {_curto(con.execute('SELECT enunciado FROM questao WHERE id=?', (q,)).fetchone()[0], 260)}"
-    for fonte in ("citado", "inferido_literal_enunciado", "inferido_vizinho", "inferido_rerank"):
+    for fonte in ("citado", "inferido_copia", "inferido_literal_enunciado", "inferido_vizinho", "inferido_rerank"):
         linhas = con.execute("SELECT x.questao_id, x.norma_id, x.artigo FROM questao_artigo x WHERE x.status='ok' AND x.fonte=? AND "
                              f"{VISIVEL.format(q='x.questao_id')} ORDER BY 1, 2, 3", (fonte,)).fetchall()
         if linhas:
             yield f"  artigos confirmados porque {FONTES[fonte]}:"
-        for q, n, a in sorteio.sample(linhas, min(len(linhas), AMOSTRA["artigos confirmados"])):
+        for q, n, a in sorteio.sample(linhas, min(len(linhas), AMOSTRA.get(fonte, AMOSTRA["artigos confirmados"]))):
             texto, certa = con.execute("SELECT q.enunciado, t.texto FROM questao q LEFT JOIN alternativa t ON t.questao_id = q.id "
                                        "AND t.ordem = q.alt_correta_ordem WHERE q.id=?", (q,)).fetchone()
             yield f"    {q[:12]} {n} art. {a} | {_curto(texto, 200)} => {_curto(certa, 100) or '?'}"
