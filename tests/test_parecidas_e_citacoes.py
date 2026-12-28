@@ -6,7 +6,7 @@ from unittest import mock
 
 from provas import diagnostico
 from provas.core.db import alternativas_limpas
-from provas.enrich import alinhamento, mapa, reranker
+from provas.enrich import alinhamento, interpretacao, mapa, reranker
 from provas.enrich.alinhamento import Sugestao
 from provas.enrich.normas import mencoes_de_normas
 from tests.test_rodada_e_leituras import ComBanco
@@ -49,11 +49,29 @@ class TestArtigo(unittest.TestCase):
         class Ctx:
             class indice:
                 rubrica = {}
+            quest = {"q": ("O enunciado é julgado certo ou errado.", "")}
         for primeiro, certeza in ((("cf:1988", "31"), 0.97), (("cf:1988", "71"), None)):
             lit = Sugestao("cf:1988", "31", "literal_enunciado", 0.9, trincas=20)
             with mock.patch.object(reranker, "reordenar", return_value=[(primeiro, 0.9, {})]), mock.patch.object(reranker, "confianca", return_value=0.97):
                 saida = alinhamento._com_reordenacao(Ctx, "q", {"cf:1988"}, {"limiar": 0.85}, [lit])
             self.assertEqual((saida[0].metodo, saida[0].status, saida[0].certeza), ("literal_enunciado", "ok", certeza))
+
+    def test_transcricao_perde_quando_a_resposta_esta_em_outro_artigo(self):
+        class Ctx:
+            class indice:
+                rubrica = {}
+        intro = "O poder concedente poderá intervir na concessão, com o fim de assegurar a adequação do serviço. Declarada a intervenção, ele deverá"
+        resposta = "no prazo de trinta dias, instaurar procedimento administrativo"
+        itens = "I. O poder concedente poderá intervir na concessão. II. Declarada a intervenção, haverá processo administrativo. Está correto o que se afirma em"
+        for quest, certeza, primeira, status in (((intro, resposta), 0.95, "33", "ok"), ((intro, resposta), 0.87, "33", "revisar"), ((intro, resposta), 0.40, "33", "revisar"),
+                                                 ((itens, "I e II, apenas."), 0.95, "32", "ok"), ((intro, ""), 0.95, "32", "ok")):
+            Ctx.quest = {"q": quest}
+            lit = Sugestao("lei:8987:1995", "32", "literal_enunciado", 0.9, trincas=20)
+            with mock.patch.object(reranker, "reordenar", return_value=[(("lei:8987:1995", "33"), 0.9, {})]), mock.patch.object(reranker, "confianca", return_value=certeza):
+                saida = alinhamento._com_reordenacao(Ctx, "q", {"lei:8987:1995"}, {"limiar": 0.85}, [lit])
+            self.assertEqual((saida[0].artigo, saida[0].status), (primeira, status))
+            self.assertEqual({s.artigo for s in saida}, {"32", "33"})
+            self.assertEqual(sum(s.status == "ok" for s in saida if s.artigo == "32"), int(primeira == "32"))
 
     def test_pergunta_pela_constituicao_do_estado_nao_confirma_a_federal(self):
         con = sqlite3.connect(":memory:")
@@ -63,6 +81,28 @@ class TestArtigo(unittest.TestCase):
                 ('d','ce:rondonia','enunciado'), ('d','cf:1988','enunciado');""")
         linhas = {(q, "cf:1988", "24"): ("inferido_rerank", "ok", 0.9, 0) for q in "abcd"}
         self.assertEqual({k[0]: m for k, m in mapa.duvidas(con, linhas).items()}, {"a": "constituicao_ou_lei_local", "b": "constituicao_ou_lei_local"})
+
+    def test_pergunta_pela_lei_do_estado_pelo_nome(self):
+        con = sqlite3.connect(":memory:")
+        con.executescript("""CREATE TABLE norma_dispositivo (norma_id, artigo); CREATE TABLE questao_dispositivo (questao_id, norma_id, artigo, papel);
+            CREATE TABLE questao_norma_papel (questao_id, norma_id, papel); CREATE TABLE questao (id, enunciado);
+            INSERT INTO questao VALUES ('a', 'De acordo com o Regime Jurídico dos Servidores Públicos Civis do Estado do Tocantins, o retorno é a'),
+                ('b', 'Segundo as Normas de Serviço da Corregedoria Geral da Justiça do Estado de São Paulo, o óbito'), ('c', 'Conforme o Código Tributário Estadual, incide'),
+                ('d', 'O regime jurídico dos servidores públicos civis da União prevê'), ('e', 'À luz da Lei nº 8.112/1990 e do Estatuto dos Servidores do Município'),
+                ('f', 'Segundo o Código Tributário Nacional, cabe ao Estado');
+            INSERT INTO questao_norma_papel VALUES ('e','lei:8112:1990','enunciado');""")
+        linhas = {(q, "lei:8112:1990", "25"): (f"inferido_{m}", "ok", 0.9, 0) for q, m in zip("abcdef", ("rerank", "literal_enunciado", "vizinho", "rerank", "rerank", "rerank"))}
+        self.assertEqual({k[0]: m for k, m in mapa.duvidas(con, linhas).items()}, dict.fromkeys("abc", "constituicao_ou_lei_local"))
+        con.close()
+
+    def test_artigo_so_na_alternativa_errada_nao_tira_a_questao_da_busca(self):
+        con = sqlite3.connect(":memory:")
+        con.executescript("""CREATE TABLE questao_dispositivo (questao_id, seq, norma_id, artigo, papel, status); CREATE TABLE questao_dispositivo_funcao (questao_id, seq, funcao);
+            INSERT INTO questao_dispositivo VALUES ('errada',1,'cf:1988','5','distrator','ok'), ('apoio',1,'cf:1988','5','apoio','ok'), ('certa',1,'cf:1988','5','correta','ok'),
+                ('enunciado',1,'cf:1988','5','enunciado','ok'), ('contexto',1,'cf:1988','5','enunciado','ok');
+            INSERT INTO questao_dispositivo_funcao VALUES ('contexto',1,'contexto');""")
+        self.assertEqual(interpretacao.questoes_com_cobrado(con), {"certa", "enunciado"})
+        con.close()
 
     def test_rotulos_das_confirmadas_sao_validos_e_ficam_fora_da_regua(self):
         regua, outros = (Path(p).read_text(encoding="utf-8").splitlines() for p in diagnostico.ROTULOS_ARTIGO)

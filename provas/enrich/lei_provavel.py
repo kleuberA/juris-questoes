@@ -255,6 +255,10 @@ SUGERIR_COMPARACAO = 0.3        # abaixo disto nem como sugestão
 PISO_TENTAR = 0.70              # nota da lei
 PISO_TENTAR_EM_DUVIDA = 0.85     # idem, na questão que o filtro deixou em dúvida se é de Direito: lidas 51 com artigo de certeza alta, 1 erro em 8 abaixo disto e 2 em 43 acima
 CERTEZA_TENTAR = 0.90           # certeza do artigo
+# Com a lei abaixo desses pisos, só o artigo quase certo vale. Lidas 131 questões com a lei entre 0,30 e 0,70 (seção 49): artigo >= 0,97, 2 erros em
+# 68; entre 0,95 e 0,97, 4 em 39; entre 0,90 e 0,95, 7 em 24. Com a lei abaixo de 0,30, 1 em cada 5 errava mesmo com o artigo >= 0,95.
+PISO_TENTAR_BAIXO = 0.30
+CERTEZA_TENTAR_BAIXO = 0.97
 GRADE_COMPARACAO = [round(PISO_COMPARACAO + 0.02 * i, 2) for i in range(5)]     # 0,90 ... 0,98
 
 
@@ -352,12 +356,13 @@ def normas_inferidas(con):
 
 
 def normas_a_tentar(con):
-    """{questão: {norma}} cuja lei provável ficou abaixo do limite, mas perto, ou é boa e a questão está em dúvida se é de Direito: só vale
-    se um artigo dela for confirmado."""
+    """{questão: ({norma}, certeza exigida do artigo)} cuja lei provável não chegou ao limite: só vale se um artigo dela for confirmado. Quanto
+    mais fraca a lei, mais certo tem de ser o artigo."""
     try:
-        return {q: {n} for q, n in con.execute(
-            """SELECT i.questao_id, i.norma_id FROM questao_norma_inferida i JOIN questao_juridica j ON j.questao_id = i.questao_id
-               WHERE i.status = 'revisar' AND i.nota >= CASE j.nivel WHEN 'sim' THEN ? WHEN 'revisar' THEN ? ELSE 9 END""",
-            (PISO_TENTAR, PISO_TENTAR_EM_DUVIDA))}
+        return {q: ({n}, CERTEZA_TENTAR if nota >= piso else CERTEZA_TENTAR_BAIXO) for q, n, nota, piso in con.execute(
+            """SELECT i.questao_id, i.norma_id, i.nota, CASE j.nivel WHEN 'sim' THEN ? ELSE ? END
+               FROM questao_norma_inferida i JOIN questao_juridica j ON j.questao_id = i.questao_id
+               WHERE i.status = 'revisar' AND i.nota >= ? AND j.nivel IN ('sim', 'revisar')""",
+            (PISO_TENTAR, PISO_TENTAR_EM_DUVIDA, PISO_TENTAR_BAIXO))}
     except sqlite3.OperationalError:        # banco de antes desta etapa
         return {}
