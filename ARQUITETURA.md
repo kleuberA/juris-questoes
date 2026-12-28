@@ -1589,3 +1589,28 @@ no meio da frase) vai para revisão em vez de ficar aprovado.
 **Diagnóstico.** Mostra o que a questão parecida confirmou e o que as outras etapas barraram, com exemplos dos dois. `avaliacao/artigos_confirmados.csv`
 guarda os 111 rótulos lidos nesta rodada: servem para conferir o resultado e ficam fora da régua do reordenador, porque saíram só de casos já
 confirmados ou de certeza alta. Pelo mesmo motivo, o acerto medido sobre eles é otimista.
+
+---
+
+## 48. O limite do artigo conferido em amostra nova, e a emenda que aponta para a Constituição (2026-12-28)
+
+O diagnóstico do banco real caiu de 22.136 para 20.194 questões com artigo. A maior parte era esperada (a questão parecida deixou de confirmar sozinha,
+seção 47), mas 945 saíram porque o limite do reordenador subiu para 0,864, apoiado em pouca leitura perto do corte.
+
+**Limite.** Foram lidas mais 230 questões, em três sorteios sem repetição:
+1. 130 entre as que não citam o artigo, com certeza >= 0,78: 122 certas. Com elas o limite foi a 0,814, e a 0,825 com a regra da beira (abaixo).
+2. 60 entre as que esse limite novo passaria a confirmar: só 50 certas (83%). O limite foi recusado e as 60 entraram na régua, que foi a 0,855.
+3. 40 entre as que o limite final acrescenta: 38 certas (95%). Ficam em `artigos_confirmados.csv`, fora da régua, para a conferência ser independente.
+
+A média escondia o problema: com muitos casos acima de 0,95 de certeza, os 95% de acerto se cumpriam mesmo com a faixa de baixo ruim. `reranker.limiar`
+agora exige também 90% nos 40 casos logo acima do corte (`NA_BEIRA`, `META_NA_BEIRA`). **Ao mexer no limite, sorteie e leia as que ele acrescenta**, não
+só a média.
+
+**Emendas (`leis.VERSAO` 5, `alinhamento.VERSAO` 5).** A página da EC traz os artigos que ela muda na Constituição. Quando as aspas fechavam antes da hora,
+o "Art. 156-B" da CF virava artigo da EC 132. A emenda numera os próprios artigos em sequência e sem letra: o que foge disso é texto citado. E quem cita só
+a emenda agora é comparado também com a Constituição, que é onde está a regra cobrada.
+
+**Alternativas iguais.** Uma questão aprovada com duas alternativas iguais (símbolo perdido na leitura) vai para revisão, também nas já guardadas. A vigia
+do diagnóstico passou a ignorar maiúsculas, como a auditoria.
+
+No banco de teste (28 mil questões): 3.121 para 3.317 questões com artigo; 206 ganharam, 10 perderam, 5 trocaram de artigo (todas citam emenda).

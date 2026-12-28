@@ -137,6 +137,8 @@ def duvidas(con, linhas):
     papel_da_lei = defaultdict(set)
     for q, n, papel in con.execute("SELECT questao_id, norma_id, papel FROM questao_norma_papel"):
         papel_da_lei[(q, n)].add(papel)
+        if n.startswith("ec:"):
+            papel_da_lei[(q, "cf:1988")].add(papel)     # citar a emenda é citar a Constituição que ela muda
     tem_lei_provavel = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'questao_norma_inferida'").fetchone()
     apontada = dict(con.execute("SELECT questao_id, norma_id FROM questao_norma_inferida")) if tem_lei_provavel else {}
     saida = {}

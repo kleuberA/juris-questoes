@@ -277,7 +277,7 @@ VIGIAS = (
      "EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = q.id AND (t.texto GLOB '*[.;] Bloco [IVX]*' OR t.texto GLOB '*[.;] CONHECIMENTOS *' "
      "OR t.texto GLOB '*[.;] MÓDULO [IVX]*' OR t.texto GLOB '*[.;] PROVA *'))"),
     ("o enunciado começa no meio de uma frase", "q.enunciado GLOB '[a-zà-ú]*' AND COALESCE(q.texto_apoio, '') = ''"),
-    ("duas alternativas iguais", "(SELECT COUNT(*) - COUNT(DISTINCT trim(t.texto)) FROM alternativa t WHERE t.questao_id = q.id) > 0"),
+    ("duas alternativas iguais", "(SELECT COUNT(*) - COUNT(DISTINCT lower(trim(t.texto))) FROM alternativa t WHERE t.questao_id = q.id) > 0"),
     ("a questão anterior do caderno ficou sem alternativas",
      "EXISTS (SELECT 1 FROM aplicacao a JOIN aplicacao b ON b.caderno_id = a.caderno_id AND b.numero = a.numero - 1 WHERE a.questao_id = q.id "
      "AND NOT EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = b.questao_id) "
