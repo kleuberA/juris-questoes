@@ -95,6 +95,14 @@ class TestArtigo(unittest.TestCase):
         self.assertEqual({k[0]: m for k, m in mapa.duvidas(con, linhas).items()}, dict.fromkeys("abc", "constituicao_ou_lei_local"))
         con.close()
 
+    def test_lei_8112_e_so_do_servidor_federal(self):
+        casos = {"João, servidor público no Estado do Tocantins, foi aposentado": True, "Maria é servidora pública municipal estável": True,
+                 "O servidor público federal lotado no Estado do Pará": False, "João, servidor público estável, foi removido": False,
+                 "Servidor estadual cedido, segundo a Lei 8.112/1990": False}
+        for e, local in casos.items():
+            self.assertEqual(mapa._pede_lei_local(e, "lei:8112:1990"), local, e)
+            self.assertFalse(mapa._pede_lei_local(e, "cf:1988"))
+
     def test_artigo_so_na_alternativa_errada_nao_tira_a_questao_da_busca(self):
         con = sqlite3.connect(":memory:")
         con.executescript("""CREATE TABLE questao_dispositivo (questao_id, seq, norma_id, artigo, papel, status); CREATE TABLE questao_dispositivo_funcao (questao_id, seq, funcao);

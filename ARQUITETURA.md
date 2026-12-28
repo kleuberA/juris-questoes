@@ -1650,3 +1650,29 @@ citam o artigo. Não compensa uma biblioteca a mais.
 **Log.** "mapa e limpeza" (142 s no PC, 3 s no banco de teste) aparece dividido em três partes, para a próxima rodada mostrar qual delas demora.
 
 No banco de teste: 3.317 para 3.401 questões com artigo confirmado (99 ganharam, 15 perderam, 4 trocaram de artigo). A segunda execução não muda nada.
+
+## 50. Régua maior perto do corte, servidor estadual não é da 8.112, e a limpeza em disco lento (2026-12-28)
+
+Partiu do diagnóstico da rodada com 232 mil questões. O artigo confirmado caiu de 20.990 para 20.806, quando o banco de teste tinha subido 2,5%. Das que saíram, 268 foi só o limite do
+reordenador andar de 0,868 para 0,872.
+
+**Limite.** Com 520 questões lidas, o limite variava 0,024 (desvio padrão, sorteando de novo as mesmas leituras). Foram sorteadas 104 questões com certeza entre 0,80 e 0,94 que ninguém tinha lido;
+99 entraram na régua (5 ficaram fora, por não ter uma resposta única clara):
+
+| certeza | certas |
+|---|---|
+| 0,80 a 0,85 | 12 de 22 |
+| 0,85 a 0,90 | 32 de 36 |
+| 0,90 a 0,94 | 40 de 41 |
+
+A variação caiu para 0,017 e o limite subiu de 0,854 para 0,860: a faixa logo acima do corte acertava menos do que se media. No banco de teste, 3.401 para 3.299 questões com artigo. Das 100
+do reordenador que saíram, 51 estão lidas à mão, e 46 estavam certas (90%, abaixo dos 95% exigidos).
+
+**Medido e recusado: calibrar a certeza (Platt) para as exigências fixas de `lei_provavel`.** A suspeita era que 0,97 fosse mais difícil de atingir no banco completo por mudança de escala. Não é: pelas
+faixas do diagnóstico dele, 0,97 bruta vale 0,979 lá e 0,980 no de teste. A regra da "lei com nota baixa" (seção 49) rende pouco lá porque menos questões chegam a essa certeza, não por erro na exigência.
+
+**Servidor de estado ou cidade.** "João, servidor público no Estado do Tocantins, foi aposentado…" era respondido com a Lei 8.112, que é só dos federais. `mapa._pede_lei_local` barra, salvo se o enunciado
+fala em federal, União ou na própria 8.112.
+
+**Tempo.** "limpeza e áreas" levou 122 s no PC e 6 s no container, com um banco de 154 mil. Lia as mesmas páginas repetidas vezes, com os 2 MB de cache do SQLite: 791 mil leituras, e 140 mil com 256 MB
+(`PRAGMA cache_size`). As áreas eram aplicadas duas vezes seguidas; agora uma. No container o tempo não muda: o ganho no PC só a próxima rodada mostra, e por isso "disciplinas excluídas" tem tempo próprio no log.

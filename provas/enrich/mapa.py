@@ -116,6 +116,16 @@ _PERGUNTA_LEI_LOCAL = re.compile(
     r"|(?:Normas\s+de\s+Servi[çc]o|Consolida[çc][ãa]o\s+(?:Normativa|das\s+Normas)|C[óo]digo\s+de\s+Normas)[^.;:?]{0,60}?\bCorregedoria"
     r"|C[óo]digo\s+Tribut[áa]rio\s+(?:Municipal|Estadual|do\s+Munic[ií]pio|do\s+Estado|do\s+Distrito)", re.I)
 
+# a Lei 8.112 é só dos servidores federais: "João, servidor público no Estado do Tocantins, foi aposentado…" segue o estatuto do estado
+_SERVIDOR_LOCAL = re.compile(r"\b(?:servidor\w*|servi[çc]o\s+p[úu]blico)\b[^.;:?]{0,120}?\b(?:estadua(?:l|is)|municipa(?:l|is)|distrita(?:l|is)|[dn]o\s+Estado|[dn]o\s+Munic[ií]pio)\b", re.I)
+_SERVIDOR_FEDERAL = re.compile(r"\bfedera(?:l|is)\b|\bUni[ãa]o\b|8\.?112", re.I)
+
+
+def _pede_lei_local(enunciado, norma):
+    if _PERGUNTA_LEI_LOCAL.search(enunciado):
+        return True
+    return norma == "lei:8112:1990" and bool(_SERVIDOR_LOCAL.search(enunciado)) and not _SERVIDOR_FEDERAL.search(enunciado)
+
 
 def duvidas(con, linhas):
     """{(questão, norma, artigo): motivo} dos artigos `ok` que não passam na conferência final, a mesma para todas as etapas:
@@ -125,7 +135,8 @@ def duvidas(con, linhas):
     enunciado_cita_outra_lei  o artigo veio de questão parecida, mas o enunciado cita outra lei ("a Constituição do Estado de Goiás
                           dispõe…" parecida com uma da Constituição Federal)
     constituicao_ou_lei_local  o texto parece com o de uma lei federal, mas o enunciado pergunta pela constituição do estado, lei orgânica ou lei
-                          de estado ou cidade (citada pelo número, ou pelo nome: "o Estatuto dos Servidores do Estado"): a resposta está nela
+                          de estado ou cidade (citada pelo número, ou pelo nome: "o Estatuto dos Servidores do Estado"), ou o servidor é
+                          de estado ou cidade e a lei é a 8.112: a resposta está na outra
     lei_sem_dono          "Lei Orgânica do Município Alfa", "o regimento interno": não se sabe de qual cidade ou órgão, ou é inventada
     lei_so_na_errada      o artigo foi achado pela parecença com uma lei que só uma alternativa errada cita, e as questões
                           parecidas apontam outra. Lidas à mão (2026-12-26): com as parecidas apontando a mesma lei, 1 errado
@@ -148,8 +159,9 @@ def duvidas(con, linhas):
     tem_lei_provavel = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'questao_norma_inferida'").fetchone()
     apontada = dict(con.execute("SELECT questao_id, norma_id FROM questao_norma_inferida")) if tem_lei_provavel else {}
     tem_questao = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'questao'").fetchone()
-    inferidas = {c[0] for c, v in linhas.items() if v[1] == "ok" and v[0].startswith("inferido_")}
-    pede_local = {q for q, e in con.execute("SELECT id, enunciado FROM questao") if q in inferidas and _PERGUNTA_LEI_LOCAL.search(e or "")} if tem_questao else set()
+    inferidas = {c[:2] for c, v in linhas.items() if v[1] == "ok" and v[0].startswith("inferido_")}
+    enunciados = dict(con.execute("SELECT id, enunciado FROM questao")) if tem_questao else {}
+    pede_local = {(q, n) for q, n in inferidas if _pede_lei_local(enunciados.get(q) or "", n)}
     saida = {}
     for chave, (fonte, status, _, _) in linhas.items():
         if status != "ok":
@@ -166,7 +178,7 @@ def duvidas(con, linhas):
             saida[chave] = "enunciado_cita_outra_lei"
         elif fonte == "inferido_rerank" and chave[1] not in do_enunciado[chave[0]] and any(map(_LEI_LOCAL.match, do_enunciado[chave[0]])):
             saida[chave] = "constituicao_ou_lei_local"
-        elif fonte.startswith("inferido_") and chave[0] in pede_local and chave[1] not in do_enunciado[chave[0]] and not _LEI_LOCAL.match(chave[1]):
+        elif fonte.startswith("inferido_") and chave[:2] in pede_local and chave[1] not in do_enunciado[chave[0]] and not _LEI_LOCAL.match(chave[1]):
             saida[chave] = "constituicao_ou_lei_local"
         elif fonte == "inferido_rerank" and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
             saida[chave] = "lei_so_na_errada"
