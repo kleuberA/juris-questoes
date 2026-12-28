@@ -32,7 +32,7 @@ from ..paralelo import mapear
 from .normas import REGEX_ARTIGO, mencoes_de_normas
 from .vetores import Postos, Trechos, Vocabulario
 
-VERSAO = 4
+VERSAO = 5
 LIMIAR_LITERAL = 0.5           # sobreposição mínima (fração das trincas do lado menor) para `ok`
 TRINCAS_OK = 6                 # e pelo menos tantas trincas em comum: com 3-4, frase comum casa por acaso
 TRINCAS_CONFIRMADA = 4         # transcrição mais curta vale se o BM25 escolhe o mesmo artigo (duas evidências)
@@ -415,6 +415,8 @@ def _carregar(con, polaridade=None):
     normas_q = defaultdict(set)
     for q, n in con.execute("SELECT questao_id, norma_id FROM questao_norma"):
         normas_q[q].add(n)
+        if n.startswith("ec:"):         # a emenda existe para mudar a Constituição: o artigo cobrado quase sempre é dela
+            normas_q[q].add("cf:1988")
     return quest, normas_q
 
 

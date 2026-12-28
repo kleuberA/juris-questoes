@@ -27,7 +27,7 @@ from bs4 import BeautifulSoup
 from ..core.http import Cliente, sha256_arquivo, temporario
 from . import normas
 
-VERSAO = 4             # muda quando o divisor muda: as páginas em cache são divididas de novo, sem baixar
+VERSAO = 5             # muda quando o divisor muda: as páginas em cache são divididas de novo, sem baixar
 DIAS_SEM_FONTE = 30    # norma que o Planalto não tinha: só procura de novo depois disso (ou se a lista de endereços mudar)
 DIAS_CACHE = 90        # texto mais velho que isso é baixado de novo (a lei pode ter mudado), poucas por coleta
 RENOVAR_POR_COLETA = 40
@@ -526,6 +526,13 @@ def dividir(html, norma_id):
                 citando = not REGEX_FECHA_CITACAO.search(texto)
                 continue
             citando = False
+        if norma_id.startswith("ec:") and art is not None:
+            # a emenda numera os próprios artigos sem letra e sem pular: o "Art. 156-B" dentro da EC 132 é da Constituição, mesmo que as
+            # aspas da página tenham fechado antes. O que vem depois dele também, até o artigo seguinte da emenda.
+            m = REGEX_ART.match(texto)
+            if m and (m.group(2) or _num(m.group(1)) != str(int(art) + 1)):
+                citando = True
+                continue
         if REGEX_FIM.search(texto) and art is not None and not (norma_id in ("cf:1988", "adct:1988")
                                                                  and norma == "cf:1988"):
             apos_rodape, atual = True, None     # na página da CF o rodapé vem antes do ADCT

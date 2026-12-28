@@ -653,7 +653,7 @@ class Banco:
     def marcar_defeitos_soltos(self):
         """Marca para revisão a questão dada como boa cujo texto guardado tem palavra com letras perdidas, traz a justificativa da
         banca numa alternativa ou vem logo depois de uma questão sem alternativas; idem se começa no meio de uma frase ou ainda tem título de
-        parte da prova ou comentário da banca que a limpeza não soube cortar (entrou antes da regra, ou o defeito é de outro
+        parte da prova, tem duas alternativas iguais ou comentário da banca que a limpeza não soube cortar (entrou antes da regra, ou o defeito é de outro
         caderno com a mesma questão). A que você corrigiu ou conferiu fica como está."""
         alts = defaultdict(list)
         for r in self.con.execute("SELECT questao_id, texto FROM alternativa"):
@@ -672,6 +672,8 @@ class Banco:
             if ligaduras_perdidas(" ".join([q["enunciado"] or "", q["texto_apoio"] or "", *alts[q["id"]]])):
                 ruins[q["id"]] = "simbolos"
             elif resposta_vazada(alts[q["id"]]) or alternativa_engoliu_texto(alts[q["id"]]):
+                ruins[q["id"]] = "alternativas"
+            elif len({(t or "").strip().casefold() for t in alts[q["id"]]}) < len(alts[q["id"]]):      # símbolos perdidos: não se sabe qual é a certa
                 ruins[q["id"]] = "alternativas"
             elif any(_TITULO_QUE_SOBROU.search(t or "") for t in alts[q["id"]]):
                 ruins[q["id"]] = "alternativas"

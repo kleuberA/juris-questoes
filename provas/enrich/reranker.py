@@ -64,6 +64,7 @@ SINAIS = ("bm25", "bm25_1o", "bm25_pos", "exp", "exp_1o", "prior", "lit_enun", "
           "knn", "knn_1o", "rubrica", "trecho", "trecho_1o")
 CONFIANCA = ("p", "folga", "parte", "leis", "literal", "citada")
 META, WILSON_MIN, MINIMO = 0.95, 0.90, 30       # era 0,90 e 0,87 antes da confiança pela disputa
+NA_BEIRA, META_NA_BEIRA = 40, 0.90   # os 40 casos logo acima do limiar também têm de acertar 90%: a média de 95% escondia uma faixa de 85%
 MINIMO_A_MAO = 100           # com menos lidas à mão que isto no banco, quem decide o limiar são as que citam o artigo
 ROTULOS = Path(__file__).resolve().parents[2] / "avaliacao" / "artigos.csv"
 FONTES_EXCLUIDAS = ("inferido_vizinho", "inferido_rerank")    # rótulos que vêm de inferência por questões
@@ -276,11 +277,16 @@ def _wilson(a, n, z=1.96):
 
 
 def limiar(tops):
-    """tops: [(prob do 1º, acertou)]. Menor limiar com precisão >= META e Wilson >= WILSON_MIN (>= MINIMO casos)."""
+    """tops: [(prob do 1º, acertou)]. Menor limiar com precisão >= META e Wilson >= WILSON_MIN (>= MINIMO casos), e >= META_NA_BEIRA nos
+    NA_BEIRA casos mais perto dele: são esses que o limiar acrescenta."""
+    tops = sorted(tops)
     for t in sorted({round(p, 3) for p, _ in tops}):
         sel = [a for p, a in tops if p >= t]
         if len(sel) < MINIMO:
             return None
+        beira = sel[:NA_BEIRA]
+        if sum(beira) / len(beira) < META_NA_BEIRA:
+            continue
         if sum(sel) / len(sel) >= META and _wilson(sum(sel), len(sel)) >= WILSON_MIN:
             return {"limiar": t, "casos": len(sel), "precisao": round(sum(sel) / len(sel), 3),
                     "wilson": round(_wilson(sum(sel), len(sel)), 3)}
