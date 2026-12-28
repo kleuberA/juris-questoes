@@ -112,10 +112,12 @@ def _inferir_e_aprender(caminho_db, inferir=True):
     print("artigos por vizinhos:", vizinhos.executar(caminho_db, log=lambda m: print(m), indice=indice))
     partes("questões parecidas")
     print("mapa de artigos:", construir_mapa(caminho_db))
+    partes("mapa de artigos")
     print("questões com artigo alterado depois da prova:", desatualizada.executar(caminho_db))
+    partes("artigos alterados depois da prova")
     print("disciplinas excluídas do mapa (reaplicadas):", aplicar_banco(caminho_db))
     _filtrar_areas(caminho_db)
-    partes("mapa e limpeza")
+    partes("limpeza e áreas")
     print("tempo de cada parte:", partes)
     return partes.tempos
 

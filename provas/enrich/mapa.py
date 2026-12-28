@@ -110,6 +110,12 @@ def _garantir_etapas(con):
 
 _LEI_LOCAL = re.compile(r"(?:ce|lo|ri)(?::|$)|[a-z]+-(?:estadual|municipal|distrital):")
 
+# a lei local que a etapa de normas não identifica pelo nome: "o Estatuto dos Servidores do Estado do Pará", "as Normas de Serviço da Corregedoria"
+_PERGUNTA_LEI_LOCAL = re.compile(
+    r"(?:Estatuto|Regime\s+Jur[ií]dico)(?:\s+[ÚU]nico)?\s+d[oa]s?\s+(?:Servidor|Funcion[áa]rio|Policia)[^.;:?]{0,60}?\b(?:Munic[ií]pi|Municipa|Estado|Estadua|Distrit)"
+    r"|(?:Normas\s+de\s+Servi[çc]o|Consolida[çc][ãa]o\s+(?:Normativa|das\s+Normas)|C[óo]digo\s+de\s+Normas)[^.;:?]{0,60}?\bCorregedoria"
+    r"|C[óo]digo\s+Tribut[áa]rio\s+(?:Municipal|Estadual|do\s+Munic[ií]pio|do\s+Estado|do\s+Distrito)", re.I)
+
 
 def duvidas(con, linhas):
     """{(questão, norma, artigo): motivo} dos artigos `ok` que não passam na conferência final, a mesma para todas as etapas:
@@ -119,7 +125,7 @@ def duvidas(con, linhas):
     enunciado_cita_outra_lei  o artigo veio de questão parecida, mas o enunciado cita outra lei ("a Constituição do Estado de Goiás
                           dispõe…" parecida com uma da Constituição Federal)
     constituicao_ou_lei_local  o texto parece com o de uma lei federal, mas o enunciado pergunta pela constituição do estado, lei orgânica ou lei
-                          de estado ou cidade: a resposta está nela
+                          de estado ou cidade (citada pelo número, ou pelo nome: "o Estatuto dos Servidores do Estado"): a resposta está nela
     lei_sem_dono          "Lei Orgânica do Município Alfa", "o regimento interno": não se sabe de qual cidade ou órgão, ou é inventada
     lei_so_na_errada      o artigo foi achado pela parecença com uma lei que só uma alternativa errada cita, e as questões
                           parecidas apontam outra. Lidas à mão (2026-12-26): com as parecidas apontando a mesma lei, 1 errado
@@ -141,6 +147,9 @@ def duvidas(con, linhas):
             papel_da_lei[(q, "cf:1988")].add(papel)     # citar a emenda é citar a Constituição que ela muda
     tem_lei_provavel = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'questao_norma_inferida'").fetchone()
     apontada = dict(con.execute("SELECT questao_id, norma_id FROM questao_norma_inferida")) if tem_lei_provavel else {}
+    tem_questao = con.execute("SELECT 1 FROM sqlite_master WHERE name = 'questao'").fetchone()
+    inferidas = {c[0] for c, v in linhas.items() if v[1] == "ok" and v[0].startswith("inferido_")}
+    pede_local = {q for q, e in con.execute("SELECT id, enunciado FROM questao") if q in inferidas and _PERGUNTA_LEI_LOCAL.search(e or "")} if tem_questao else set()
     saida = {}
     for chave, (fonte, status, _, _) in linhas.items():
         if status != "ok":
@@ -156,6 +165,8 @@ def duvidas(con, linhas):
         elif fonte == "inferido_vizinho" and do_enunciado.get(chave[0]) and chave[1] not in do_enunciado[chave[0]]:
             saida[chave] = "enunciado_cita_outra_lei"
         elif fonte == "inferido_rerank" and chave[1] not in do_enunciado[chave[0]] and any(map(_LEI_LOCAL.match, do_enunciado[chave[0]])):
+            saida[chave] = "constituicao_ou_lei_local"
+        elif fonte.startswith("inferido_") and chave[0] in pede_local and chave[1] not in do_enunciado[chave[0]] and not _LEI_LOCAL.match(chave[1]):
             saida[chave] = "constituicao_ou_lei_local"
         elif fonte == "inferido_rerank" and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
             saida[chave] = "lei_so_na_errada"

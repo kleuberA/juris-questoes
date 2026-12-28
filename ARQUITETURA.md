@@ -1614,3 +1614,39 @@ a emenda agora é comparado também com a Constituição, que é onde está a re
 do diagnóstico passou a ignorar maiúsculas, como a auditoria.
 
 No banco de teste (28 mil questões): 3.121 para 3.317 questões com artigo; 206 ganharam, 10 perderam, 5 trocaram de artigo (todas citam emenda).
+
+## 49. Artigos que o sistema já achava e não confirmava, e confirmações erradas que ele não via (2026-12-28)
+
+Partiu do diagnóstico da rodada com 232 mil questões (20.990 com artigo confirmado). Quatro mudanças, todas conferidas lendo questões. Contagens no banco de teste
+(28 mil questões).
+
+**Artigo citado só numa alternativa errada.** Bastava uma alternativa errada citar um artigo para a questão ser tratada como "já tem artigo" e ficar fora da busca,
+embora esse artigo nunca fosse confirmado. Agora `questoes_com_cobrado` só conta a citação do enunciado ou da alternativa certa. Entraram 26 confirmações; lidas as 26,
+1 errada (honorários da associação: respondeu o CPC, é a Lei 7.347).
+
+**Lei com nota baixa, artigo quase certo.** A lei provável com nota abaixo de 0,70 nem era procurada. Agora é, a partir de 0,30, mas só vale o artigo com certeza >= 0,97
+(`PISO_TENTAR_BAIXO`, `CERTEZA_TENTAR_BAIXO`):
+
+| nota da lei | certeza do artigo | lidas | erradas |
+|---|---|---|---|
+| 0,30 a 0,70 | 0,97 ou mais | 68 | 2 |
+| 0,30 a 0,70 | 0,95 a 0,97 | 39 | 4 |
+| 0,30 a 0,70 | 0,90 a 0,95 | 24 | 7 |
+| abaixo de 0,30 | 0,95 ou mais | 42 | 9 |
+
+Procurar nas quatro leis mais prováveis de uma vez também foi medido e ficou de fora: o que acrescentava era quase todo da última linha.
+
+**Pergunta pela lei do estado, pelo nome.** "De acordo com o Regime Jurídico dos Servidores do Estado do Tocantins", "segundo as Normas de Serviço da Corregedoria", "conforme o Código
+Tributário Estadual": sem o número da lei, a etapa de normas não a identificava, e o texto parecido da lei federal (8.112, 6.015) era confirmado. `mapa.duvidas` passa a barrar
+(`_PERGUNTA_LEI_LOCAL`), salvo se o enunciado também cita a lei federal. Saíram 9 confirmações, as 9 desse tipo.
+
+**Transcrição de um artigo, pergunta sobre outro.** "O enunciado transcreve o artigo" acertava 74 de 81 no banco real, abaixo do reordenador. O reordenador discorda em 94 de 953. Quase
+todas são questões de itens (I, II, III), em que os dois artigos são cobrados, e aí nada muda. Nas de resposta única o começo transcreve um artigo e a resposta está em outro: o transcrito vira
+sugestão, e o do reordenador é confirmado se a certeza dele for >= 0,90. São 9 no banco de teste: 4 trocaram para o artigo certo, 4 erradas viraram sugestão, 1 certa também virou.
+
+Não ajudou: trocar a regressão do reordenador por árvores (gradient boosting do scikit-learn). Acerto em 1º de 0,860 para 0,867 nas lidas à mão, e menos cobertura com 95% de precisão nas que
+citam o artigo. Não compensa uma biblioteca a mais.
+
+**Log.** "mapa e limpeza" (142 s no PC, 3 s no banco de teste) aparece dividido em três partes, para a próxima rodada mostrar qual delas demora.
+
+No banco de teste: 3.317 para 3.401 questões com artigo confirmado (99 ganharam, 15 perderam, 4 trocaram de artigo). A segunda execução não muda nada.

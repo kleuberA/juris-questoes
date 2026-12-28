@@ -361,15 +361,17 @@ def executar(caminho_db, indice=None):
 
 
 def questoes_com_cobrado(con):
-    """Questões com artigo citado `ok` que não é só contexto (essas não precisam de inferência de artigo)."""
+    """Questões com artigo citado `ok`, no enunciado ou na alternativa certa, que não é só contexto (essas não precisam de inferência de
+    artigo). O artigo citado só numa alternativa errada, ou só no texto de apoio, não responde a questão: ela continua na busca."""
     try:
         return {r[0] for r in con.execute(
             """SELECT d.questao_id FROM questao_dispositivo d LEFT JOIN questao_dispositivo_funcao f
                ON f.questao_id = d.questao_id AND f.seq = d.seq
-               WHERE d.status = 'ok' AND d.artigo IS NOT NULL AND COALESCE(f.funcao, 'cobrado') = 'cobrado'""")}
+               WHERE d.status = 'ok' AND d.artigo IS NOT NULL AND d.papel IN ('enunciado', 'correta')
+               AND COALESCE(f.funcao, 'cobrado') = 'cobrado'""")}
     except sqlite3.OperationalError:          # banco em que a interpretação ainda não rodou
         return {r[0] for r in con.execute(
-            "SELECT DISTINCT questao_id FROM questao_dispositivo WHERE status='ok' AND artigo IS NOT NULL")}
+            "SELECT DISTINCT questao_id FROM questao_dispositivo WHERE status='ok' AND artigo IS NOT NULL AND papel IN ('enunciado', 'correta')")}
 
 
 def normas_de_contexto(con):

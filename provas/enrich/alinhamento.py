@@ -32,7 +32,7 @@ from ..paralelo import mapear
 from .normas import REGEX_ARTIGO, mencoes_de_normas
 from .vetores import Postos, Trechos, Vocabulario
 
-VERSAO = 5
+VERSAO = 6
 LIMIAR_LITERAL = 0.5           # sobreposição mínima (fração das trincas do lado menor) para `ok`
 TRINCAS_OK = 6                 # e pelo menos tantas trincas em comum: com 3-4, frase comum casa por acaso
 TRINCAS_CONFIRMADA = 4         # transcrição mais curta vale se o BM25 escolhe o mesmo artigo (duas evidências)
@@ -440,7 +440,7 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
         return {"sem_texto_de_lei": 1}
     indice = Indice.usar(con, indice)
     quest, normas_q = _carregar(con)
-    from .lei_provavel import CERTEZA_TENTAR, normas_a_tentar, normas_inferidas
+    from .lei_provavel import normas_a_tentar, normas_inferidas
     for q, ns in normas_inferidas(con).items():      # quem não cita lei: procura na lei provável (medida)
         normas_q.setdefault(q, set()).update(ns)
     from .interpretacao import normas_de_contexto, questoes_com_cobrado
@@ -455,14 +455,14 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
     contagem = Counter()
     com_texto = indice.normas
     tentar = {q: ns for q, ns in normas_a_tentar(con).items() if q not in normas_q} if modelo_rr else {}
-    normas_q.update(tentar)
+    normas_q.update({q: ns for q, (ns, _) in tentar.items()})
     alvos = [(q, normas) for q in quest if q not in com_artigo and (normas := normas_q.get(q, set()) & com_texto)]
     itens = [(q, normas, quest[q], ctx.alts.get(q, []) if ctx is not None else None) for q, normas in alvos]
     if ctx is not None:
         ctx.so_prever()
     for (q, _), sugestoes in zip(alvos, mapear(_sugerir, {"indice": indice, "ctx": ctx, "modelo": modelo_rr}, itens)):
         if q in tentar:         # a lei é só palpite: sem um artigo confirmado, nem ela nem o artigo aparecem
-            sugestoes = [s for s in sugestoes if s.status == "ok" and (s.certeza or 0) >= CERTEZA_TENTAR]
+            sugestoes = [s for s in sugestoes if s.status == "ok" and (s.certeza or 0) >= tentar[q][1]]
             contagem["lei_confirmada_pelo_artigo"] += bool(sugestoes)
         if ctx is not None:
             contagem["questoes_com_rerank_ok"] += any(s.metodo == "rerank" and s.status == "ok" for s in sugestoes)
@@ -476,9 +476,22 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
     return dict(contagem)
 
 
+CERTEZA_CONTRA_TRANSCRICAO = 0.90       # certeza do reordenador para o artigo dele valer no lugar do transcrito no enunciado
+
+
+def _pergunta_unica(enunciado, correta):
+    """A questão tem uma resposta só, escrita na alternativa certa: não é de itens (I, II, III; V ou F), nem de julgar, nem pede a INCORRETA."""
+    from .interpretacao import negativa
+    correta = correta or ""
+    return (len(re.findall(r"[^\W\d_]{4,}", correta)) >= 2 and not _RESPOSTA_DE_ITENS.match(correta) and _partir_itens(enunciado) is None
+            and not negativa(enunciado))
+
+
 def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
     """A transcrição `ok` continua em 1º (91% medido); depois vêm os 3 primeiros do reordenador (o 1º é `ok` se a
-    confiança nele passa do limiar medido) e as outras transcrições como sugestão."""
+    confiança nele passa do limiar medido) e as outras transcrições como sugestão.
+    Exceção: numa pergunta de resposta única, o enunciado pode transcrever um artigo ("a intervenção assegura a adequação do serviço…") e
+    perguntar por outro (o prazo do processo). Se o reordenador, que também lê a resposta, aponta outro artigo, o transcrito vira sugestão."""
     from .reranker import confianca, reordenar
     lista = reordenar(ctx, q, normas, modelo)
     certeza, lista = confianca(lista, len(normas), modelo), lista[:n]
@@ -489,6 +502,12 @@ def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
     for s in lit_ok:            # os dois métodos no mesmo artigo: a certeza do reordenador vale para a transcrição (normas_a_tentar exige uma)
         if rr and (s.norma_id, s.artigo) == (rr[0].norma_id, rr[0].artigo):
             s.certeza = rr[0].certeza
+    outro = [s for s in lit_ok if s.certeza is None] if rr else []
+    if outro and _pergunta_unica(*ctx.quest[q]):
+        for s in outro:
+            s.contestada = True
+        lit_ok = [s for s in lit_ok if s.status == "ok"]
+        rr[0].aprovado = rr[0].aprovado and (bool(lit_ok) or certeza >= CERTEZA_CONTRA_TRANSCRICAO)
     resto = [s for s in sugestoes if s.metodo.startswith("literal") and s.status != "ok"]
     saida = []
     for s in lit_ok + rr + resto:
