@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from ..core.paralelo import mapear
 from .texto_juridico import contexto, sem_siglas, siglas_alheias
 
-VERSAO = 2
+VERSAO = 3
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_dispositivo (
@@ -243,10 +243,30 @@ _TIPO_NUM = (r"(?P<tipo>(?i:Lei\s+Complementar(?:\s+(?:Federal|Estadual|Municipa
              r"|(?i:Medida\s+Provis[óo]ria)|MPV?|(?i:Emenda\s+(?:Constitucional|[àa]\s+Constitui[çc][ãa]o))|EC"
              r"|(?i:Lei(?:\s+(?:Ordin[áa]ria|Federal|Estadual|Municipal|Distrital))?)"
              r"|(?i:Resolu[çc][ãa]o|Portaria|Instru[çc][ãa]o\s+Normativa|Provimento|Circular|Delibera[çc][ãa]o))")
+# "nº", "n.º", "n.o" e "n.°" (o PDF troca o º), "n º", "nos", "no.", "º" sozinho
+_MARCA = r"(?:[Nn]\s?(?:\.\s?)?(?:[ºo°]s?)?(?<![Nn])(?<![Nn]\s)\s*\.?\s*|[º°]\s*(?=\d))"
+_NUM_ANO = r"(?P<num>\d{1,3}(?:\.\d{3})+|\d{1,6})(?:\s*/\s*(?P<ano1>\d{4}|\d{2})\b|\s*,?\s+de\s+(?:\d{1,2}\s*[ºo°]?\s+de\s+[a-zç]+\s+de\s+)?(?P<ano2>\d{4})\b)"
+# o nome entre o tipo e o número: "Lei de Custeio da Previdência Social n.º 8.212/1991", "Lei do município de Maringá n.º 8.748/2010"
+REGEX_NORMA_COM_NOME = re.compile(
+    r"\b" + _TIPO_NUM + r"\s+(?P<nome>(?:d[aeo]s?|sobre)\s(?:(?!(?i:\b(?:lei|decreto|resolu[çc][ãa]o|portaria|art|artigo|s[úu]mula|c[óo]digo|estatuto|"
+    r"constitui[çc][ãa]o|processo|edital)\b))(?:[^\d.;:,?!()\n]|\([^()\d]{2,40}\))){3,75}?)\s*,?\s*(?P<marca>" + _MARCA + r")" + _NUM_ANO)
+# "as Leis nº 8.437/1992 e nº 9.494/1997", "Decretos nº 8.771/2016, nº 12.975/2026": o tipo vale para cada número da lista
+REGEX_LISTA_NORMAS = re.compile(
+    r"\b(?P<tipo>(?i:Leis\s+Complementares|Leis(?:\s+(?:Federais|Ordin[áa]rias|Estaduais|Municipais|Distritais))?|Decretos[\s-]*Leis?"
+    r"|Decretos(?:\s+(?:Federais|Estaduais|Municipais|Distritais))?|Medidas\s+Provis[óo]rias|Emendas\s+Constitucionais"
+    r"|Resolu[çc][õo]es|Portarias|Instru[çc][õo]es\s+Normativas))\s+(?P<itens>(?:(?:,|\be\b|\bou\b|\bn?as?\b|\bos?\b)?\s*(?:[A-Z]{2,9}\s+)?"
+    r"(?:" + _MARCA + r")?\d[\d.]*\d\s*/\s*\d{2,4}\b\s*,?\s*){1,12})")
+# o resto da lista depois da norma já lida: "Lei nº 8.666/1993 e nº 14.133/2021" (só com o "nº" repetido)
+_RESTO_DA_LISTA = re.compile(r"\s*(?:,|\be\b|\bou\b)\s*(?:e\s+)?(?P<marca>" + _MARCA + r")" + _NUM_ANO)
+_ITEM_DA_LISTA = re.compile(r"(?:(?P<orgao>[A-Z]{2,9})\s+)?(?P<marca>" + _MARCA + r")?" + _NUM_ANO)
+_SINGULAR = (("leis complementares", "lei complementar"), ("decretos", "decreto"), ("leis", "lei"), ("medidas", "medida"), ("emendas", "emenda"),
+             ("resoluções", "resolução"), ("resolucoes", "resolucao"), ("portarias", "portaria"), ("instruções", "instrução"),
+             ("instrucoes", "instrucao"), ("estaduais", "estadual"), ("municipais", "municipal"), ("distritais", "distrital"))
 REGEX_NORMA_NUMERADA = re.compile(
     r"\b" + _TIPO_NUM
     + r"(?P<orgao>(?:(?:\s*[-–]\s*|\s+)(?:d[oa]\s+)?(?!N[ºo°.]|[Nn][ºo°.]?\s*\d)[A-Z][A-Za-z]{1,9}\b(?:/[A-Z]{2,9}\b(?!/))?){0,2})"
-    + r"\s*,?\s*(?P<marca>[Nn](?:[ºo°]|\.\s*º|\.)\s*\.?\s*|(?i:n[úu]mero)\s+)?"
+    + r"(?:\s*\((?:LC|EC|MP|DL|IN|[A-Z]{2,6}(?:\s[A-Z]{2,6})?)\)(?=\s*[Nnº°]))?"
+    + r"\s*,?\s*(?P<marca>" + _MARCA + r"|(?i:n[úu]mero)\s+)?"
     + r"(?P<num>\d{1,3}(?:\.\d{3})+|\d{1,6})(?!\d)(?:\s*-\s*(?P<suf>[A-Z])\b)?"
     + r"(?:\s*\([^()\n]{1,30}\))?"
     + r"(?:\s*/\s*(?P<ano1>\d{4}|\d{2})\b|\s*,?\s+de\s+(?:\d{1,2}\s*[ºo°]?\s+de\s+[a-zç]+\s+de\s+)?(?P<ano2>\d{4})\b)?")
@@ -525,21 +545,67 @@ NUMEROS_FICTICIOS = {"123", "1234", "12345", "123456", "321", "4321", "54321"} |
     {d * k for d in "123456789" for k in (3, 4, 5)}
 
 
+def _campos(m, **extra):
+    """Os campos de uma norma numerada como dicionário (nem toda regex tem todos)."""
+    return {"orgao": None, "suf": None, "marca": None, **m.groupdict(), **extra}
+
+
+def _numeradas(texto):
+    """(id, início, fim, prioridade) das normas citadas pelo número."""
+    vistas = []
+    for m in REGEX_NORMA_NUMERADA.finditer(texto):
+        vistas.append((_id_numerado(_campos(m)), m.start(), m.end(), 1))
+        fim, c = m.end(), m
+        while m.group("ano1") or m.group("ano2"):
+            c = _RESTO_DA_LISTA.match(texto, fim)
+            if not c:
+                break
+            vistas.append((_id_numerado({**_campos(c), "tipo": m.group("tipo"), "orgao": m.group("orgao")}), c.start("num"), c.end(), 1))
+            fim = c.end()
+    for m in REGEX_NORMA_COM_NOME.finditer(texto):
+        nome, tipo = m.group("nome"), m.group("tipo")
+        esfera = ("municipal" if re.search(r"(?i)\bmunic[íi]pio\b", nome) else "distrital" if re.search(r"(?i)\bdistrito\s+federal\b", nome)
+                  else "estadual" if re.search(r"(?i)\bestado\b", nome) else "")
+        sigla = re.search(r"\b([A-Z]{3,9})\)?\s*$", nome)
+        if tipo.lower().startswith(("lei", "decreto", "lc")) and "federal" not in tipo.lower():
+            tipo = f"{tipo} {esfera}".strip()
+        elif not sigla and _TIPO_COM_ORGAO.match(tipo):
+            continue            # "Resolução do conselho n.º 5/2010": sem a sigla do órgão, outra resolução com o mesmo número se confunde
+        # prioridade 0: o número diz mais que o nome ("Lei de Licitações n.º 8.666/1993")
+        vistas.append((_id_numerado(_campos(m, tipo=tipo, orgao=sigla and sigla.group(1))), m.start(), m.end(), 0))
+    for m in REGEX_LISTA_NORMAS.finditer(texto):
+        tipo = " ".join(m.group("tipo").lower().split())
+        for plural, singular in _SINGULAR:
+            tipo = tipo.replace(plural, singular)
+        orgao = None
+        for i in _ITEM_DA_LISTA.finditer(m.group("itens")):
+            orgao = i.group("orgao") or orgao           # "IN RFB nº 1.828/2018 e 2.110/2022": o órgão vale para os seguintes
+            comeco = m.start() if not i.start() else m.start("itens") + i.start()
+            vistas.append((_id_numerado(_campos(i, orgao=orgao, tipo=re.sub(r"decreto[\s-]*lei$", "decreto-lei", tipo))), comeco, m.start("itens") + i.end(), 1))
+    return [v for v in vistas if v[0]]
+
+
+_TIPO_COM_ORGAO = re.compile(r"(?i)(?:resolu|portaria|instru|provimento|circular|delibera)")
+
+
 def _id_numerado(m):
-    tipo_txt = " ".join(m.group("tipo").lower().split())
+    """Id da norma a partir dos campos `tipo`, `orgao`, `marca`, `num`, `suf` e `ano1`/`ano2`."""
+    tipo_txt = " ".join(m["tipo"].lower().split())
     tipo = next(t for p, t in _PREFIXO_TIPO if tipo_txt.startswith(p))
     if tipo_txt == "mp" or tipo_txt == "mpv":
         tipo = "mp"
     esfera = next((e for e in ("estadual", "municipal", "distrital") if e in tipo_txt), None)
-    orgao = _slug(m.group("orgao") or "").replace("-", "")
-    num = _num(m.group("num")).lstrip("0") + (f"-{m.group('suf')}" if m.group("suf") else "")
-    ano = _ano4(m.group("ano1") or m.group("ano2"))
-    sigla_curta = m.group("tipo") in ("LC", "DL", "MP", "MPV", "EC")
+    orgao = _slug(m["orgao"] or "").replace("-", "")
+    num = _num(m["num"]).lstrip("0") + (f"-{m['suf']}" if m["suf"] else "")
+    ano = _ano4(m["ano1"] or m["ano2"])
+    sigla_curta = m["tipo"] in ("LC", "DL", "MP", "MPV", "EC")
     # descarta o que não é citação: "Lei 2" (lei fictícia/enumeração), "MP 3" (Ministério Público)
-    if not (m.group("marca") or ano) and (len(num) < 3 or sigla_curta and tipo == "mp"):
+    if not (m["marca"] or ano) and (len(num) < 3 or sigla_curta and tipo == "mp"):
         return None
-    if tipo in ("res", "portaria", "in", "provimento", "circular", "deliberacao") and not (m.group("marca") or ano):
+    if tipo in ("res", "portaria", "in", "provimento", "circular", "deliberacao") and not (m["marca"] or ano):
         return None
+    if not ano and re.fullmatch(r"nos?", (m["marca"] or "").strip()) and not orgao and (len(num) < 3 or re.fullmatch(r"(?:19|20)\d\d", m["num"])):
+        return None             # "a lei no 5º ano": é a preposição, não o "nº"
     if not ano and num in NUMEROS_FICTICIOS:
         return None             # "a Câmara do Município Alfa editou a Lei nº 123": lei hipotética do enunciado
     if esfera:
@@ -567,11 +633,8 @@ def mencoes_de_normas(texto):
                 fraca = re.sub(r"\s*/.*", "", m.group(0)) in SIGLAS_AMBIGUAS
                 candidatas.append((m.start(), 0, -(m.end() - m.start()),
                                    Mencao(i, m.start(), m.end(), m.group(0), fraca=fraca)))
-    for m in REGEX_NORMA_NUMERADA.finditer(texto) if _TEM_NUMERO.search(texto) else ():
-        nid = _id_numerado(m)
-        if nid:
-            fim = m.end()
-            candidatas.append((m.start(), 1, -(fim - m.start()), Mencao(nid, m.start(), fim, m.group(0).strip())))
+    for nid, ini, fim, prioridade in _numeradas(texto) if _TEM_NUMERO.search(texto) else ():
+        candidatas.append((ini, prioridade, -(fim - ini), Mencao(nid, ini, fim, texto[ini:fim].strip())))
     for m in REGEX_SUMULA.finditer(texto):
         for nid in _ids_sumula(m):
             candidatas.append((m.start(), 1, -(m.end() - m.start()), Mencao(nid, m.start(), m.end(), m.group(0))))

@@ -24,6 +24,7 @@ Uso direto em SQL:
   WHERE status='ok' AND ano=2026 GROUP BY 1,2 ORDER BY n DESC LIMIT 20;
 """
 import csv
+import re
 import sqlite3
 from collections import defaultdict
 from pathlib import Path
@@ -107,6 +108,9 @@ def _garantir_etapas(con):
         con.execute("ALTER TABLE questao_artigo ADD COLUMN revisado INTEGER NOT NULL DEFAULT 0")
 
 
+_LEI_LOCAL = re.compile(r"(?:ce|lo|ri)(?::|$)|[a-z]+-(?:estadual|municipal|distrital):")
+
+
 def duvidas(con, linhas):
     """{(questão, norma, artigo): motivo} dos artigos `ok` que não passam na conferência final, a mesma para todas as etapas:
     artigo_fora_da_lei    a lei está baixada e não tem esse artigo: a lei ou o número foram lidos errado (ou o texto está incompleto)
@@ -114,6 +118,8 @@ def duvidas(con, linhas):
     resposta_desconhecida o artigo só aparece em alternativa e não se sabe qual é a certa: pode ser o da errada
     enunciado_cita_outra_lei  o artigo veio de questão parecida, mas o enunciado cita outra lei ("a Constituição do Estado de Goiás
                           dispõe…" parecida com uma da Constituição Federal)
+    constituicao_ou_lei_local  o texto parece com o de uma lei federal, mas o enunciado pergunta pela constituição do estado, lei orgânica ou lei
+                          de estado ou cidade: a resposta está nela
     lei_sem_dono          "Lei Orgânica do Município Alfa", "o regimento interno": não se sabe de qual cidade ou órgão, ou é inventada
     lei_so_na_errada      o artigo foi achado pela parecença com uma lei que só uma alternativa errada cita, e as questões
                           parecidas apontam outra. Lidas à mão (2026-12-26): com as parecidas apontando a mesma lei, 1 errado
@@ -147,6 +153,8 @@ def duvidas(con, linhas):
             saida[chave] = "resposta_desconhecida"
         elif fonte == "inferido_vizinho" and do_enunciado.get(chave[0]) and chave[1] not in do_enunciado[chave[0]]:
             saida[chave] = "enunciado_cita_outra_lei"
+        elif fonte == "inferido_rerank" and chave[1] not in do_enunciado[chave[0]] and any(map(_LEI_LOCAL.match, do_enunciado[chave[0]])):
+            saida[chave] = "constituicao_ou_lei_local"
         elif fonte == "inferido_rerank" and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
             saida[chave] = "lei_so_na_errada"
     return saida

@@ -9,14 +9,17 @@ que o resto do detector não alcança. Cada revisão sua vira exemplo novo, e o 
 cada exemplo, com as citações apagadas, é previsto pelos outros. Depois escolhe o menor limiar de similaridade com
 precisão >= 90%, limite inferior de Wilson >= 87% e pelo menos 30 casos. Faz isso em dois grupos: questões
 que citam a lei (os vizinhos ficam restritos a ela) e questões que não citam (simulado sem restrição, que é mais
-difícil). Em cada grupo há duas regras:
+difícil). A regra é uma só, `concorda`: o vizinho e o BM25 (dentro da lei do vizinho) apontam o mesmo artigo.
 
-  concorda  o vizinho e o BM25 (dentro da lei do vizinho) apontam o mesmo artigo: duas evidências independentes
-            (vocabulário da lei x questões parecidas). Medido 94,8% em 269 no piloto de 2026-11-07, já sem as quase
-            duplicatas.
-  forte     o vizinho é muito parecido (similaridade alta) mesmo sem o BM25 concordar.
+Essa medição é otimista: os exemplos são questões que citam ou transcrevem o artigo, e as novas não fazem nem uma coisa nem outra.
+Medida 0,90 a 0,97, lida à mão acertou 4 em 10. Por isso `confere` exige mais, com o que a leitura de 80 confirmações mostrou
+(2026-12-28; ARQUITETURA.md, seção 47):
+  - a parecida sozinha, sem o BM25, não confirma nada (a regra `forte`, que existia, saiu);
+  - sem lei citada, a lei provável (lei_provavel.py) tem de ser a mesma, com nota >= NOTA_LEI: das 10 erradas, 9 não passavam;
+  - se o reordenador leu a questão e pôs outro artigo em 1º, fica só a sugestão;
+  - parecença mínima de 0,25, mesmo que a medição aceite menos (GRADE).
 
-Se nenhuma regra atinge a meta, tudo fica `revisar` e o resultado é só sugestão na página de revisão. A medição fica
+Se a regra não atinge a meta, tudo fica `revisar` e o resultado é só sugestão na página de revisão. A medição fica
 na tabela `calibracao_vizinho`, e o painel a mostra.
 """
 import math
@@ -28,11 +31,12 @@ from ..paralelo import mapear
 from .alinhamento import Indice, _carregar, esconder_citacoes, palavras
 from .vetores import Postos, Vetores, maiores
 
-VERSAO = 1
+VERSAO = 2
 K = 5                       # vizinhos que votam
 MAX_DF = 0.2                # termo presente em mais de 20% dos exemplos não discrimina: fica fora da busca
 MIN_SUGERIR = 0.2           # abaixo disso nem vira sugestão
-GRADE = [round(0.2 + 0.05 * i, 2) for i in range(15)]      # 0,20 ... 0,90
+NOTA_LEI = 0.5              # nota mínima da lei provável para a parecida valer numa questão que não cita lei
+GRADE = [round(0.25 + 0.05 * i, 2) for i in range(14)]     # 0,25 ... 0,90: entre 0,20 e 0,25 a medição passava, mas lidas à mão 34, 7 estavam erradas
 META_PRECISAO, META_WILSON, MIN_CASOS = 0.90, 0.87, 30   # Wilson 0,87: margem para o limiar escolhido na mesma amostra
 
 ESQUEMA = """
@@ -43,12 +47,12 @@ CREATE TABLE IF NOT EXISTS questao_artigo_vizinho (
   votos REAL NOT NULL,                 -- soma das similaridades dos vizinhos (entre os K) com esse artigo
   vizinho_id TEXT NOT NULL,            -- a questão rotulada mais parecida
   bm25_concorda INTEGER NOT NULL,      -- o BM25 (dentro da lei) põe o mesmo artigo em 1º
-  regra TEXT,                          -- com_lei|sem_lei : concorda|forte; NULL = sugestão
+  regra TEXT,                          -- com_lei|sem_lei : concorda; NULL = sugestão
   status TEXT NOT NULL CHECK (status IN ('ok','revisar')),
   versao INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS calibracao_vizinho (
-  regra TEXT PRIMARY KEY, limiar REAL,  -- com_lei:concorda, com_lei:forte, sem_lei:concorda, sem_lei:forte;  -- NULL: não atingiu a meta, a regra não dá `ok`
+  regra TEXT PRIMARY KEY, limiar REAL,  -- com_lei:concorda, sem_lei:concorda; NULL: não atingiu a meta, a regra não dá `ok`
   casos INTEGER, acertos INTEGER, precisao REAL, wilson REAL, exemplos INTEGER, medido_em TEXT
 );
 """
@@ -176,7 +180,6 @@ def calibrar(base, indice, textos, normas_q):
         dados = {"base": base, "indice": indice, "normas_q": normas_q, "textos": {q: textos[q] for q in base.vetores}}
         casos = [c for c in mapear(_caso, dados, [(grupo, q) for q in base.vetores]) if c]
         regras[f"{grupo}:concorda"] = _escolher(casos, lambda c: c[1])
-        regras[f"{grupo}:forte"] = _escolher(casos, lambda c: True)
     return regras
 
 
@@ -186,6 +189,16 @@ def _rotulos(con):
                                   WHERE status='ok' AND fonte NOT IN ('inferido_vizinho', 'inferido_rerank')"""):
         rot[q].add((n, a))
     return rot
+
+
+def confere(rot, com_lei, provavel, do_texto):
+    """As outras etapas confirmam o artigo da parecida? `provavel`: (lei, nota, status) de lei_provavel.py; `do_texto`: o 1º do reordenador."""
+    if do_texto and do_texto != rot:
+        return False
+    if com_lei:
+        return True
+    lei, nota, status = provavel or (None, None, None)
+    return lei == rot[0] and (status == "ok" if nota is None else nota >= NOTA_LEI)
 
 
 def _prever(d, alvo):
@@ -237,18 +250,22 @@ def executar(caminho_db, log=print, indice=None):
     linhas, contagem = [], Counter()
     alvos = [q for q in candidatas if q not in com_ok and q in textos]
     base.so_prever()
+    provavel = {q: (n, nota, st) for q, n, nota, st in con.execute("SELECT questao_id, norma_id, nota, status FROM questao_norma_inferida")}
+    do_texto = {}
+    for q, n, a in con.execute("SELECT questao_id, norma_id, artigo FROM questao_artigo_inferido WHERE metodo = 'rerank' ORDER BY questao_id, rank"):
+        do_texto.setdefault(q, (n, a))
     itens = [(textos[q], normas_q.get(q, set()) & indice.normas) for q in alvos]
     for q, previsto in zip(alvos, mapear(_prever, {"base": base, "indice": indice}, itens)):
         if previsto is None:
             continue
         normas, (rot, sim, votos, viz), conc = previsto
         grupo = "com_lei" if normas else "sem_lei"
-        forte, concorda = regras[f"{grupo}:forte"]["limiar"], regras[f"{grupo}:concorda"]["limiar"]
-        regra = None
-        if forte is not None and sim >= forte:
-            regra = f"{grupo}:forte"
-        elif concorda is not None and conc and sim >= concorda:
-            regra = f"{grupo}:concorda"
+        limiar, regra = regras[f"{grupo}:concorda"]["limiar"], None
+        if limiar is not None and conc and sim >= limiar:
+            if confere(rot, bool(normas), provavel.get(q), do_texto.get(q)):
+                regra = f"{grupo}:concorda"
+            else:
+                contagem["barradas_pelas_outras_etapas"] += 1
         status = "ok" if regra else "revisar"
         linhas.append((q, rot[0], rot[1], round(sim, 3), round(votos, 3), viz, int(conc), regra, status, VERSAO))
         contagem[f"{status}{'_sem_lei_citada' if not normas else ''}"] += 1

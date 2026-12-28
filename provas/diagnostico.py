@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS rodada_foto (      -- como cada questão estava quand
   questao_id TEXT PRIMARY KEY, selo TEXT, nivel TEXT, artigos TEXT NOT NULL) WITHOUT ROWID;"""
 ARQUIVO = "diagnostico.txt"
 AVALIACAO = Path(__file__).resolve().parent.parent / "avaliacao"
-ROTULOS_JURIDICA, ROTULOS_ARTIGO = AVALIACAO / "juridica.csv", AVALIACAO / "artigos.csv"
+ROTULOS_JURIDICA = AVALIACAO / "juridica.csv"
+# o segundo não entra na régua do reordenador: foi sorteado só entre as já confirmadas, e a deixaria otimista
+ROTULOS_ARTIGO = (AVALIACAO / "artigos.csv", AVALIACAO / "artigos_confirmados.csv")
 EXEMPLOS = 4
 LUGARES = 8
 VISIVEL = "NOT EXISTS (SELECT 1 FROM questao_removida rm WHERE rm.questao_id = {q})"
@@ -385,6 +387,7 @@ DUVIDAS = {"artigo_fora_da_lei": "o artigo não existe no texto baixado da lei (
            "so_no_texto_de_apoio": "o artigo só aparece no texto que a questão manda ler",
            "resposta_desconhecida": "o artigo está numa alternativa e não se sabe qual é a certa",
            "enunciado_cita_outra_lei": "veio de questão parecida, mas o enunciado cita outra lei",
+           "constituicao_ou_lei_local": "parece com uma lei federal, mas o enunciado pergunta pela constituição do estado ou por lei local",
            "lei_sem_dono": "lei de cidade, estado ou órgão que a questão inventou ou não diz qual é",
            "lei_so_na_errada": "a lei só é citada numa alternativa errada e as questões parecidas apontam outra"}
 
@@ -536,14 +539,14 @@ def _sem_lei(con):
 
 
 def _artigos_lidos_a_mao(con):
-    """O resultado final (todos os métodos juntos) conferido com as questões lidas à mão (avaliacao/artigos.csv)."""
+    """O resultado final (todos os métodos juntos) conferido com as questões lidas à mão (avaliacao/artigos*.csv)."""
     certos = defaultdict(set)
-    try:
-        with open(ROTULOS_ARTIGO, encoding="utf-8") as f:
+    for caminho in ROTULOS_ARTIGO:
+        if not caminho.exists():
+            continue
+        with open(caminho, encoding="utf-8") as f:
             for r in csv.DictReader(f, delimiter=";"):
                 certos[r["questao_id"]] |= {(r["norma_id"], r["artigo"])} if r["artigo"] else set()
-    except OSError:
-        return
     conta, erros, aqui = defaultdict(Counter), [], 0
     for comeco, g in certos.items():
         for (q,) in con.execute("SELECT id FROM questao WHERE id >= ? AND id < ?", (comeco, comeco + "g")).fetchall():
@@ -562,6 +565,25 @@ def _artigos_lidos_a_mao(con):
                    f"    {c[True]:5} certas de {c[True] + c[False]}: {FONTES.get(fonte, fonte)}")
         for e in erros[:15]:
             yield f"             ERRO: {e}"
+
+
+def _parecidas(con):
+    """As questões parecidas confirmam pouco e já erraram muito: o que passou, o que as outras etapas barraram e casos dos dois, para ler."""
+    if not _tem(con, "questao_artigo_vizinho"):
+        return
+    lim = dict(con.execute("SELECT regra, limiar FROM calibracao_vizinho"))
+    grupos = {"confirmou": [], "barrada pelas outras etapas (outra lei provável ou outro artigo pelo texto da lei)": []}
+    for q, n, a, sim, conc, regra, com_lei, viz in con.execute(
+            "SELECT v.questao_id, v.norma_id, v.artigo, v.similaridade, v.bm25_concorda, v.regra, EXISTS (SELECT 1 FROM questao_norma c WHERE "
+            f"c.questao_id = v.questao_id), v.vizinho_id FROM questao_artigo_vizinho v WHERE {VISIVEL.format(q='v.questao_id')} ORDER BY 1"):
+        minimo = lim.get("com_lei:concorda" if com_lei else "sem_lei:concorda")
+        if regra or (conc and minimo is not None and sim >= minimo):
+            grupos["confirmou" if regra else list(grupos)[1]].append((q, n, a, sim, viz))
+    yield "  questões parecidas, o que fizeram:"
+    for nome, casos in grupos.items():
+        yield f"  {len(casos):7}  {nome}"
+        for q, n, a, sim, viz in _sortear(casos, 6):
+            yield f"             ex.: {n} art. {a} (parecença {sim}, com {viz[:12]}) | {_textos(con, [q])[0]}"
 
 
 def _precisao(con):
@@ -590,6 +612,7 @@ def _precisao(con):
     yield f"  lei só provável que o artigo confirmou: {len(por_palpite)} questões. Sorteadas, para conferir:"
     for q, n, a, nota in _sortear(por_palpite, 6):
         yield f"             ex.: {n} art. {a} (nota da lei {nota}) | {_textos(con, [q])[0]}"
+    yield from _parecidas(con)
     linhas = con.execute("""SELECT fonte_sugerida, SUM(decisao='certo'), COUNT(*) FROM questao_artigo_revisao
                             WHERE fonte_sugerida IS NOT NULL AND status_sugerido='ok' GROUP BY 1 ORDER BY 3 DESC""").fetchall()
     for fonte, certas, n in linhas:

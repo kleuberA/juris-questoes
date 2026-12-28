@@ -49,7 +49,7 @@ def _validacao(con, caminho_db, data_dir):
 
 
 GRUPOS_VIZINHO = {"com_lei": "questão cita a lei", "sem_lei": "questão não cita lei"}
-REGRAS_VIZINHO = {"concorda": "vizinho e BM25 concordam", "forte": "vizinho muito parecido"}
+REGRAS_VIZINHO = {"concorda": "vizinho e BM25 concordam"}
 
 
 def _lei_provavel(con):

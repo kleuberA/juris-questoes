@@ -35,6 +35,16 @@ class Calibracao(unittest.TestCase):
         r = vizinhos._escolher(casos[:40], lambda c: True)          # 50% de acerto: nenhuma regra dá ok
         self.assertIsNone(r["limiar"])
 
+    def test_confere_com_as_outras_etapas(self):
+        rot = ("cf:1988", "155")
+        self.assertTrue(vizinhos.confere(rot, False, ("cf:1988", 0.6, "revisar"), None))
+        self.assertTrue(vizinhos.confere(rot, False, ("cf:1988", None, "ok"), rot))
+        self.assertFalse(vizinhos.confere(rot, False, ("cf:1988", 0.3, "revisar"), None))      # lei provável fraca
+        self.assertFalse(vizinhos.confere(rot, False, ("lei:5172:1966", 0.9, "ok"), None))     # outra lei
+        self.assertFalse(vizinhos.confere(rot, False, None, None))                             # nenhuma etapa disse a lei
+        self.assertTrue(vizinhos.confere(rot, True, None, None))
+        self.assertFalse(vizinhos.confere(rot, True, None, ("cf:1988", "156")))                # o texto da lei aponta outro artigo
+
     def test_vizinho_mais_parecido_vota_e_respeita_a_lei(self):
         rng = random.Random(3)
         textos, rot = {}, {}
@@ -102,12 +112,21 @@ class NoBanco(unittest.TestCase):
         self.assertEqual(r["exemplos"], 100)
         construir(self.db)
         con = sqlite3.connect(self.db)
+        # sem outra etapa apontando a mesma lei, a parecida é só sugestão
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM questao_artigo WHERE fonte='inferido_vizinho'").fetchone()[0], 0)
+        con.executemany("INSERT OR REPLACE INTO questao_norma_inferida (questao_id, norma_id, similaridade, votos, vizinho_id, status, versao, nota) "
+                        "VALUES (?, 'dl:2848:1940', 0.9, 0.9, '', 'revisar', 1, 0.8)", [(self.ids[n],) for n in range(101, 121)])
+        con.commit()
+        con.close()
+        vizinhos.executar(self.db, log=lambda m: None)
+        construir(self.db)
+        con = sqlite3.connect(self.db)
         cal = {x[0]: x[1] for x in con.execute("SELECT regra, limiar FROM calibracao_vizinho")}
-        self.assertIsNotNone(cal["sem_lei:forte"])
+        self.assertIsNotNone(cal["sem_lei:concorda"])
         mapa = {q: (a, f, s) for q, a, f, s in con.execute(
             "SELECT questao_id, artigo, fonte, status FROM questao_artigo WHERE fonte='inferido_vizinho'")}
         novas = [n for n in range(101, 121) if self.ids[n] in mapa]
-        self.assertGreaterEqual(len(novas), 15)
+        self.assertGreaterEqual(len(novas), 12)      # só com o BM25 concordando (eram 15 com a regra "forte", que saiu)
         self.assertTrue(all(mapa[self.ids[n]] == (self.rotulo[n], "inferido_vizinho", "ok") for n in novas))
         con.close()
 
@@ -137,7 +156,7 @@ class LeiProvavel(NoBanco):
         prev = dict(con.execute("SELECT questao_id, norma_id FROM questao_norma_inferida WHERE status='ok'"))
         con.close()
         novas = [n for n in range(101, 121) if self.ids[n] in prev]
-        self.assertGreaterEqual(len(novas), 15)
+        self.assertGreaterEqual(len(novas), 12)      # só com o BM25 concordando (eram 15 com a regra "forte", que saiu)
         self.assertTrue(all(prev[self.ids[n]] == lei[self.rotulo[n]] for n in novas))
         construir(self.db)
         con = sqlite3.connect(self.db)

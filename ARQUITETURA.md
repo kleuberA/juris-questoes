@@ -761,6 +761,8 @@ A revisão mostrou "art. 1.783-A — Estatuto da Pessoa com Deficiência": o art
 
 ## 20. Aprender com as revisões: questões parecidas já rotuladas (2026-11-07)
 
+> A regra **forte** saiu e a **concorda** ficou mais exigente em 2026-12-28 (seção 47).
+
 `enrich/vizinhos.py`, comando `python -m provas aprender`. Também roda dentro de `inferir-artigos`, de `autopilot` e de quem chama `_enriquecer`. Cada questão do mapa com artigo `ok` é um exemplo rotulado: citação explícita, transcrição confiável ou confirmação sua na página de revisão. Os rótulos que vieram do próprio kNN ficam de fora, para o sistema não se reforçar sozinho. Uma questão sem artigo `ok` recebe o artigo do vizinho mais parecido. A semelhança é o cosseno TF-IDF de palavras e pares de palavras, com as citações apagadas. Votam os 5 mais parecidos, e termos presentes em mais de 20% dos exemplos ficam fora. Funciona também nas questões que **não citam lei nenhuma**, que eram ~11,8 mil das ~20 mil jurídicas e que o resto do detector não alcança.
 
 - **Calibração automática a cada execução**, deixando um de fora: cada exemplo, com as citações apagadas, é previsto pelos outros. Para cada regra, o limiar é o menor valor da grade 0,20…0,90 com precisão ≥ 90%, limite inferior de Wilson ≥ 87% (margem, porque o limiar sai da mesma amostra) e ≥ 30 casos. Sem isso a regra não dá `ok`. Há dois grupos, cada um medido como roda de verdade:
@@ -1552,3 +1554,38 @@ motivo e exemplos. Traz também acerto por faixa de certeza, as que quase foram 
 Exemplos são sorteados. "Caiu, veja O QUE MUDOU" fica para números que podem cair porque a exigência subiu.
 
 **Não feito.** Lei só citada pelo nome antigo (CPC de 1973), textos que o Planalto não tem (códigos de ética, leis estaduais e municipais).
+
+## 47. A questão parecida só confirma com outra etapa junto, e citações que o leitor perdia (2026-12-28)
+
+O diagnóstico do banco real mostrou a "questão parecida já rotulada" com 4 certas em 10 lidas à mão, e 3.450 artigos confirmados por ela, embora a
+medição própria dissesse 0,90 a 0,97. A medição é otimista: usa questões que citam ou transcrevem o artigo, e o método serve às que não fazem isso.
+
+**Questão parecida (`vizinhos.VERSAO` 2).** Foram lidas mais de 100 confirmações. Agora (`vizinhos.confere`):
+- a parecida sozinha não confirma (a regra `forte` saiu); o BM25 tem de apontar o mesmo artigo;
+- sem lei citada, a lei provável tem de ser a mesma, com nota >= 0,50: das 10 erradas desse tipo na primeira leitura, 9 não passavam;
+- se o reordenador pôs outro artigo em 1º, vira sugestão;
+- parecença mínima de 0,25: entre 0,20 e 0,25 a medição aceitava, mas 7 de 34 lidas estavam erradas.
+
+Os cortes foram escolhidos nessa mesma leitura. No banco de teste, as confirmadas por ela caíram de 101 para 45.
+
+**O que voltou por um caminho mais seguro.**
+- `lei_provavel.normas_a_tentar` procura também nas questões em dúvida se são de Direito, com nota da lei >= 0,85 e certeza do artigo >= 0,90 (lidas 51:
+  2 erros em 43 nesse corte, 1 em 8 abaixo).
+- Defeito corrigido (`alinhamento.VERSAO` 4): com a lei só provável, a questão que TRANSCREVIA o artigo era descartada, porque a transcrição escondia a
+  certeza que o reordenador deu ao mesmo artigo.
+- Saldo no banco de teste: 3.103 para 3.121 questões com artigo (103 ganharam, 85 perderam, nenhuma trocou). Das que perderam pelo reordenador, a maior
+  parte estava em cima do limite, que passou de 0,850 para 0,854.
+
+**Citações (`normas.VERSAO` 3).** O leitor não via "Lei n.o 14.133/2021" e "n.°" (o PDF troca o º), "as Leis nº 8.437/1992 e nº 9.494/1997" (lista), nem o
+número depois do nome ("Lei de Custeio da Previdência Social n.º 8.212/1991", "Lei do município de Maringá n.º 8.748/2010"). Em 28 mil questões, 143
+citações a mais e nenhuma perdida.
+
+**Conferência final.** `constituicao_ou_lei_local`: o enunciado pergunta pela constituição do estado, lei orgânica ou lei local e o texto parece com o de
+uma lei federal. Vira sugestão.
+
+**Leitura.** O título "CONHECIMENTOS SOBRE..." colado na alternativa sai. O que a limpeza não sabe cortar (comentário da banca, título, enunciado que começa
+no meio da frase) vai para revisão em vez de ficar aprovado.
+
+**Diagnóstico.** Mostra o que a questão parecida confirmou e o que as outras etapas barraram, com exemplos dos dois. `avaliacao/artigos_confirmados.csv`
+guarda os 111 rótulos lidos nesta rodada: servem para conferir o resultado e ficam fora da régua do reordenador, porque saíram só de casos já
+confirmados ou de certeza alta. Pelo mesmo motivo, o acerto medido sobre eles é otimista.
