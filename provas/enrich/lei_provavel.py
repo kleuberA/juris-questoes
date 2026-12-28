@@ -50,6 +50,12 @@ CREATE TABLE IF NOT EXISTS questao_norma_inferida (
   regra TEXT,                         -- comparacao | votos | disciplina | NULL (sugestão)
   nota REAL                           -- probabilidade dada pela regra `comparacao`
 );
+CREATE TABLE IF NOT EXISTS questao_norma_candidata (   -- as leis mais prováveis de quem não cita lei: onde o artigo é procurado
+  questao_id TEXT NOT NULL REFERENCES questao(id) ON DELETE CASCADE,
+  norma_id TEXT NOT NULL, nota REAL NOT NULL,
+  artigo TEXT, certeza REAL, cobre REAL,       -- o que a busca achou nela (alinhamento.classificar_banco)
+  PRIMARY KEY (questao_id, norma_id)
+);
 CREATE TABLE IF NOT EXISTS calibracao_lei_provavel (
   regra TEXT PRIMARY KEY, limiar REAL,  -- NULL: não atingiu a meta, nada vira `ok`
   casos INTEGER, acertos INTEGER, precisao REAL, wilson REAL, exemplos INTEGER, medido_em TEXT
@@ -249,16 +255,15 @@ def calibrar_comparacao(base, grupos, concurso):
 # (0,68, quando a grade começava em 0,50) a precisão caiu de 90% para 80% (70 lidas). Por isso o piso, a exigência de ser de Direito e de a lei ter texto.
 PISO_COMPARACAO = 0.90
 SUGERIR_COMPARACAO = 0.3        # abaixo disto nem como sugestão
-# A lei abaixo do limite não vale sozinha, mas pode ser PROCURADA: se um artigo dela passa de uma certeza maior que a exigida dos
-# outros, são duas evidências (as parecidas apontam a lei; o texto do artigo casa com a questão). ARQUITETURA.md, seção 46.
-# Lidas à mão 118 questões: com a lei >= 0,70 e o artigo >= 0,90, 1 erro em 60; com o artigo entre 0,85 e 0,90, 5 em 38; lei < 0,70, 4 em 20.
-PISO_TENTAR = 0.70              # nota da lei
-PISO_TENTAR_EM_DUVIDA = 0.85     # idem, na questão que o filtro deixou em dúvida se é de Direito: lidas 51 com artigo de certeza alta, 1 erro em 8 abaixo disto e 2 em 43 acima
-CERTEZA_TENTAR = 0.90           # certeza do artigo
-# Com a lei abaixo desses pisos, só o artigo quase certo vale. Lidas 131 questões com a lei entre 0,30 e 0,70 (seção 49): artigo >= 0,97, 2 erros em
-# 68; entre 0,95 e 0,97, 4 em 39; entre 0,90 e 0,95, 7 em 24. Com a lei abaixo de 0,30, 1 em cada 5 errava mesmo com o artigo >= 0,95.
-PISO_TENTAR_BAIXO = 0.30
-CERTEZA_TENTAR_BAIXO = 0.97
+# A lei abaixo do limite não vale sozinha, mas pode ser PROCURADA: se um artigo dela passa de uma certeza alta, são duas evidências (as parecidas
+# apontam a lei; o texto do artigo casa com a questão). ARQUITETURA.md, seções 46 e 51. Cada linha: (nota da lei, certeza do artigo, `cobre` dele),
+# todos mínimos; basta passar em uma. Medidas em 266 questões lidas à mão: 118 certas em 124 (95%). A primeira escolha, feita em 152, dava 96% nelas
+# e 87% nas 60 lidas depois: por isso qualquer mudança aqui pede uma leitura nova.
+ACEITA = ((0.70, 0.88, 0.25), (0.30, 0.92, 0.45), (0.10, 0.95, 0.30), (0.0, 0.97, 0.45))
+# a questão que o filtro deixou em dúvida se é de Direito: lidas 51 com artigo de certeza alta, 1 erro em 8 com a nota abaixo de 0,85 e 2 em 43 acima
+ACEITA_EM_DUVIDA = ((0.85, 0.90, 0.25), (0.0, 0.97, 0.45))
+TENTAR_LEIS = 3                  # em quantas leis prováveis o artigo é procurado
+PESO_DO_ARTIGO = 0.5             # ao escolher entre elas, quanto conta a certeza do artigo perto da nota da lei
 GRADE_COMPARACAO = [round(PISO_COMPARACAO + 0.02 * i, 2) for i in range(5)]     # 0,90 ... 0,98
 
 
@@ -306,7 +311,7 @@ def executar(caminho_db, log=print):
                                             WHERE papel IN ('enunciado', 'apoio', 'correta')""")}
     candidatas = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel != 'nao'")} - com_lei
     de_direito = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel = 'sim'")}
-    linhas, contagem = [], Counter()
+    linhas, tentar, contagem = [], [], Counter()
     from .reranker import prob
     alvos = [q for q in candidatas if q in textos]
     prontas = {}
@@ -316,8 +321,9 @@ def executar(caminho_db, log=print):
     for q in alvos:
         if modelo is not None:
             # uma regra só: a medição do modelo já cobre os casos que as outras duas pegariam
-            escolhida = max(((prob(x, modelo), lei, x, viz) for lei, x, viz in
-                             prontas[q]), key=lambda e: e[:2], default=None)
+            notas = sorted(((prob(x, modelo), lei, x, viz) for lei, x, viz in prontas[q]), key=lambda e: e[:2], reverse=True)
+            tentar += [(q, lei, round(nota, 3)) for nota, lei, *_ in [e for e in notas if e[1] in leis.leis][:TENTAR_LEIS]]
+            escolhida = notas[0] if notas else None
             if escolhida is None or escolhida[0] < SUGERIR_COMPARACAO:
                 continue
             nota, norma, x, (sim, viz) = escolhida
@@ -342,6 +348,8 @@ def executar(caminho_db, log=print):
     with con:
         con.execute("DELETE FROM questao_norma_inferida")
         con.executemany("INSERT INTO questao_norma_inferida VALUES (?,?,?,?,?,?,?,?,?)", linhas)
+        con.execute("DELETE FROM questao_norma_candidata")
+        con.executemany("INSERT INTO questao_norma_candidata (questao_id, norma_id, nota) VALUES (?,?,?)", tentar)
     con.close()
     return {"exemplos": base.n, **dict(contagem)}
 
@@ -356,13 +364,30 @@ def normas_inferidas(con):
 
 
 def normas_a_tentar(con):
-    """{questão: ({norma}, certeza exigida do artigo)} cuja lei provável não chegou ao limite: só vale se um artigo dela for confirmado. Quanto
-    mais fraca a lei, mais certo tem de ser o artigo."""
+    """{questão: ({norma: nota da lei}, exigências)} de quem não tem lei certa: as leis mais prováveis, em que o artigo é procurado. Só vale se um
+    artigo for confirmado, e quanto mais fraca a lei, mais certo ele tem de ser (`ACEITA`)."""
+    saida = {}
     try:
-        return {q: ({n}, CERTEZA_TENTAR if nota >= piso else CERTEZA_TENTAR_BAIXO) for q, n, nota, piso in con.execute(
-            """SELECT i.questao_id, i.norma_id, i.nota, CASE j.nivel WHEN 'sim' THEN ? ELSE ? END
-               FROM questao_norma_inferida i JOIN questao_juridica j ON j.questao_id = i.questao_id
-               WHERE i.status = 'revisar' AND i.nota >= ? AND j.nivel IN ('sim', 'revisar')""",
-            (PISO_TENTAR, PISO_TENTAR_EM_DUVIDA, PISO_TENTAR_BAIXO))}
+        for q, n, nota, nivel in con.execute(
+                """SELECT c.questao_id, c.norma_id, c.nota, j.nivel FROM questao_norma_candidata c JOIN questao_juridica j ON j.questao_id = c.questao_id
+                   WHERE j.nivel IN ('sim', 'revisar') AND NOT EXISTS (SELECT 1 FROM questao_norma_inferida i
+                   WHERE i.questao_id = c.questao_id AND i.status = 'ok') ORDER BY 1, 2"""):
+            saida.setdefault(q, ({}, ACEITA if nivel == "sim" else ACEITA_EM_DUVIDA))[0][n] = nota
     except sqlite3.OperationalError:        # banco de antes desta etapa
         return {}
+    return saida
+
+
+def aceita(exigencias, nota, certeza, cobre):
+    return any(nota >= n and certeza >= c and cobre >= k for n, c, k in exigencias)
+
+
+def _chance(p):
+    p = min(max(p, 0.001), 0.999)
+    return math.log(p / (1 - p))
+
+
+def lei_do_artigo(tentativas):
+    """Entre [(nota da lei, certeza do 1º artigo dela, ...)], a melhor: a lei que as questões parecidas apontam E que tem um artigo que casa. Medido
+    em 1.500 questões com a citação apagada: a lei certa sai em 88,9% delas; só pela nota da lei, em 87,1%."""
+    return max(tentativas, key=lambda t: _chance(t[0]) + PESO_DO_ARTIGO * _chance(t[1]), default=None)

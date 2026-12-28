@@ -23,6 +23,9 @@ Duas técnicas de recuperação de artigos de lei (a mesma tarefa da competiçã
      rubrica                   o nome do artigo ("Roubo", "Da prescrição") aparece na questão
      trecho, trecho_1o         nota do inciso ou parágrafo mais parecido (alinhamento.Indice.melhor_trecho): num artigo
                                de 78 incisos, como o 5º da CF, a nota do artigo inteiro se dilui
+     cobre                     quanto da pergunta e da resposta certa está num dispositivo só do artigo
+     cobre_contraste           idem, só com as palavras da resposta certa que nenhuma alternativa errada tem: é nelas que o
+                               artigo cobrado se separa do vizinho que fala do mesmo assunto
 3. Confiança no 1º colocado (`CONFIANCA`)
    A probabilidade de cada candidato é calculada sozinha: 0,8 com o 2º em 0,1 e 0,8 com o 2º em 0,75 dão a mesma nota,
    mas o segundo caso é quase um empate. Uma segunda regressão junta a probabilidade do 1º, a folga sobre o 2º, a parte
@@ -61,10 +64,11 @@ CANDIDATOS = 20
 SEMENTES = (7, 11, 13)       # divisões da validação cruzada
 K1, B = 1.2, 0.75
 SINAIS = ("bm25", "bm25_1o", "bm25_pos", "exp", "exp_1o", "prior", "lit_enun", "lit_corr", "alternativas",
-          "knn", "knn_1o", "rubrica", "trecho", "trecho_1o")
+          "knn", "knn_1o", "rubrica", "trecho", "trecho_1o", "cobre", "cobre_contraste")
 CONFIANCA = ("p", "folga", "parte", "leis", "literal", "citada")
 META, WILSON_MIN, MINIMO = 0.95, 0.90, 30       # era 0,90 e 0,87 antes da confiança pela disputa
 NA_BEIRA, META_NA_BEIRA = 40, 0.90   # os 40 casos logo acima do limiar também têm de acertar 90%: a média de 95% escondia uma faixa de 85%
+PESO_A_MAO = 3.0             # no treino, uma questão lida à mão (o uso real) vale três das que citam o artigo
 MINIMO_A_MAO = 100           # com menos lidas à mão que isto no banco, quem decide o limiar são as que citam o artigo
 ROTULOS = Path(__file__).resolve().parents[2] / "avaliacao" / "artigos.csv"
 FONTES_EXCLUIDAS = ("inferido_vizinho", "inferido_rerank")    # rótulos que vêm de inferência por questões
@@ -217,6 +221,9 @@ class Contexto:
                         votos[lab] += sim
         knn_1o = min(votos, key=lambda l: (-votos[l], l)) if votos else None
         qpal = set(palavras(texto))
+        da_certa = palavras(corr)
+        das_erradas = {w for t in alts if t.strip() != self.quest[q][1].strip() for w in palavras(t)}
+        cobre, contraste = ind.cobertura([palavras(pergunta(enun)) + da_certa, [w for w in da_certa if w not in das_erradas]], normas)
         saida = []
         for lab in cand:
             vezes = ind.prior.get(lab, 0) - (lab in excluir)
@@ -228,6 +235,7 @@ class Contexto:
                  "alternativas": nas_alts[lab] / max(len(alts), 1), "knn": votos.get(lab, 0.0),
                  "knn_1o": float(lab == knn_1o),
                  "trecho": trecho.get(lab, 0) / topo_trecho, "trecho_1o": float(lab == trecho_1o),
+                 "cobre": cobre.get(lab, 0.0), "cobre_contraste": contraste.get(lab, 0.0),
                  "rubrica": float(bool(rub) and bool(set(palavras(rub)) & qpal and set(palavras(rub)) <= qpal))}
             saida.append((lab, x))
         return saida
@@ -243,10 +251,10 @@ def _termos(texto):
     return ws + [a + "_" + b for a, b in zip(ws, ws[1:])]
 
 
-def ajustar(linhas, l2=1.0, iteracoes=25, nomes=None):
+def ajustar(linhas, l2=1.0, iteracoes=25, nomes=None, vale=None):
     """[(sinais, 0/1)] -> {'vies', 'pesos'}: regressão logística."""
     nomes = list(nomes or SINAIS)
-    w = ajustar_logistica(linhas, nomes, l2, iteracoes)
+    w = ajustar_logistica(linhas, nomes, l2, iteracoes, vale)
     return {"vies": w[0], "pesos": dict(zip(nomes, w[1:]))}
 
 
@@ -374,6 +382,9 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
                          for _, c, g, *_ in das_citadas) / n, 3)
     m = {"questoes": len(das_citadas), "fora_da_medicao": len(todas) - len(citadas), "lidas_a_mao": len(dados) - len(das_citadas),
          **{f"bm25_top{k}": topk(k) for k in (1, 3, 10)}}
+    def treinar(ds):
+        return ajustar([(x, int(l in d[2])) for d in ds for l, x in d[1]], vale=[1.0 if d[4] else PESO_A_MAO for d in ds for _ in d[1]])
+
     # validação cruzada repetida com 3 divisões; a certeza de cada questão é a média das 3 (uma divisão só oscila perto do limiar)
     top, certezas, disputas, errou = {1: 0, 3: 0, 10: 0}, defaultdict(list), [], []
     certo_no_topo = {}
@@ -383,7 +394,7 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
         tops = []               # (dobra, questão, sinais da disputa, acertou)
         for d in range(dobras):
             teste = set(ordem[d::dobras])
-            modelo_d = ajustar([(x, int(l in dado[2])) for i, dado in enumerate(dados) if i not in teste for l, x in dado[1]])
+            modelo_d = treinar([dado for i, dado in enumerate(dados) if i not in teste])
             for i in sorted(teste):
                 q, cands, g, n_leis, citada = dados[i]
                 lista = _ordenar(cands, modelo_d)
@@ -408,7 +419,7 @@ def avaliar(caminho_db, log=print, dobras=5, gravar=True, indice=None):
     escolha = limiar(grupos[regua])
     m["ok"], m["regua"] = escolha, regua
     m["faixas"] = {nome: _faixas(g) for nome, g in grupos.items()}
-    final = ajustar([(x, int(l in d[2])) for d in dados for l, x in d[1]])
+    final = treinar(dados)
     segunda = ajustar(disputas, nomes=CONFIANCA)
     final = {"confianca": segunda, "erros": _erros([e[:4] for e in errou if e[4]], citadas), "vies": round(final["vies"], 4),
              "pesos": {k: round(v, 4) for k, v in final["pesos"].items()},

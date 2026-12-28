@@ -538,6 +538,21 @@ def _sem_lei(con):
                       {d: _textos(con, [q for q in v if q not in prov], 2) for d, v in por.items() if len(v) > 5}, 10)
 
 
+def _quase_confirmadas(con):
+    """Lei provável com artigo de certeza alta que não passou na exigência: é daqui que saem as próximas confirmações, ou a prova de que não devem sair."""
+    if not _tem(con, "questao_norma_candidata"):
+        return
+    quase = con.execute("""SELECT c.questao_id, c.norma_id, c.artigo, c.nota, MAX(c.certeza), c.cobre FROM questao_norma_candidata c
+        JOIN questao_juridica j ON j.questao_id = c.questao_id AND j.nivel = 'sim'
+        WHERE c.certeza >= 0.88 AND NOT EXISTS (SELECT 1 FROM questao_artigo a WHERE a.questao_id = c.questao_id AND a.status = 'ok')
+        GROUP BY c.questao_id ORDER BY c.questao_id""").fetchall()
+    faixas = Counter("0,70 ou mais" if n >= 0.7 else "0,30 a 0,70" if n >= 0.3 else "0,10 a 0,30" if n >= 0.1 else "abaixo de 0,10" for _, _, _, n, _, _ in quase)
+    yield (f"  lei só provável, artigo com certeza de 0,88 ou mais, e mesmo assim não confirmou: {len(quase)} questões; pela nota da lei: "
+           + ", ".join(f"{k}: {v}" for k, v in faixas.most_common()) + ". Sorteadas:")
+    for q, n, a, nota, certeza, cobre in _sortear(quase, 8):
+        yield f"             ex.: {n} art. {a} (nota da lei {nota}, certeza do artigo {certeza}, cobre {cobre}) | {_textos(con, [q])[0]}"
+
+
 def _artigos_lidos_a_mao(con):
     """O resultado final (todos os métodos juntos) conferido com as questões lidas à mão (avaliacao/artigos*.csv)."""
     certos = defaultdict(set)
@@ -612,6 +627,7 @@ def _precisao(con):
     yield f"  lei só provável que o artigo confirmou: {len(por_palpite)} questões. Sorteadas, para conferir:"
     for q, n, a, nota in _sortear(por_palpite, 6):
         yield f"             ex.: {n} art. {a} (nota da lei {nota}) | {_textos(con, [q])[0]}"
+    yield from _quase_confirmadas(con)
     yield from _parecidas(con)
     linhas = con.execute("""SELECT fonte_sugerida, SUM(decisao='certo'), COUNT(*) FROM questao_artigo_revisao
                             WHERE fonte_sugerida IS NOT NULL AND status_sugerido='ok' GROUP BY 1 ORDER BY 3 DESC""").fetchall()

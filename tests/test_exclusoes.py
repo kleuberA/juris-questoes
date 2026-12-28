@@ -65,6 +65,17 @@ class TestExclusaoDeDisciplina(unittest.TestCase):
         self.con.execute("DELETE FROM questao_removida")          # simula questões que chegaram depois
         self.assertEqual(exclusoes.aplicar(self.con), {"Medicina": 2})
 
+    def test_reaplicar_so_grava_o_que_mudou(self):
+        """A que já saiu fica como está, com a data em que saiu; a que passou a ser de lei volta."""
+        exclusoes.excluir(self.con, "Medicina")
+        self.con.execute("UPDATE questao_removida SET removida_em = '2026-01-01'")
+        self.con.execute("UPDATE questao_juridica SET questao_id = ?", (self.ids["fisiologia renal"],))
+        self.assertEqual(exclusoes.aplicar(self.con), {"Medicina": 2})
+        datas = dict(self.con.execute("SELECT questao_id, removida_em FROM questao_removida"))
+        self.assertEqual(set(datas), {self.ids["anatomia do joelho"], self.ids["lei do SUS"]})
+        self.assertEqual(datas[self.ids["anatomia do joelho"]], "2026-01-01")
+        self.assertNotEqual(datas[self.ids["lei do SUS"]], "2026-01-01")
+
     def test_restaurar_nao_mexe_na_remocao_manual(self):
         self.con.execute("INSERT INTO questao_removida (questao_id, motivo) VALUES (?, 'duplicada')",
                          (self.ids["anatomia do joelho"],))

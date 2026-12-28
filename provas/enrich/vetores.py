@@ -39,6 +39,15 @@ class Postos:
             return None
         return np.bincount(np.concatenate(ids), weights=np.concatenate(pesos), minlength=self.n)
 
+    def presenca(self, ws):
+        """Tabela palavra x documento: a palavra está nele?"""
+        tem = np.zeros((len(ws), self.n), dtype=bool)
+        for j, w in enumerate(ws):
+            k = self.onde.get(w)
+            if k is not None:
+                tem[j, self.ids[self.ini[k]:self.ini[k + 1]]] = True
+        return tem
+
 
 class Trechos:
     """Em que trechos (dispositivos de uma lei) aparece cada trinca de palavras: dois blocos de números, em vez de um
@@ -146,16 +155,17 @@ def maiores(notas, n, chave=int):
     return heapq.nsmallest(n, ((int(i), float(notas[i])) for i in idx), key=lambda kv: (-kv[1], chave(kv[0])))
 
 
-def ajustar_logistica(linhas, nomes, l2=1.0, iteracoes=25):
-    """[(sinais, 0/1)] -> [viés, pesos...]: regressão logística por Newton, com regularização L2 (menos no viés)."""
+def ajustar_logistica(linhas, nomes, l2=1.0, iteracoes=25, vale=None):
+    """[(sinais, 0/1)] -> [viés, pesos...]: regressão logística por Newton, com regularização L2 (menos no viés). `vale`: quanto conta cada linha."""
     d = len(nomes) + 1
     x = np.array([[1.0] + [s[k] for k in nomes] for s, _ in linhas], dtype=np.float64).reshape(-1, d)
     y = np.array([t for _, t in linhas], dtype=np.float64)
+    vale = np.ones(len(y)) if vale is None else np.array(vale, dtype=np.float64)
     w, freio = np.zeros(d), np.array([0.0] + [l2] * (d - 1))
     for _ in range(iteracoes):
         p = 1 / (1 + np.exp(-np.clip(x @ w, -35, 35)))
-        g = x.T @ (p - y) + freio * w
-        h = (x * (p * (1 - p))[:, None]).T @ x + np.diag(freio)
+        g = x.T @ (vale * (p - y)) + freio * w
+        h = (x * (vale * p * (1 - p))[:, None]).T @ x + np.diag(freio)
         if h[0, 0] < 1e-12:             # sem exemplos: nada a ajustar
             break
         passo = np.linalg.solve(h, g)
