@@ -23,6 +23,7 @@ class Postos:
                 ids.append(i)
                 pesos.append(x)
             self.ini.append(len(ids))
+        self.ini = np.array(self.ini, dtype=np.int64)
         self.ids = np.array(ids, dtype=np.int32)
         self.pesos = np.array(pesos, dtype=np.float64)
 

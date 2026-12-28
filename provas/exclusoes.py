@@ -119,7 +119,8 @@ def listar(con):
 def aplicar_banco(caminho_db):
     """Para o pipeline: reaplica as exclusões depois de classificar as disciplinas das questões novas."""
     con = sqlite3.connect(str(caminho_db))
-    con.execute("PRAGMA cache_size = -262144")      # 256 MB (ver limpeza.aplicar_banco)
+    from .paralelo import cache_do_banco
+    con.execute(f"PRAGMA cache_size = {cache_do_banco()}")
     try:
         return aplicar(con)
     finally:

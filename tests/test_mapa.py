@@ -7,7 +7,7 @@ from pathlib import Path
 from provas.core.db import Banco
 from provas.core.models import Caderno, Concurso, GabaritoItem, QuestaoLida
 from provas.enrich import alinhamento, normas
-from provas.enrich.mapa import construir, ranking
+from provas.enrich.mapa import construir, desfazer_pela_metade, ou_tudo_ou_nada, ranking
 
 
 def q(n, texto):
@@ -52,6 +52,42 @@ class TestMapa(unittest.TestCase):
         self.assertEqual([(r["artigo"], r["questoes"], r["concursos"]) for r in so_ok], [("155", 1, 2)])
         todos = ranking(self.caminho, incluir_revisar=True)
         self.assertEqual({r["artigo"] for r in todos}, {"155", "121"})
+
+    def _artigos(self):
+        con = sqlite3.connect(self.caminho)
+        try:
+            sobra = con.execute("SELECT name FROM sqlite_master WHERE name LIKE 'antes_%'").fetchall()
+            return sobra, [con.execute(f"SELECT * FROM {t} ORDER BY 1, 2, 3").fetchall() for t in ("questao_artigo", "questao_artigo_inferido")]
+        finally:
+            con.close()
+
+    def _apagar(self):
+        con = sqlite3.connect(self.caminho)
+        with con:
+            con.execute("DELETE FROM questao_artigo")
+            con.execute("DELETE FROM questao_artigo_inferido")
+        con.close()
+
+    def test_etapa_que_para_no_meio_nao_perde_artigo(self):
+        construir(self.caminho)
+        antes = self._artigos()
+        with self.assertRaises(MemoryError), ou_tudo_ou_nada(self.caminho):
+            self._apagar()
+            raise MemoryError
+        self.assertEqual(self._artigos(), antes)
+        etapa = ou_tudo_ou_nada(self.caminho)       # o computador desligou: ninguém desfez
+        etapa.__enter__()
+        self._apagar()
+        self.assertTrue(desfazer_pela_metade(self.caminho))
+        self.assertEqual(self._artigos(), antes)
+        self.assertFalse(desfazer_pela_metade(self.caminho))
+        etapa.__exit__(None, None, None)
+
+    def test_etapa_que_termina_fica_com_o_resultado_novo(self):
+        construir(self.caminho)
+        with ou_tudo_ou_nada(self.caminho):
+            self._apagar()
+        self.assertEqual(self._artigos(), ([], [[], []]))
 
     def test_filtros_de_ano_e_cargo_oficial(self):
         construir(self.caminho)

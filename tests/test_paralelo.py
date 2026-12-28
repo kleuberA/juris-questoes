@@ -3,14 +3,22 @@ import contextlib
 import io
 import multiprocessing
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
+
+import numpy as np
 
 from provas import paralelo
 
 
 def somar(d, x):
     return d["mais"] + x
+
+
+def cortar(d, x):
+    return float(d["grande"][x] + d["pequeno"][x % 3]) + len(d["nome"])
 
 
 def morrer(d, x):
@@ -29,6 +37,18 @@ def sem_memoria(d, x):
 class TestMapear(unittest.TestCase):
     def test_mesma_ordem_e_mesmo_resultado(self):
         self.assertEqual(paralelo.mapear(somar, {"mais": 1}, range(50), minimo=1, processos=2), list(range(1, 51)))
+
+    def test_blocos_de_numeros_vao_por_um_arquivo_so(self):
+        dados = {"grande": np.arange(50_000, dtype=np.float64), "pequeno": np.arange(3), "nome": "x"}
+        self.assertEqual(paralelo.mapear(cortar, dados, range(400), minimo=1, processos=2), [cortar(dados, x) for x in range(400)])
+        with tempfile.TemporaryDirectory() as pasta:
+            proprios = paralelo._guardar(dados, Path(pasta) / "d")
+            self.assertLess(proprios, 2000)             # o que cada processo guarda para si não inclui o bloco grande
+            lido = paralelo._ler(Path(pasta) / "d")
+            self.assertTrue((lido["grande"] == dados["grande"]).all() and lido["nome"] == "x")
+            with self.assertRaises(ValueError):
+                lido["grande"][0] = 1                   # é de todos: ninguém altera
+            del lido
 
     def test_processo_que_cai_nao_derruba_a_rodada(self):
         for f in (morrer, sem_memoria):

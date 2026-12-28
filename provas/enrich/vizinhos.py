@@ -16,7 +16,8 @@ Medida 0,90 a 0,97, lida à mão acertou 4 em 10. Por isso `confere` exige mais,
 (2026-12-28; ARQUITETURA.md, seção 47):
   - a parecida sozinha, sem o BM25, não confirma nada (a regra `forte`, que existia, saiu);
   - sem lei citada, a lei provável (lei_provavel.py) tem de ser a mesma, com nota >= NOTA_LEI: das 10 erradas, 9 não passavam;
-  - se o reordenador leu a questão e pôs outro artigo em 1º, fica só a sugestão;
+  - se o reordenador leu a questão, ele tem de pôr o mesmo artigo em 1º, com certeza >= CERTEZA_DO_TEXTO. Vale também o que ele achou ao
+    procurar na lei só provável (`questao_norma_candidata`), que antes esta etapa não olhava;
   - parecença mínima de 0,25, mesmo que a medição aceite menos (GRADE).
 
 Se a regra não atinge a meta, tudo fica `revisar` e o resultado é só sugestão na página de revisão. A medição fica
@@ -28,13 +29,14 @@ from collections import Counter, defaultdict
 from datetime import date
 
 from ..paralelo import mapear
-from .alinhamento import Indice, _carregar, esconder_citacoes, palavras
+from .alinhamento import Indice, _carregar, esconder_citacoes, leis_citadas, palavras
 from .vetores import Postos, Vetores, maiores
 
-VERSAO = 2
+VERSAO = 3
 K = 5                       # vizinhos que votam
 MAX_DF = 0.2                # termo presente em mais de 20% dos exemplos não discrimina: fica fora da busca
 MIN_SUGERIR = 0.2           # abaixo disso nem vira sugestão
+CERTEZA_DO_TEXTO = 0.6      # lidas à mão, abaixo disso a parecida acertou 3 de 5; acima, 14 de 14 (2026-12-28)
 NOTA_LEI = 0.5              # nota mínima da lei provável para a parecida valer numa questão que não cita lei
 GRADE = [round(0.25 + 0.05 * i, 2) for i in range(14)]     # 0,25 ... 0,90: entre 0,20 e 0,25 a medição passava, mas lidas à mão 34, 7 estavam erradas
 META_PRECISAO, META_WILSON, MIN_CASOS = 0.90, 0.87, 30   # Wilson 0,87: margem para o limiar escolhido na mesma amostra
@@ -192,8 +194,9 @@ def _rotulos(con):
 
 
 def confere(rot, com_lei, provavel, do_texto):
-    """As outras etapas confirmam o artigo da parecida? `provavel`: (lei, nota, status) de lei_provavel.py; `do_texto`: o 1º do reordenador."""
-    if do_texto and do_texto != rot:
+    """As outras etapas confirmam o artigo da parecida? `provavel`: (lei, nota, status) de lei_provavel.py; `do_texto`: (artigo, certeza) do 1º do
+    reordenador na lei dela."""
+    if do_texto and (do_texto[0] != rot or do_texto[1] < CERTEZA_DO_TEXTO):
         return False
     if com_lei:
         return True
@@ -225,8 +228,9 @@ def executar(caminho_db, log=print, indice=None):
         con.commit()
         con.close()
         return {"exemplos": len(rotulos), "sem_base": 1}
-    quest, normas_q = _carregar(con)
-    textos = {q: f"{e} {c}" for q, (e, c) in quest.items()}
+    normas_q = leis_citadas(con)
+    candidatas = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel != 'nao'")} | set(normas_q)
+    textos = {q: f"{e} {c}" for q, (e, c) in _carregar(con, so={*candidatas, *rotulos})[0].items()}
     base = Base(textos, rotulos)
     indice = Indice.usar(con, indice)
     regras = calibrar(base, indice, textos, normas_q)
@@ -237,8 +241,6 @@ def executar(caminho_db, log=print, indice=None):
                      for r, m in regras.items()])
     for r, m in regras.items():
         log(f"  regra {r:17} limiar {m['limiar']}  precisão {m['precisao']} em {m['casos']} (Wilson {m['wilson']})")
-    candidatas = {r[0] for r in con.execute("SELECT questao_id FROM questao_juridica WHERE nivel != 'nao'")} \
-        | set(normas_q)
     # quem já tem artigo `ok` de outra fonte ou cita o artigo (o mapa usa a citação, mesmo `revisar`) fica de fora
     com_ok = {r[0] for r in con.execute(
         "SELECT questao_id FROM questao_artigo WHERE status='ok' AND fonte != 'inferido_vizinho'")}
@@ -252,8 +254,10 @@ def executar(caminho_db, log=print, indice=None):
     base.so_prever()
     provavel = {q: (n, nota, st) for q, n, nota, st in con.execute("SELECT questao_id, norma_id, nota, status FROM questao_norma_inferida")}
     do_texto = {}
-    for q, n, a in con.execute("SELECT questao_id, norma_id, artigo FROM questao_artigo_inferido WHERE metodo = 'rerank' ORDER BY questao_id, rank"):
-        do_texto.setdefault(q, (n, a))
+    for q, n, a, c in con.execute("SELECT questao_id, norma_id, artigo, certeza FROM questao_artigo_inferido WHERE metodo = 'rerank' ORDER BY questao_id, rank"):
+        do_texto.setdefault(q, ((n, a), c or 0.0))
+    tentados = {(q, n): ((n, a), c) for q, n, a, c in con.execute(
+        "SELECT questao_id, norma_id, artigo, certeza FROM questao_norma_candidata WHERE certeza IS NOT NULL")}
     itens = [(textos[q], normas_q.get(q, set()) & indice.normas) for q in alvos]
     for q, previsto in zip(alvos, mapear(_prever, {"base": base, "indice": indice}, itens)):
         if previsto is None:
@@ -262,7 +266,7 @@ def executar(caminho_db, log=print, indice=None):
         grupo = "com_lei" if normas else "sem_lei"
         limiar, regra = regras[f"{grupo}:concorda"]["limiar"], None
         if limiar is not None and conc and sim >= limiar:
-            if confere(rot, bool(normas), provavel.get(q), do_texto.get(q)):
+            if confere(rot, bool(normas), provavel.get(q), do_texto.get(q) or tentados.get((q, rot[0]))):
                 regra = f"{grupo}:concorda"
             else:
                 contagem["barradas_pelas_outras_etapas"] += 1

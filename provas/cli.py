@@ -72,6 +72,8 @@ class _Partes:
         self.tempos, self.desde = [], time.monotonic()
 
     def __call__(self, nome):
+        from .paralelo import anotar_uso
+        anotar_uso(nome)
         agora = time.monotonic()
         self.tempos.append((nome, agora - self.desde))
         self.desde = agora
@@ -83,6 +85,12 @@ class _Partes:
 def _inferir_e_aprender(caminho_db, inferir=True):
     """Lei provável, artigo pelo texto da lei (transcrição e BM25), mapa, artigo pelas questões parecidas já rotuladas
     (aprende com as revisões; precisa do mapa pronto) e o mapa de novo com elas."""
+    from .enrich.mapa import ou_tudo_ou_nada
+    with ou_tudo_ou_nada(caminho_db):
+        return _refazer_artigos(caminho_db, inferir)
+
+
+def _refazer_artigos(caminho_db, inferir):
     from .enrich import desatualizada, interpretacao, lei_provavel, vizinhos
     from .enrich.alinhamento import classificar_banco as inferir_artigos
     from .enrich.mapa import construir as construir_mapa
@@ -120,6 +128,8 @@ def _inferir_e_aprender(caminho_db, inferir=True):
     _filtrar_areas(caminho_db)
     partes("limpeza e áreas")
     print("tempo de cada parte:", partes)
+    from .paralelo import frase_do_uso
+    print("processos auxiliares que couberam na memória:", frase_do_uso() or "nenhuma parte precisou")
     return partes.tempos
 
 

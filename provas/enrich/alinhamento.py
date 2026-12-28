@@ -125,6 +125,9 @@ class Sugestao:
         return "ok" if forte or (self.confirmada and self.trincas >= TRINCAS_CONFIRMADA) else "revisar"
 
 
+TRECHO = 200
+
+
 class Indice:
     """Texto das normas em memória: trincas por dispositivo (literal) e BM25 por artigo."""
 
@@ -171,6 +174,8 @@ class Indice:
                     postos[w].append((i, idf[w] * f * (k1 + 1) / (f + k1 * (1 - b + b * tam[i] / media))))
             self.bm25[nid] = (nomes, Postos(postos, n))
         self.passagens = {nid: self._passagens(nid) for nid in self.unidades}
+        if not normas:              # com todas as leis, daqui em diante só o começo do texto serve (o trecho mostrado na sugestão)
+            self.unidades = defaultdict(list, {nid: [(a, n, t[:TRECHO]) for a, n, t in us] for nid, us in self.unidades.items()})
 
     def _passagens(self, nid, k1=1.2, b=0.75):
         """BM25 de cada dispositivo (caput, inciso, parágrafo) da lei, não do artigo inteiro: num artigo enorme (CF, arts. 5º e 37)
@@ -248,7 +253,7 @@ class Indice:
                 art, tam, txt = self.unidades[nid][k]
                 score = h / min(len(qsh), tam)
                 if (score, h) > chave:
-                    melhor = Sugestao(nid, art, f"literal_{fonte}", round(score, 3), txt[:200], h)
+                    melhor = Sugestao(nid, art, f"literal_{fonte}", round(score, 3), txt[:TRECHO], h)
                     chave = (score, h)
         return melhor
 
@@ -428,18 +433,24 @@ USAR_POLARIDADE = False       # medido 2026-11-12: 1º lugar 52,6% -> 52,5% (só
                               # incorreta: sem ganho medido, fica desligado até haver mais exemplos)
 
 
-def _carregar(con, polaridade=None):
+def _carregar(con, polaridade=None, so=None):
+    """({questão: (enunciado, resposta certa)}, {questão: leis citadas}). `so`: só o texto destas: o do banco inteiro passa de 1 GB."""
     alts = defaultdict(dict)
     for q, o, t in con.execute("SELECT questao_id, ordem, texto FROM alternativa"):
-        alts[q][o] = t
+        if so is None or q in so:
+            alts[q][o] = t
     quest = {r[0]: (r[1], texto_verdadeiro(r[1], alts[r[0]], r[2], polaridade))
-             for r in con.execute("SELECT id, enunciado, alt_correta_ordem FROM questao")}
+             for r in con.execute("SELECT id, enunciado, alt_correta_ordem FROM questao") if so is None or r[0] in so}
+    return quest, leis_citadas(con)
+
+
+def leis_citadas(con):
     normas_q = defaultdict(set)
     for q, n in con.execute("SELECT questao_id, norma_id FROM questao_norma"):
         normas_q[q].add(n)
         if n.startswith("ec:"):         # a emenda existe para mudar a Constituição: o artigo cobrado quase sempre é dela
             normas_q[q].add("cf:1988")
-    return quest, normas_q
+    return normas_q
 
 
 def _sugerir(d, alvo):
@@ -468,7 +479,7 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
         con.close()
         return {"sem_texto_de_lei": 1}
     indice = Indice.usar(con, indice)
-    quest, normas_q = _carregar(con)
+    normas_q = leis_citadas(con)
     from .lei_provavel import normas_a_tentar, normas_inferidas
     for q, ns in normas_inferidas(con).items():      # quem não cita lei: procura na lei provável (medida)
         normas_q.setdefault(q, set()).update(ns)
@@ -479,16 +490,18 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
             normas_q[q] = normas_q[q] - ns
     from . import reranker
     modelo_rr = None if so_texto else reranker.modelo(con)
-    ctx = reranker.Contexto(con, indice) if modelo_rr else None
     con.execute("DELETE FROM questao_artigo_inferido")
     contagem = Counter()
     com_texto = indice.normas
     tentar = {q: ns for q, ns in normas_a_tentar(con).items() if q not in normas_q} if modelo_rr else {}
-    itens = []
-    for q in quest:
+    procurar = {}
+    for (q,) in con.execute("SELECT id FROM questao"):
         leis = tentar[q][0].keys() if q in tentar else normas_q.get(q, set())
         if q not in com_artigo and (normas := leis & com_texto):
-            itens.append((q, normas, quest[q], ctx.alts.get(q, []) if ctx is not None else None, tentar.get(q)))
+            procurar[q] = normas
+    ctx = reranker.Contexto(con, indice, procurar) if modelo_rr else None
+    quest = ctx.quest if ctx is not None else _carregar(con, so=procurar)[0]
+    itens = [(q, normas, quest[q], ctx.alts.get(q, []) if ctx is not None else None, tentar.get(q)) for q, normas in procurar.items()]
     if ctx is not None:
         ctx.so_prever()
     for (q, *_), (sugestoes, achados) in zip(itens, mapear(_sugerir, {"indice": indice, "ctx": ctx, "modelo": modelo_rr}, itens)):
