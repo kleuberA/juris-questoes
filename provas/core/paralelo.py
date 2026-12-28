@@ -23,5 +23,5 @@ def mapear(func, itens, minimo=3000, bloco=200):
     try:
         with ProcessPoolExecutor(NUCLEOS) as ex:
             return [r for parte in ex.map(_bloco, blocos) for r in parte]
-    except (OSError, BrokenProcessPool, ImportError):
+    except (OSError, BrokenProcessPool, ImportError, MemoryError):
         return [func(i) for i in itens]

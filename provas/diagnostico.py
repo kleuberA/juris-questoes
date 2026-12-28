@@ -649,8 +649,10 @@ def _precisao(con):
 
 
 def _maquina():
-    from .paralelo import nucleos
-    return f"{platform.system()} {platform.release()}, Python {platform.python_version()}, {os.cpu_count()} núcleos ({nucleos(4)} usados nas contas)"
+    from .paralelo import memoria_livre, nucleos
+    livre = memoria_livre()
+    return (f"{platform.system()} {platform.release()}, Python {platform.python_version()}, {os.cpu_count()} núcleos ({nucleos(4)} usados nas contas)"
+            + (f", {livre / 1e9:.1f} GB de memória livre" if livre else ""))
 
 
 def _versoes():

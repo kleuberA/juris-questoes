@@ -1717,3 +1717,15 @@ container, com o mesmo resultado em 69.796 linhas, e a data em que cada questão
 **Log.** Lista as questões de lei provável que quase confirmaram, com a nota da lei, a certeza do artigo e `cobre`.
 
 No banco de teste: 3.299 para 3.524 questões com artigo (300 ganharam, 75 perderam, 2 trocaram). A segunda execução não muda nada.
+
+## 52. Falta de memória nos processos auxiliares (2026-12-28)
+
+No PC, com 232 mil questões, a etapa 5 parou com `MemoryError` em dois processos auxiliares, ao receberem um lote de questões. Procurar em três leis (seção 51) triplicou o que ia e voltava. O que mudou:
+
+- a questão vai uma vez, com as três leis juntas, e volta só o que se grava (`alinhamento._sugerir`);
+- lotes de até 200 questões; antes eram 1/32 do total, milhares de uma vez;
+- uma thread do OpenBLAS por processo: a memória reservada por processo caiu de 376 para 250 MB no banco de teste;
+- `paralelo.cabem` abre só os processos que cabem na memória livre;
+- se um processo morre, as partes prontas ficam e o resto é refeito com metade dos processos, e no fim sem nenhum. Antes a rodada inteira caía.
+
+O resultado é o mesmo no banco de teste, também matando um processo no meio. O banco completo não está no container: a memória usada lá só aparece na rodada seguinte. O diagnóstico mostra a memória livre.

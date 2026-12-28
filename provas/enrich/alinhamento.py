@@ -443,12 +443,19 @@ def _carregar(con, polaridade=None):
 
 
 def _sugerir(d, alvo):
-    q, normas, quest, alts = alvo
-    sugestoes = inferir(d["indice"], *quest, normas)
-    if d["ctx"] is None:
-        return sugestoes
-    d["ctx"].quest, d["ctx"].alts = {q: quest}, {q: alts}        # o texto vem com a questão, não copiado em cada processo
-    return _com_reordenacao(d["ctx"], q, normas, d["modelo"], sugestoes)
+    """(sugestões, o 1º artigo de cada lei provável). `alvo`: a questão, as leis dela ou, em `tentar`, as prováveis: o texto vai uma vez só e
+    volta só o que se grava, porque são dezenas de milhares de questões em três leis cada."""
+    q, normas, quest, alts, tentar = alvo
+    if d["ctx"] is not None:
+        d["ctx"].quest, d["ctx"].alts = {q: quest}, {q: alts}        # o texto vem com a questão, não copiado em cada processo
+
+    def nas(leis):
+        sugestoes = inferir(d["indice"], *quest, leis)
+        return sugestoes if d["ctx"] is None else _com_reordenacao(d["ctx"], q, leis, d["modelo"], sugestoes)
+    if tentar is None:
+        return nas(normas), []
+    ok, achados = _a_tentada(*tentar, [((n,), nas({n})) for n in sorted(normas)])
+    return ok, [(s.artigo, s.certeza, round(s.cobre, 3), q, s.norma_id) for s in achados]
 
 
 def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
@@ -477,22 +484,17 @@ def classificar_banco(caminho_db, log=print, so_texto=False, indice=None):
     contagem = Counter()
     com_texto = indice.normas
     tentar = {q: ns for q, ns in normas_a_tentar(con).items() if q not in normas_q} if modelo_rr else {}
-    alvos = [(q, normas) for q in quest if q not in com_artigo and (normas := normas_q.get(q, set()) & com_texto)]
-    alvos += [(q, {n}) for q in quest if q not in com_artigo for n in sorted(tentar.get(q, ({},))[0].keys() & com_texto)]
-    itens = [(q, normas, quest[q], ctx.alts.get(q, []) if ctx is not None else None) for q, normas in alvos]
+    itens = []
+    for q in quest:
+        leis = tentar[q][0].keys() if q in tentar else normas_q.get(q, set())
+        if q not in com_artigo and (normas := leis & com_texto):
+            itens.append((q, normas, quest[q], ctx.alts.get(q, []) if ctx is not None else None, tentar.get(q)))
     if ctx is not None:
         ctx.so_prever()
-    prontas = defaultdict(list)
-    for (q, normas), sugestoes in zip(alvos, mapear(_sugerir, {"indice": indice, "ctx": ctx, "modelo": modelo_rr}, itens)):
-        prontas[q].append((normas, sugestoes))
-    for q, tentativas in prontas.items():
+    for (q, *_), (sugestoes, achados) in zip(itens, mapear(_sugerir, {"indice": indice, "ctx": ctx, "modelo": modelo_rr}, itens)):
         if q in tentar:         # a lei é só palpite: sem um artigo confirmado, nem ela nem o artigo aparecem
-            sugestoes, achados = _a_tentada(*tentar[q], tentativas)
-            con.executemany("UPDATE questao_norma_candidata SET artigo=?, certeza=?, cobre=? WHERE questao_id=? AND norma_id=?",
-                            [(s.artigo, s.certeza, round(s.cobre, 3), q, s.norma_id) for s in achados])
+            con.executemany("UPDATE questao_norma_candidata SET artigo=?, certeza=?, cobre=? WHERE questao_id=? AND norma_id=?", achados)
             contagem["lei_confirmada_pelo_artigo"] += bool(sugestoes)
-        else:
-            sugestoes = tentativas[0][1]
         if ctx is not None:
             contagem["questoes_com_rerank_ok"] += any(s.metodo == "rerank" and s.status == "ok" for s in sugestoes)
         con.executemany("INSERT INTO questao_artigo_inferido VALUES (?,?,?,?,?,?,?,?,?,?)",
