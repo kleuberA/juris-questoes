@@ -92,7 +92,7 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
             print(f"questões em que o comentário da banca tinha entrado no texto, agora limpas: {limpas}")
         if soltas := db.marcar_defeitos_soltos():
             print(f"questões com defeito de leitura que estavam sem aviso, agora marcadas para revisão: {soltas}")
-        _classificar(caminho)
+        partes += [(f"3. {nome}", s) for nome, s in _classificar(caminho)]
 
     if com_leis:
         etapa("4. texto das leis citadas (Planalto)")
@@ -105,7 +105,7 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
 
     if not igual or novas:
         etapa("5. lei e artigo de cada questão")      # uma vez só, já com o texto das leis
-        partes = _inferir_e_aprender(caminho)
+        partes += [(f"5. {nome}", s) for nome, s in _inferir_e_aprender(caminho) or ()]
 
         etapa("6. auditoria de leitura")
         _, pior = auditar(caminho)
@@ -134,7 +134,7 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
         print(f"  nada mudou: vale o diagnóstico da última rodada completa: {destino.resolve()}")
     else:
         try:
-            tempos = [*etapa.tempos, *((f"   5. {nome}", round(s, 1)) for nome, s in partes or ())]
+            tempos = [*etapa.tempos, *((f"   {nome}", round(s, 1)) for nome, s in partes)]
             _, resumo = diagnostico.gerar(caminho, destino, tempos, falhas, gravar=not igual or bool(novas),
                                          demorados=mais_demorados(resumos))
             print("\n" + "\n".join(resumo))

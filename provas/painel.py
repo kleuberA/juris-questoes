@@ -95,7 +95,8 @@ def _vizinhos(con):
 NOMES_FONTE = {"citado": "citado no texto", "citado_distrator": "citado numa alternativa errada",
                "citado_contexto": "citado só como contexto do caso", "citado_faixa": "artigo de uma faixa citada", "inferido_rerank": "reordenador (vários sinais)",
                "inferido_literal_enunciado": "transcrição no enunciado", "inferido_literal_correta": "transcrição na alternativa certa",
-               "inferido_bm25": "BM25 (vocabulário)", "inferido_vizinho": "questão parecida já rotulada"}
+               "inferido_bm25": "BM25 (vocabulário)", "inferido_vizinho": "questão parecida já rotulada",
+               "inferido_copia": "a resposta certa copia o artigo"}
 
 
 def _revisoes(con):

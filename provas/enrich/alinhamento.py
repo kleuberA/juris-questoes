@@ -530,6 +530,7 @@ def _a_tentada(leis, exigencias, tentativas):
             [s for s in achados.values() if s])
 
 
+CERTEZA_MINIMA_DA_TRANSCRICAO = 0.50    # o reordenador aponta o mesmo artigo, mas acha improvável: transcrito só para apresentar o tema
 CERTEZA_CONTRA_TRANSCRICAO = 0.90       # certeza do reordenador para o artigo dele valer no lugar do transcrito no enunciado
 
 
@@ -537,7 +538,8 @@ def _pergunta_unica(enunciado, correta):
     """A questão tem uma resposta só, escrita na alternativa certa: não é de itens (I, II, III; V ou F), nem de julgar, nem pede a INCORRETA."""
     from .interpretacao import negativa
     correta = correta or ""
-    return (len(re.findall(r"[^\W\d_]{4,}", correta)) >= 2 and not _RESPOSTA_DE_ITENS.match(correta) and _partir_itens(enunciado) is None
+    escrita = re.findall(r"[^\W\d_]{4,}", correta)         # "pregão" também é resposta; "Certo", não
+    return (bool(escrita) and not re.fullmatch(r"(?i)\W*(?:certo|errado|verdadeiro|falso)\W*", correta) and not _RESPOSTA_DE_ITENS.match(correta) and _partir_itens(enunciado) is None
             and not negativa(enunciado))
 
 
@@ -556,8 +558,9 @@ def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
     for s in lit_ok:            # os dois métodos no mesmo artigo: a certeza do reordenador vale para a transcrição (normas_a_tentar exige uma)
         if rr and (s.norma_id, s.artigo) == (rr[0].norma_id, rr[0].artigo):
             s.certeza, s.cobre = rr[0].certeza, rr[0].cobre
-    outro = [s for s in lit_ok if s.certeza is None] if rr else []
-    if outro and _pergunta_unica(*ctx.quest[q]):
+    unica = _pergunta_unica(*ctx.quest[q])
+    outro = [s for s in lit_ok if s.certeza is None or (unica and s.certeza < CERTEZA_MINIMA_DA_TRANSCRICAO)] if rr else []
+    if outro and (unica or outro[0].score < LIMIAR_LITERAL):        # sem resposta única, só a transcrição curta é contestada
         for s in outro:
             s.contestada = True
         lit_ok = [s for s in lit_ok if s.status == "ok"]

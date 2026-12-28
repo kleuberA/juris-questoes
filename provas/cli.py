@@ -91,14 +91,17 @@ def _inferir_e_aprender(caminho_db, inferir=True):
 
 
 def _refazer_artigos(caminho_db, inferir):
-    from .enrich import desatualizada, interpretacao, lei_provavel, vizinhos
+    from .enrich import copia, desatualizada, interpretacao, lei_provavel, vizinhos
     from .enrich.alinhamento import classificar_banco as inferir_artigos
     from .enrich.mapa import construir as construir_mapa
     from .exclusoes import aplicar_banco
-    # o artigo citado é o cobrado ou só contexto do caso? (antes de tudo: as etapas seguintes usam a resposta)
     partes = _Partes()
     indice = _indice_das_leis(caminho_db)
     partes("índice das leis")
+    # antes de tudo: ela diz também quais questões são de Direito, e a lei provável conta com isso
+    print("respostas e itens certos que copiam um artigo de lei:", copia.executar(caminho_db, indice))
+    partes("cópia da lei")
+    # o artigo citado é o cobrado ou só contexto do caso? (as etapas seguintes usam a resposta)
     print("função das citações:", interpretacao.executar(caminho_db, indice=indice))
     partes("função das citações")
     # a lei provável vem antes: a busca do artigo procura nela
@@ -108,7 +111,7 @@ def _refazer_artigos(caminho_db, inferir):
         from .enrich import reranker
         # o reordenador aprende com as transcrições DESTA rodada; com as da anterior, repetir o comando mudava o resultado
         inferir_artigos(caminho_db, so_texto=True, indice=indice)
-        construir_mapa(caminho_db)
+        construir_mapa(caminho_db, com_copia=False)     # o reordenador não aprende com as cópias: misturar mudava dezenas de artigos já confirmados
         partes("transcrições")
         print("reordenador do artigo (validação cruzada nas questões que citam o artigo cobrado):")
         reranker.avaliar(caminho_db, log=lambda m: print(m), indice=indice)
@@ -161,10 +164,17 @@ def _enriquecer(caminho_db):
 
 
 def _classificar(caminho_db):
+    """Devolve quanto tempo levou cada parte."""
+    partes = _Partes()
     conferir_confianca(caminho_db)
+    partes("confiança da leitura")
     print("disciplinas (novas questões):", classificar_disciplinas(caminho_db, refazer=False))
+    partes("disciplinas")
     print("classificação jurídica (novas questões):", classificar_banco(caminho_db, refazer=False))
+    partes("é de Direito?")
     print("normas citadas:", _resumo_normas(detectar_normas(caminho_db)))
+    partes("leis citadas")
+    return partes.tempos
 
 
 def _imprimir_mapa(linhas, por):

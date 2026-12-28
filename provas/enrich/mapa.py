@@ -9,6 +9,8 @@ Junta numa tabela só (`questao_artigo`) o artigo de cada questão, venha de ond
   citado_faixa      artigo de uma faixa ("arts. 37 a 42") que o texto não aponta -> revisar
   inferido_<metodo> a questão cita só a lei; artigo provável (questao_artigo_inferido, ver enrich/alinhamento.py),
                     só o 1º colocado
+  inferido_copia    o que o gabarito dá como verdadeiro copia o artigo (enrich/copia.py). Vale sobre as outras inferências; vários
+                    itens certos podem copiar artigos diferentes, e aí todos entram
   inferido_vizinho  artigo de uma questão parecida já rotulada (enrich/vizinhos.py); entra só como `ok` medido
   revisado          artigo que você acrescentou na página de revisão (provas/revisao.py)
 
@@ -100,9 +102,9 @@ def _garantir_etapas(con):
     """Banco em que as etapas anteriores ainda não rodaram: cria as tabelas delas (vazias), com o esquema
     de cada uma, para a view existir; o mapa sai vazio até elas rodarem."""
     from .. import revisao, servidor
-    from . import alinhamento, desatualizada, disciplinas, interpretacao, lei_provavel, normas, vizinhos
+    from . import alinhamento, copia, desatualizada, disciplinas, interpretacao, lei_provavel, normas, vizinhos
     for esquema in (normas.ESQUEMA, interpretacao.ESQUEMA, disciplinas.ESQUEMA, servidor.ESQUEMA, revisao.ESQUEMA,
-                    vizinhos.ESQUEMA, lei_provavel.ESQUEMA, desatualizada.ESQUEMA):
+                    vizinhos.ESQUEMA, lei_provavel.ESQUEMA, desatualizada.ESQUEMA, copia.ESQUEMA):
         con.executescript(esquema)
     alinhamento.garantir(con)
     colunas = {r[1] for r in con.execute("PRAGMA table_info(questao_artigo)")}
@@ -246,8 +248,8 @@ def ou_tudo_ou_nada(caminho_db):
     con.close()
 
 
-def construir(caminho_db):
-    """Refaz `questao_artigo` a partir das tabelas das etapas 1 e 2. Devolve a contagem por fonte e status."""
+def construir(caminho_db, com_copia=True):
+    """Refaz `questao_artigo` a partir das tabelas das etapas 1 e 2 (`com_copia`: e das cópias da lei, ver enrich/copia.py). Devolve a contagem por fonte e status."""
     con = sqlite3.connect(str(caminho_db))
     con.executescript(ESQUEMA.split("DROP VIEW")[0])     # a tabela antes de garantir a coluna nova
     _garantir_etapas(con)
@@ -283,12 +285,21 @@ def construir(caminho_db):
     for (q, norma, artigo), v in linhas.items():
         if v[0] in ("citado_contexto", "citado_faixa"):
             contexto[q].add((norma, artigo))
+    copiados = defaultdict(dict)
+    for q, norma, artigo, de, parte in con.execute("SELECT questao_id, norma_id, artigo, de, parte FROM questao_artigo_copia"):
+        if com_copia and q not in cobrados and (norma, artigo) not in contexto.get(q, ()):
+            copiados[q][(norma, artigo)] = de
+            guardar(q, norma, artigo, "inferido_copia", "ok", parte)
     for q, norma, artigo, metodo, status, score in con.execute(
             """SELECT questao_id, norma_id, artigo, metodo, status, score FROM questao_artigo_inferido
                WHERE rank = 0"""):
         if q not in cobrados:
             if (norma, artigo) in contexto.get(q, ()):
                 status = "revisar"      # a transcrição achou o artigo que o caso só cita (ele está no enunciado)
+            if (norma, artigo) in copiados.get(q, ()):
+                continue
+            if set(copiados.get(q, {}).values()) - {"item"}:
+                status = "revisar"      # a resposta copia outro artigo: é o dela que se cobra. (Com itens, cada um pode cobrar o seu.)
             guardar(q, norma, artigo, f"inferido_{metodo}", status, score)
     # questão parecida já rotulada (enrich/vizinhos.py): entra só quando é `ok` (medido) e a questão não tem outro
     # artigo `ok`; aí substitui as sugestões `revisar` dela (o BM25 em 1º, que é só um palpite)
