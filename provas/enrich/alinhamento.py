@@ -32,7 +32,7 @@ from ..paralelo import mapear
 from .normas import REGEX_ARTIGO, mencoes_de_normas
 from .vetores import Postos, Trechos, Vocabulario
 
-VERSAO = 3
+VERSAO = 4
 LIMIAR_LITERAL = 0.5           # sobreposição mínima (fração das trincas do lado menor) para `ok`
 TRINCAS_OK = 6                 # e pelo menos tantas trincas em comum: com 3-4, frase comum casa por acaso
 TRINCAS_CONFIRMADA = 4         # transcrição mais curta vale se o BM25 escolhe o mesmo artigo (duas evidências)
@@ -484,6 +484,9 @@ def _com_reordenacao(ctx, q, normas, modelo, sugestoes, n=3):
     rr = [Sugestao(l[0], l[1], "rerank", round(p, 3), ctx.indice.rubrica.get(l), certeza=round(certeza, 3) if i == 0 else None,
                    aprovado=(i == 0 and limiar is not None and certeza >= limiar)) for i, (l, p, _) in enumerate(lista)]
     lit_ok = [s for s in sugestoes if s.status == "ok"]
+    for s in lit_ok:            # os dois métodos no mesmo artigo: a certeza do reordenador vale para a transcrição (normas_a_tentar exige uma)
+        if rr and (s.norma_id, s.artigo) == (rr[0].norma_id, rr[0].artigo):
+            s.certeza = rr[0].certeza
     resto = [s for s in sugestoes if s.metodo.startswith("literal") and s.status != "ok"]
     saida = []
     for s in lit_ok + rr + resto:

@@ -36,7 +36,7 @@ from .texto_juridico import contexto
 from .vetores import Postos, maiores
 from .vizinhos import MIN_CASOS, MIN_SUGERIR, Base, _escolher, termos
 
-VERSAO = 2
+VERSAO = 3
 EXCLUIR = ("sv:", "sumula")       # súmula não é lei: não vira rótulo de "lei da questão"
 
 ESQUEMA = """
@@ -253,6 +253,7 @@ SUGERIR_COMPARACAO = 0.3        # abaixo disto nem como sugestão
 # outros, são duas evidências (as parecidas apontam a lei; o texto do artigo casa com a questão). ARQUITETURA.md, seção 46.
 # Lidas à mão 118 questões: com a lei >= 0,70 e o artigo >= 0,90, 1 erro em 60; com o artigo entre 0,85 e 0,90, 5 em 38; lei < 0,70, 4 em 20.
 PISO_TENTAR = 0.70              # nota da lei
+PISO_TENTAR_EM_DUVIDA = 0.85     # idem, na questão que o filtro deixou em dúvida se é de Direito: lidas 51 com artigo de certeza alta, 1 erro em 8 abaixo disto e 2 em 43 acima
 CERTEZA_TENTAR = 0.90           # certeza do artigo
 GRADE_COMPARACAO = [round(PISO_COMPARACAO + 0.02 * i, 2) for i in range(5)]     # 0,90 ... 0,98
 
@@ -351,10 +352,12 @@ def normas_inferidas(con):
 
 
 def normas_a_tentar(con):
-    """{questão: {norma}} de Direito cuja lei provável ficou abaixo do limite, mas perto: só vale se um artigo dela for confirmado."""
+    """{questão: {norma}} cuja lei provável ficou abaixo do limite, mas perto, ou é boa e a questão está em dúvida se é de Direito: só vale
+    se um artigo dela for confirmado."""
     try:
         return {q: {n} for q, n in con.execute(
             """SELECT i.questao_id, i.norma_id FROM questao_norma_inferida i JOIN questao_juridica j ON j.questao_id = i.questao_id
-               WHERE i.status = 'revisar' AND i.nota >= ? AND j.nivel = 'sim'""", (PISO_TENTAR,))}
+               WHERE i.status = 'revisar' AND i.nota >= CASE j.nivel WHEN 'sim' THEN ? WHEN 'revisar' THEN ? ELSE 9 END""",
+            (PISO_TENTAR, PISO_TENTAR_EM_DUVIDA))}
     except sqlite3.OperationalError:        # banco de antes desta etapa
         return {}

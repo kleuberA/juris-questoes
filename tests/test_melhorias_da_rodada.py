@@ -70,9 +70,10 @@ class TestArtigo(unittest.TestCase):
         self.assertEqual(lei_provavel.normas_a_tentar(con), {})        # banco de antes desta etapa
         con.executescript("""CREATE TABLE questao_norma_inferida (questao_id, norma_id, status, nota);
             CREATE TABLE questao_juridica (questao_id, nivel);
-            INSERT INTO questao_norma_inferida VALUES ('a','cf:1988','revisar',0.8), ('b','cf:1988','revisar',0.5), ('c','cf:1988','ok',0.95), ('d','cf:1988','revisar',0.8);
-            INSERT INTO questao_juridica VALUES ('a','sim'), ('b','sim'), ('c','sim'), ('d','revisar');""")
-        self.assertEqual(lei_provavel.normas_a_tentar(con), {"a": {"cf:1988"}})
+            INSERT INTO questao_norma_inferida VALUES ('a','cf:1988','revisar',0.8), ('b','cf:1988','revisar',0.5), ('c','cf:1988','ok',0.95), ('d','cf:1988','revisar',0.8),
+                ('e','cf:1988','revisar',0.9), ('f','cf:1988','revisar',0.9);
+            INSERT INTO questao_juridica VALUES ('a','sim'), ('b','sim'), ('c','sim'), ('d','revisar'), ('e','revisar'), ('f','nao');""")
+        self.assertEqual(lei_provavel.normas_a_tentar(con), {"a": {"cf:1988"}, "e": {"cf:1988"}})      # em dúvida se é de Direito: exige mais da lei
         con.close()
 
 

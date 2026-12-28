@@ -136,6 +136,12 @@ _JUSTIFICATIVA_NO_ENUNCIADO = re.compile(r"\s*\bJ?USTIFICATIVA\s*[-–:]\s*(?i:c
 _ATE_O_FIM_DA_JUSTIFICATIVA = re.compile(r"^.*<FimJust>\s*", re.S)
 
 
+# o que sobra depois da limpeza e ainda acusa leitura ruim (as mesmas de diagnostico.VIGIAS): não se sabe onde cortar, então vai para revisão
+_COMENTARIO_QUE_SOBROU = re.compile(r"USTIFICATIVA [-–]")
+_TITULO_QUE_SOBROU = re.compile(r"[.;] (?:Bloco [IVX]|CONHECIMENTOS |MÓDULO [IVX]|PROVA )")
+_MEIO_DE_FRASE = re.compile(r"[a-zà-ú]")
+
+
 def sem_comentario_da_banca(enunciado, apoio):
     """(enunciado, apoio) sem a justificativa ("...tema. JUSTIFICATIVA - Certo. Tanto a CF...") nem o que vem até "<FimJust>"."""
     limpo = _JUSTIFICATIVA_NO_ENUNCIADO.sub("", enunciado or "")
@@ -146,6 +152,7 @@ def sem_comentario_da_banca(enunciado, apoio):
 _JUSTIFICATIVA_NA_ALTERNATIVA = re.compile(r"\s+J?USTIFICATIVAS?\s*(?::|[A-E]\s*[-–]\s|QUEST[ÃA]O\s+ANULADA|$).*", re.S)
 # título da próxima parte da prova colado na última alternativa
 _TITULO_NO_FIM = re.compile(r"(?<=[.;!?)\d])\s+(?:(?:Bloco|M[ÓO]DULO)\s+[IVX]+\s*[:\-–]?\s*(?:Direito|Conhecimentos|CONHECIMENTOS|Noções|Língua)\b"
+                            r"|(?:CONHECIMENTOS|MÓDULO|PROVA)(?:\s+(?:[A-ZÀ-Ú]{3,}|D[AEO]S?|[AOE]S?|[IVX]+))+(?=\s*[–:-]|\s*$)"
                             r"|(?:CONHECIMENTOS|Conhecimentos)\s+(?:ESPEC[ÍI]FICOS|Espec[íi]ficos|ESPECIALIZADOS|B[ÁA]SICOS|B[áa]sicos|GERAIS|Gerais)\b)[^.;?!]{0,200}$")
 
 
@@ -645,7 +652,8 @@ class Banco:
 
     def marcar_defeitos_soltos(self):
         """Marca para revisão a questão dada como boa cujo texto guardado tem palavra com letras perdidas, traz a justificativa da
-        banca numa alternativa ou vem logo depois de uma questão sem alternativas (entrou antes da regra, ou o defeito é de outro
+        banca numa alternativa ou vem logo depois de uma questão sem alternativas; idem se começa no meio de uma frase ou ainda tem título de
+        parte da prova ou comentário da banca que a limpeza não soube cortar (entrou antes da regra, ou o defeito é de outro
         caderno com a mesma questão). A que você corrigiu ou conferiu fica como está."""
         alts = defaultdict(list)
         for r in self.con.execute("SELECT questao_id, texto FROM alternativa"):
@@ -665,6 +673,10 @@ class Banco:
                 ruins[q["id"]] = "simbolos"
             elif resposta_vazada(alts[q["id"]]) or alternativa_engoliu_texto(alts[q["id"]]):
                 ruins[q["id"]] = "alternativas"
+            elif any(_TITULO_QUE_SOBROU.search(t or "") for t in alts[q["id"]]):
+                ruins[q["id"]] = "alternativas"
+            elif _COMENTARIO_QUE_SOBROU.search(q["enunciado"] or "") or not q["texto_apoio"] and _MEIO_DE_FRASE.match(q["enunciado"] or ""):
+                ruins[q["id"]] = "enunciado"
             elif q["id"] in depois_de_vazia and alts[q["id"]]:
                 ruins[q["id"]] = "enunciado"
         for qid, motivo in ruins.items():
@@ -679,7 +691,7 @@ class Banco:
         for q in self.con.execute("""SELECT id, enunciado, texto_apoio, alt_correta_ordem AS certa FROM questao q WHERE texto_apoio LIKE '%<FimJust>%'
                 OR enunciado GLOB '*USTIFICATIVA*' OR enunciado GLOB '*[a-zé]- [a-z]*' OR EXISTS (SELECT 1 FROM alternativa t WHERE t.questao_id = q.id AND (
                 t.texto GLOB '*USTIFICATIVA*' OR t.texto GLOB '*[a-zé]- [a-z]*' OR t.texto GLOB '* [Bb]loco [IVX]*' OR t.texto GLOB '* M[ÓO]DULO [IVX]*'
-                OR t.texto GLOB '* CONHECIMENTOS *' OR t.texto GLOB '* Conhecimentos *'))""").fetchall():
+                OR t.texto GLOB '*[.;] PROVA *' OR t.texto GLOB '* CONHECIMENTOS *' OR t.texto GLOB '* Conhecimentos *'))""").fetchall():
             enunciado, apoio = sem_comentario_da_banca(sem_hifen_solto(q["enunciado"]), q["texto_apoio"])
             antes = self._alternativas(q["id"])
             depois = alternativas_limpas(antes)
