@@ -7,6 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from . import disco
 from .bancas.base import BancaAdapter
 from .core.db import Banco
 from .core.http import ArquivoForaDoAr, Cliente, temporario
@@ -235,6 +236,8 @@ def escolher_gabarito(adapter, doc, questoes, gabaritos, pdf_gabarito, falhas=No
         try:
             v = adapter.vincular_gabarito(doc, doc.cargo or CARGO_UNICO, [(x, pdf_gabarito(x)) for x in grupo])
         except Exception as exc:    # link morto/PDF ilegível: tenta o próximo gabarito
+            if disco.motivo(exc):
+                raise
             if g.url not in falhas:
                 falhas.add(g.url)
                 log(f"  [aviso  ] gabarito indisponível ({type(exc).__name__}): {g.url}")
@@ -468,6 +471,8 @@ def coletar(adapter: BancaAdapter, slug_concurso: str, db: Banco, data_dir, poli
                     f"gabarito {situacao or 'AUSENTE'}{secao}{alerta}")
             db.anotar_coleta(concurso.id, cargo, fase, "ok")
         except Exception as exc:    # um cargo ruim não derruba o concurso inteiro
+            if disco.motivo(exc):
+                raise
             depois = temporario(exc)
             db.anotar_coleta(concurso.id, cargo, fase, "arquivo" if isinstance(exc, ArquivoForaDoAr) else
                              "temporaria" if depois else "definitiva")

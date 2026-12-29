@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
+from . import disco
 from .core.http import Cliente
 from .pipeline import Politica, coletar
 
@@ -104,6 +105,8 @@ def coletar_e_resumir(adapter, ref, db, data_dir, politica, cliente, log=print, 
     try:
         res = coletar(adapter, ref.slug, db, data_dir, politica, cliente, log, **pronto)
     except Exception as exc:
+        if disco.motivo(exc):       # os próximos falhariam igual
+            raise
         log(f"  [erro   ] {type(exc).__name__}: {exc}")
         return ResumoConcurso(adapter.id, ref.slug, ref.nome, "erro", detalhe=f"{type(exc).__name__}: {exc}")
     r = ResumoConcurso(adapter.id, ref.slug, ref.nome, "coletado" if res else "vazio", cadernos=len(res))

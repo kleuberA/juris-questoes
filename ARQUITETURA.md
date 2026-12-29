@@ -1922,3 +1922,11 @@ Coleta real: 18 concursos, 423 cadernos (410 sem alerta), 11.285 questões; 7.84
 **As outras, com o cliente identificado como robô.** Quadrix, Consulplan, IDCAP, ACCESS e os concursos do IDECAN: verificação de navegador do
 Cloudflare. Vunesp e Cesgranrio: 403. Fundatec: página vazia de proteção. FCC: robots.txt proíbe `/concursos/` e PDFs. IBFC: o site abre, mas os
 cadernos saem do ar depois de um tempo ("Este link não está mais disponível") ou pedem login; fica só o gabarito. Selecon: arquivos no selecao.net.br.
+
+## 62. Falha de disco no meio da rodada (2026-12-29)
+
+No PC, o autopilot morreu com `disk I/O error` no meio do Amapá: registrou o erro como se fosse do concurso, seguiu e caiu na consulta seguinte.
+`provas/disco.py` reconhece falha de disco ou do arquivo do banco (pelo código do SQLite e do sistema, não pelo texto): a coleta para na hora,
+diz o motivo, o espaço livre e o que fazer. Coleta não começa com menos de 1 GB livre. `verificar-banco` grava e relê 64 MB na pasta de dados e
+roda `integrity_check`; não muda nada. Cada caderno é uma transação: medido com um disco cheio de verdade, a rodada parou, e a seguinte completou
+os três cadernos sem repetir questão.

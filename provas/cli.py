@@ -39,6 +39,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import disco
 from .bancas import ADAPTERS, adapter as obter_adapter
 from .bancas.pasta import PASTA_BAIXADAS
 from .core.db import Banco
@@ -384,11 +385,14 @@ def main(argv=None):
     s = sub.add_parser("painel", help="gera o painel HTML (mapa de artigos, qualidade, confiança medida)")
     s.add_argument("--out", default="painel.html")
     s.add_argument("--abrir", action="store_true", help="abre no navegador")
+    sub.add_parser("verificar-banco", help="testa o disco e confere se o banco está inteiro (não muda nada)")
     s = sub.add_parser("diagnostico", help="onde o sistema tem dificuldade e por quê, com exemplos (diagnostico.txt)")
     s.add_argument("--out", default="diagnostico.txt")
     args = ap.parse_args(argv)
 
-    data = Path(args.data)
+    data = disco.PASTA = Path(args.data)
+    if args.cmd == "verificar-banco":       # antes de `Banco`, que grava ao abrir
+        return 0 if disco.verificar(data) else 1
     if args.cmd == "listar":
         banca, cliente = obter_adapter(args.banca), Cliente(delay=args.delay)
         if not args.concurso:
@@ -404,6 +408,8 @@ def main(argv=None):
         return 0
 
     data.mkdir(parents=True, exist_ok=True)
+    if args.cmd in ("coletar", "coletar-lote", "buscar", "recoletar", "autopilot"):
+        disco.exigir_espaco(data)
     db = Banco(data / "provas.db")
     try:
         if args.cmd == "coletar":
