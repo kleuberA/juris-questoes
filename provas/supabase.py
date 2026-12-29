@@ -23,7 +23,7 @@ import requests
 
 from . import figuras
 from .areas import JURIDICAS
-from .core.normalize import normalizar
+from .core.normalize import hash_questao, normalizar
 from .enrich import juridica, texto_juridico
 
 ESPACO = uuid.UUID("6f1f0c5e-6a53-5d0e-9d1c-2f6f3a0b7c11")      # não mude: os ids das questões já enviadas saem daqui
@@ -115,7 +115,7 @@ def questoes(con, passo=500, fora_por=None):
     """Uma por vez, no formato das tabelas: {"question", "text", "articles"}. Lê aos poucos: o banco grande não cabe na memória."""
     con.row_factory = sqlite3.Row
     fora_por = Counter() if fora_por is None else fora_por
-    com_imagem = figuras.com_imagem(con)
+    com_imagem, vistas = figuras.com_imagem(con), {}
     fora = {q for k in cadernos_suspeitos(con) for (q,) in con.execute("SELECT questao_id FROM aplicacao WHERE caderno_id = ?", (k,))}
     ids = [r[0] for r in con.execute(ESCOLHIDAS) if r[0] not in fora]
     for i in range(0, len(ids), passo):
@@ -150,7 +150,13 @@ def questoes(con, passo=500, fora_por=None):
                                          bool(artigos[q["id"]])):
                 fora_por["não é jurídica com certeza"] += 1
             elif pronta := _montar(q, textos[q["id"]], apoio, aplicacoes[q["id"]], artigos[q["id"]]):
-                yield pronta
+                # a mesma questão em dois cadernos tem dois códigos quando só o texto herdado era outro
+                igual, resposta = hash_questao(q["enunciado"], textos[q["id"]], apoio), normalizar(textos[q["id"]][q["alt_correta_ordem"]])
+                if igual not in vistas:
+                    vistas[igual] = resposta
+                    yield pronta
+                else:
+                    fora_por["repetida" if vistas[igual] == resposta else "repetida com outra resposta (confira)"] += 1
 
 
 def _limpo(texto):

@@ -100,6 +100,22 @@ class TestSupabase(unittest.TestCase):
             self.assertEqual(self.enviar()["fora: com imagem"], 1, texto)
         self.assertIsNone(supabase.REGEX_FIGURA.search("A figura do consumidor. Dano à imagem da vítima. Diante do quadro apresentado, assinale a seguir"))
 
+    def test_mesma_questao_com_outro_texto_herdado_vai_uma_vez(self):
+        self.con.execute("UPDATE banca SET nome = 'Cebraspe'")
+        colunas = [r[1] for r in self.con.execute("PRAGMA table_info(questao)")]
+        troca = lambda c: {"id": "'copia'", "texto_apoio": "'GRUPO II'"}.get(c, c)
+        self.con.execute(f"INSERT INTO questao ({','.join(colunas)}) SELECT {','.join(map(troca, colunas))} FROM questao WHERE id = ?", (self.ids["furto"],))
+        for tabela in ("alternativa", "aplicacao", "questao_juridica", "questao_confianca"):
+            colunas = [r[1] for r in self.con.execute(f"PRAGMA table_info({tabela})") if r[1] != "id"]
+            valores = ["'copia'" if c == "questao_id" else f"{c} + 50" if c == "numero" else c for c in colunas]
+            self.con.execute(f"INSERT INTO {tabela} ({','.join(colunas)}) SELECT {','.join(valores)} FROM {tabela} WHERE questao_id = ?", (self.ids["furto"],))
+        fora = supabase.Counter()
+        self.assertEqual(len([q for q in supabase.questoes(self.con, fora_por=fora) if "furto" in q["question"]["statement"]]), 1)
+        self.assertEqual(fora["repetida"], 1)
+        self.con.execute("UPDATE questao SET alt_correta_ordem = (alt_correta_ordem + 1) % 5 WHERE id = 'copia'")
+        list(supabase.questoes(self.con, fora_por=(fora := supabase.Counter())))
+        self.assertEqual(fora["repetida com outra resposta (confira)"], 1)
+
     def test_apoio_so_vai_quando_a_questao_o_usa(self):
         def apoio(texto, enunciado, ce=False, banca="Cebraspe"):
             return supabase.apoio_da_questao(texto, enunciado, ce, banca)
