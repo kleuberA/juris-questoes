@@ -1865,3 +1865,5 @@ No caderno do Cebraspe o texto de apoio vale até o próximo, e a múltipla esco
 - "Rascunho" com a marca de imagem, no fim da última alternativa da página, é apagado e a questão vai.
 
 O banco local não muda: o texto entra no código da questão, e tirá-lo daqui criaria questões repetidas no app. O texto que fica sem questão continua em `question_texts`, sem aparecer.
+
+Sem o texto herdado, a mesma questão de dois cargos passou a aparecer repetida no app: 52 grupos (121 questões) entre 51.772, todos com a mesma resposta. O envio compara enunciado, alternativas e o texto que vai, e manda uma só; as outras viram `retired`. Se um dia as respostas forem diferentes, a saída avisa "repetida com outra resposta (confira)".
