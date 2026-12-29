@@ -1852,3 +1852,16 @@ O primeiro envio (55.592 questões) mostrou três coisas, lidas no próprio Supa
 - A disciplina sugerida erra muito fora do Direito ("Língua Inglesa" num caso de servidor público, porque o cabeçalho é da seção ao lado). Só vai disciplina jurídica; as outras ficam em branco.
 
 A tabela local `supabase_enviada` guarda os ids que já foram. O que foi apagado no app não é mandado de novo; se o app estiver vazio, vai tudo.
+
+## 59. Texto de apoio só quando a questão o usa (2026-12-29)
+
+No caderno do Cebraspe o texto de apoio vale até o próximo, e a múltipla escolha herdava o que viesse antes: título de seção ("GRUPO I"), texto de Português, caso clínico, sobra da questão anterior. Das 4.663 questões do Cebraspe de múltipla escolha com texto no app, só 44 citam o código dele ("texto 1A5-I"). As outras 4.619 foram procuradas por referência a um texto ("situação apresentada", "texto precedente"): nas lidas, a situação está no próprio enunciado.
+
+`apoio_da_questao` (`provas/supabase.py`) decide no envio:
+
+- Múltipla escolha do Cebraspe: o texto só vai se a questão cita o código e o texto o traz. Nas outras bancas ele continua indo (são 8, e todas avisam "o texto refere-se às próximas questões").
+- Questão que cita um texto ausente (código, ou "no texto 1" da FGV) não vai: não dá para responder.
+- Certo/errado: o comando e o caso ficam. Saem o título na frente, a sobra do item anterior e o comentário da banca, que conta a resposta.
+- "Rascunho" com a marca de imagem, no fim da última alternativa da página, é apagado e a questão vai.
+
+O banco local não muda: o texto entra no código da questão, e tirá-lo daqui criaria questões repetidas no app. O texto que fica sem questão continua em `question_texts`, sem aparecer.

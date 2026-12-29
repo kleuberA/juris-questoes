@@ -39,6 +39,15 @@ _FIGURA = r"(?:figura|gr[áa]fico|imagem|imagen|ilustra[çc][ãa]o|charge|tirinh
 REGEX_FIGURA = re.compile(rf"""(?ix)\[\[IMG:|apenas\ na\ imagem\] | \b{_FIGURA}\b[^.;]{{0,25}}?\b(?:abaixo|acima|a\ seguir|ao\ lado|seguintes?|anterior|precedentes?)\b
     | \b(?:observe|analise|considere|veja)\s+[ao]s?\s+{_FIGURA}\b""")
 
+REGEX_RASCUNHO = re.compile(r"\s*\bRascunho\s*\[\[IMG:[^\]]*\]\]")         # a caixa de rascunho da última questão da página
+_CODIGO = r"(?:[A-Z]{1,3})?\d{1,2}[A-Z]{1,2}\d{1,2}(?:\s*-\s*[IVX]+)?"          # "CG1A2-II", "1A5-I", "6A4"
+REGEX_CITA_CODIGO = re.compile(rf"\b(?i:textos?|texts?|hipot[ée]tic[ao]s?|cl[íi]nicos?|casos?|tabelas?|figuras?|quadros?)\s+({_CODIGO})(?![\w-])")
+REGEX_CITA_NUMERO = re.compile(r"\b(?:n[oa]|d[oa]|ao|com o)\s+[Tt]exto\s+(\d{1,2})(?![\w./-])")
+REGEX_COMANDO = re.compile(r"(?i)\bjulg(?:ue|ar|ad[oa]s?)\b|\bju[íi]zo\b|\bavalie\b|\bassertiva")
+REGEX_COMENTARIO = re.compile(r"JUSTIFICATIVA\s*[-–]|FimJust|\|\|[A-E]\|\||\b[A-E] - (?:ERRADO|CERTO)\b")
+REGEX_TITULO = re.compile(r"^\W*(?=[^a-zà-ú]*\b(?:DIREITO|GRUPO|PROVA|CONHECIMENTOS|LEGISLA|ADMINISTRA|L[ÍI]NGUA|NO[ÇC][ÕO]ES|BLOCO|OBJETIVA)[^a-zà-ú]*)"
+                          r"(?:[A-ZÀ-Ú]{2,}|[IVXE]\b|P\d|[\W\d])+?\W(?=[ÀA] [a-zà-ú]|[A-ZÀ-Ú][a-zà-ú])")
+
 ESCOLHIDAS = """SELECT q.id FROM questao q JOIN questao_juridica j ON j.questao_id = q.id AND j.nivel = 'sim'
     JOIN questao_confianca c ON c.questao_id = q.id AND c.selo = 'confirmada'
     WHERE q.id NOT IN (SELECT questao_id FROM questao_removida) AND q.id NOT IN (SELECT questao_id FROM conferencia WHERE estado = 'erro')
@@ -61,6 +70,33 @@ def cadernos_suspeitos(con):
                                             AND json_array_length(letras_json) > 2 GROUP BY 1, 2"""):
         letras[caderno][letra] = n
     return {k for k, c in letras.items() if sum(c.values()) >= 10 and max(c.values()) >= 0.8 * sum(c.values())}
+
+
+def apoio_da_questao(apoio, texto, certo_errado, banca):
+    """(texto de apoio que a questão usa ou None, falta). `falta`: a questão cita um texto que não está aqui, e sem ele não dá para responder.
+
+    No Cebraspe o texto de apoio vale até o próximo, então a múltipla escolha herda o título da seção, o texto de Português e até pedaço da
+    questão anterior. Quando a questão usa o texto, a banca diz o código dele ("texto 1A5-I"). No certo/errado o apoio é o comando do item."""
+    apoio = apoio.strip()
+    codigo = REGEX_CITA_CODIGO.search(texto)
+    if codigo:
+        mesmo = re.compile(r"(?i)(?<!\w)" + r"\s*-\s*".join(map(re.escape, re.split(r"\s*-\s*", codigo[1]))) + r"(?![\w-])")
+        if mesmo.search(apoio):
+            return apoio, False
+        return None, not mesmo.search(texto[:codigo.start()])          # o texto pode estar no próprio enunciado
+    if not certo_errado:
+        if not apoio and (n := REGEX_CITA_NUMERO.search(texto)) and len(re.findall(rf"(?i)\btexto\s+{n[1]}\b", texto)) == 1:
+            return None, True
+        return (None if banca == "Cebraspe" else apoio or None), False
+    if REGEX_COMENTARIO.search(apoio):                  # comentário da banca: conta a resposta
+        apoio = ""
+    apoio = REGEX_TITULO.sub("", apoio)
+    while apoio and re.match(r"\W*[a-zà-ú]|(?:Ness|Dess)[ea]\b(?![^.]*\bjulgue)", apoio):      # sobra do item anterior: tira frase a frase
+        partes = re.split(r"(?<=[a-zà-ú)”\"\d][.;!?])[\"”]?\s+(?=[A-ZÀ-Ú])", apoio, maxsplit=1)
+        apoio = partes[1] if len(partes) > 1 else ""
+    if len(apoio) < 60 and not REGEX_COMANDO.search(apoio):
+        apoio = ""
+    return apoio or None, not apoio and bool(re.match(r"[a-zà-ú]", texto))
 
 
 def certamente_juridica(texto, regra, motivos, disciplina, tem_artigo):
@@ -101,28 +137,33 @@ def questoes(con, passo=500, fora_por=None):
                                  FROM questao q JOIN questao_juridica j ON j.questao_id = q.id
                                  LEFT JOIN questao_disciplina x ON x.questao_id = q.id LEFT JOIN disciplina d ON d.id = x.disciplina_id
                                  WHERE q.id IN {em} ORDER BY q.id""", parte):
-            tudo = " ".join([q["enunciado"] or "", q["texto_apoio"] or "", *(t or "" for t in textos[q["id"]].values())])
-            if q["id"] in com_imagem or REGEX_FIGURA.search(tudo):
+            proprio = " ".join([q["enunciado"] or "", *(t or "" for t in textos[q["id"]].values())])
+            rascunho = REGEX_RASCUNHO.search(proprio)
+            proprio = REGEX_RASCUNHO.sub("", proprio)
+            apoio, falta = apoio_da_questao(_limpo(q["texto_apoio"]), proprio, len(textos[q["id"]]) == 2,
+                                            aplicacoes[q["id"]][0]["banca"] if aplicacoes[q["id"]] else None)
+            if q["id"] in com_imagem and not rascunho or REGEX_FIGURA.search(f"{proprio} {apoio or ''}"):
                 fora_por["com imagem"] += 1
-            elif not certamente_juridica(f"{texto_juridico.contexto(q['texto_apoio'])} {q['enunciado']}", q["regra"], q["motivos"], q["disciplina_id"],
+            elif falta:
+                fora_por["cita um texto que não veio"] += 1
+            elif not certamente_juridica(f"{texto_juridico.contexto(apoio)} {q['enunciado']}", q["regra"], q["motivos"], q["disciplina_id"],
                                          bool(artigos[q["id"]])):
                 fora_por["não é jurídica com certeza"] += 1
-            elif pronta := _montar(q, textos[q["id"]], aplicacoes[q["id"]], artigos[q["id"]]):
+            elif pronta := _montar(q, textos[q["id"]], apoio, aplicacoes[q["id"]], artigos[q["id"]]):
                 yield pronta
 
 
 def _limpo(texto):
-    return (texto or "").replace("\x00", "").strip()        # o Postgres não aceita o caractere nulo
+    return REGEX_RASCUNHO.sub("", (texto or "").replace("\x00", "")).strip()        # o Postgres não aceita o caractere nulo
 
 
-def _montar(q, textos, aplicacoes, artigos):
+def _montar(q, textos, apoio, aplicacoes, artigos):
     """None se falta algo para a questão poder ser respondida."""
     if not aplicacoes or not _limpo(q["enunciado"]):
         return None
     primeira, ordens = aplicacoes[0], json.loads(aplicacoes[0]["letras_json"])
     if q["alt_correta_ordem"] not in ordens or len(ordens) < 2 or not all(_limpo(textos.get(o)) for o in ordens):
         return None
-    apoio = _limpo(q["texto_apoio"])
     concursos = {a["concurso_id"]: {"concurso": a["concurso"], "organ": a["orgao"], "banca": a["banca"], "year": a["ano"]} for a in aplicacoes}
     id_ = id_da_questao(q["id"])
     texto = {"id": str(uuid.uuid5(ESPACO, "texto:" + apoio)), "content": apoio} if apoio else None
