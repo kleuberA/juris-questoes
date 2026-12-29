@@ -143,13 +143,32 @@ def _sem_repetidas(paginas):
     return [[l for k, l in enumerate(p) if not (chave(l) in fora and (k < 5 or k >= len(p) - 5))] for p in paginas]
 
 
+REGEX_ABRE_QUESTAO = re.compile(r"^\s*(?:\d{1,3}\s?[.)](?:\s|$)|quest[ãa]o\s+\d)", re.I)
+
+
+def _margem_da_direita(lidas):
+    """Onde começa a coluna da direita (x), quando a maior parte do caderno é de duas colunas; senão None."""
+    colunas = [l[3] for l in lidas if l[-1]]
+    if len(colunas) < 3 or len(colunas) < 0.5 * len(lidas):
+        return None
+    xs = Counter(round(i[0]) for direita in colunas for i in direita)
+    return xs.most_common(1)[0][0]
+
+
+def _continua_em_colunas(itens, atravessam, esquerda, direita, margem):
+    """Página de um caderno de duas colunas em que faltam linhas cheias (contas, alternativas curtas, a última
+    página): também é de duas colunas se uma questão começa bem na margem da coluna da direita."""
+    return (margem is not None and bool(esquerda) and len(atravessam) < 0.25 * len(itens)
+            and any(abs(i[0] - margem) <= 4 and REGEX_ABRE_QUESTAO.match(i[4]) for i in direita))
+
+
 def linhas_do_pdf(doc):
     """(linhas, figuras) na ordem de leitura, sem o cabeçalho e o rodapé que se repetem. A ordem vem da POSIÇÃO de
     cada linha, não da ordem interna do PDF (que em várias provas embaralha as alternativas). Numa página de duas
     colunas, uma linha que atravessa o meio separa faixas, e cada faixa se lê coluna por coluna.
     `figuras` = {nome: xref} das imagens do corpo, marcadas no texto como [[IMG:nome]]."""
     from .pdf import corpo_das_paginas
-    paginas, figuras, sem_texto = [], {}, paginas_sem_texto(doc)
+    paginas, lidas, figuras, sem_texto = [], [], {}, paginas_sem_texto(doc)
     for pagina, corpo in zip(doc, corpo_das_paginas(doc)):
         W, H = pagina.rect.width, pagina.rect.height
         topo, base = (corpo.y0, corpo.y1) if corpo is not None else (0, H + 1)
@@ -162,8 +181,6 @@ def linhas_do_pdf(doc):
             nome = f"p{pagina.number + 1}_{int(y0)}_{int(x0)}_{info['xref']}.png"
             figuras[nome] = info["xref"]
             itens.append((x0, y0, x1, y0 + 1, f"[[IMG:{nome}]]"))
-        linhas = []
-        paginas.append(linhas)
         meio = W / 2
         atravessam = [i for i in itens if i[0] < meio - 15 and i[2] > meio + 15]
         # o "(A)" solto ao lado de uma linha larga pertence a ela, não à coluna da esquerda
@@ -187,15 +204,21 @@ def linhas_do_pdf(doc):
         def em_colunas(esq, dir_, W=W):
             return min(sum(1 for i in c if i[2] - i[0] > 0.25 * W) for c in (esq, dir_)) >= 5
         # meia página larga e meia em duas colunas: basta uma faixa ser claramente de duas colunas
-        if em_colunas(esquerda, direita) and (len(atravessam) < 0.25 * len(itens) or any(
-                em_colunas([i for i in esquerda if faixa(i) == f], [i for i in direita if faixa(i) == f])
-                for f in range(len(cortes) + 1))):
-            for f in range(len(cortes) + 1):
+        duas = em_colunas(esquerda, direita) and (len(atravessam) < 0.25 * len(itens) or any(
+            em_colunas([i for i in esquerda if faixa(i) == f], [i for i in direita if faixa(i) == f])
+            for f in range(len(cortes) + 1)))
+        lidas.append((itens, atravessam, esquerda, direita, faixa, len(cortes) + 1, duas))
+    margem = _margem_da_direita(lidas)
+    for itens, atravessam, esquerda, direita, faixa, faixas, duas in lidas:
+        linhas = []
+        if duas or _continua_em_colunas(itens, atravessam, esquerda, direita, margem):
+            for f in range(faixas):
                 for grupo in ([i for i in atravessam if faixa(i) == f], [i for i in esquerda if faixa(i) == f],
                               [i for i in direita if faixa(i) == f]):
                     linhas += [t for _, t in _agrupar(grupo)]
         else:
-            linhas += [t for _, t in _agrupar(itens)]
+            linhas = [t for _, t in _agrupar(itens)]
+        paginas.append(linhas)
     return tirar_logotipos([l for p in _sem_repetidas(paginas) for l in p], figuras)
 
 
@@ -521,14 +544,14 @@ def secoes_de_respostas(texto):
     def marca(t):
         return t in "ABCDE" and len(t) == 1 or t in ANULADAS
 
-    inicios = [k for k, (_, t) in enumerate(fichas[:-1]) if t.isdigit() and int(t) == 1
+    inicios = [k for k, (_, t) in enumerate(fichas[:-1]) if t.isdecimal() and int(t) == 1
                and (marca(fichas[k + 1][1]) or fichas[k + 1][1].lstrip("0") == "2")]
     secoes = []
     for k, ini in enumerate(inicios):
         fim = inicios[k + 1] if k + 1 < len(inicios) else len(fichas)
         respostas, pendentes = {}, []
         for _, t in fichas[ini:fim]:
-            if t.isdigit():
+            if t.isdecimal():
                 n = int(t)
                 if 1 <= n <= MAX_QUESTAO and n not in respostas and n not in pendentes:
                     pendentes.append(n)

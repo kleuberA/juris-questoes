@@ -1867,3 +1867,33 @@ No caderno do Cebraspe o texto de apoio vale até o próximo, e a múltipla esco
 O banco local não muda: o texto entra no código da questão, e tirá-lo daqui criaria questões repetidas no app. O texto que fica sem questão continua em `question_texts`, sem aparecer.
 
 Sem o texto herdado, a mesma questão de dois cargos passou a aparecer repetida no app: 52 grupos (121 questões) entre 51.772, todos com a mesma resposta. O envio compara enunciado, alternativas e o texto que vai, e manda uma só; as outras viram `retired`. Se um dia as respostas forem diferentes, a saída avisa "repetida com outra resposta (confira)".
+
+## 60. As 20 bancas pedidas, de 2019 a 2026 (2026-12-29)
+
+**O que cada site permite.** Nenhuma barreira é contornada.
+
+| banca | como entra |
+|---|---|
+| Cebraspe, FGV | sozinhas, completas (coletor próprio) |
+| FUNECE (CEV/UECE) | sozinha, pelo catálogo: 18 concursos, 91 cadernos (novo) |
+| Vunesp, AOCP, Fundatec, Cesgranrio, IBFC, Consulplan | só o que um órgão publicou (catálogo); o resto, à mão |
+| FCC | robots.txt proíbe; à mão |
+| IDECAN, Quadrix, IDCAP, ACCESS | o site barra robô (403 ou verificação de navegador); à mão |
+| IADES, Selecon, Fundep, ConsulPAM, IBAM-SP | robots.txt proíbe onde estão os PDFs; à mão |
+| IBAM (ibam-concursos), Nosso Rumo | nas páginas vistas publicam o gabarito, mas não o caderno |
+
+**FUNECE.** Os quatro "gabaritos" são as mesmas questões embaralhadas: só o 1 entra. O definitivo sai em comunicado, uma tabela por
+cargo e versão; cada âncora foi conferida com o gabarito preliminar (0 a 4 letras diferentes, as dos recursos). Sobral 2019 não tem
+preliminar publicado para comparar (vale o código do cargo) e, na SEAS 2022, a lista preliminar traz uma letra sobrando, que desloca as
+seguintes: vale o definitivo. Coleta real: 91 cadernos, 84 sem alerta e 3.063 respostas confirmadas nos PDFs; 609 questões passariam no
+filtro jurídico do app. Ficaram de fora: matemática de Itapipoca, matemática da SEDUC indígena e engenharia civil de Sobral (leitura
+incompleta) e os cursos de formação de certo/errado.
+
+**Leitor.** Página de linhas curtas (contas, última página) de um caderno de duas colunas agora também se lê em colunas: em 230 PDFs,
+217 iguais, 13 completados, nenhuma questão perdida. "²" solto num comunicado não derruba mais a leitura do gabarito.
+
+**`importar-pasta`** (`bancas/pasta.py`). A pessoa solta os PDFs em `baixadas/<banca>/<concurso e ano>/`; o programa descobre o que é
+caderno e o que é gabarito e casa os dois por número de questões, versão, código e cargo. Dúvida = fica fora, com o motivo. Um gabarito
+que serviria a dois cadernos não entra em nenhum. Medido com 70 cadernos da FUNECE como se baixados à mão: 59 casados, 0 errados, 11 recusados
+(a tabela não dizia o cargo). Gabarito que não se diz definitivo entra como preliminar. O autopilot lê a pasta sozinho; pasta já vista
+é pulada. O formato da FCC só foi testado com PDFs montados, porque o site não pode ser lido daqui.

@@ -77,6 +77,7 @@ def ler_gabarito_pdf(pdf, apos=None, tipo=None, n=None, anuladas=(), sem_respost
 
 class Oficiais(BancaAdapter):
     """Uma banca lida do catálogo. As subclasses só dizem o id e o nome."""
+    capa_longa = False      # capa e instruções tomam páginas inteiras: comparar o total de palavras do PDF não diz nada
 
     def _entradas(self):
         return [c for c in catalogo() if c["banca"] == self.id]
@@ -126,7 +127,7 @@ class Oficiais(BancaAdapter):
         questoes, alertas, doc.capa = ler_prova(pdf, pasta_saida, p.get("trecho"), p.get("erratas"))
         g = p["gabarito"]["url"].split("#")[0]
         # um PDF com várias provas (ou com o gabarito ou a discursiva junto) tem, é claro, mais texto do que as questões deste caderno
-        reune = bool(p.get("trecho") or p.get("com_discursiva")) or g == p["url"].split("#")[0]
+        reune = self.capa_longa or bool(p.get("trecho") or p.get("com_discursiva")) or g == p["url"].split("#")[0]
         return CadernoLido(questoes, p["n"], doc.data, doc.nivel, alertas, texto_extra=reune)
 
     def gabaritos_do_caderno(self, doc, gabaritos):
@@ -182,6 +183,14 @@ class Consulplan(Oficiais):
 class Fapec(Oficiais):
     id = "fapec"
     nome = "FAPEC"
+
+
+class Funece(Oficiais):
+    """A própria banca (CEV/UECE) publica caderno e gabarito em página aberta; o definitivo vem num comunicado, com a
+    tabela de cada cargo e versão. Só o "Gabarito 1" entra: as outras versões são as mesmas questões embaralhadas."""
+    id = "funece"
+    nome = "FUNECE (CEV/UECE)"
+    capa_longa = True
 
 
 class Propria(Oficiais):

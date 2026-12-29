@@ -737,5 +737,1575 @@
     "data": "2026-05-17"
    }
   ]
+ },
+ {
+  "banca": "funece",
+  "slug": "cbmce-soldado-2025",
+  "nome": "CBMCE 2025 - Soldado",
+  "ano": 2025,
+  "orgao": "CBMCE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/cbmce2025/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/08/cbmceg1.pdf",
+    "cargo": "Soldado",
+    "n": 100,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/09/comunicado151.2025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-08-24"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "pmce-soldado-2025",
+  "nome": "PMCE 2025 - Soldado",
+  "ano": 2025,
+  "orgao": "PMCE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/pmce2025/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/07/pmce2025g1.pdf",
+    "cargo": "Soldado",
+    "n": 100,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/08/comunicado1362025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-07-13"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "pcce-oficial-investigador-2025",
+  "nome": "PCCE 2025 - Oficial Investigador de Polícia",
+  "ano": 2025,
+  "orgao": "PCCE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/oippcce/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/08/oippcceg1.pdf",
+    "cargo": "Oficial Investigador de Polícia",
+    "n": 100,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/08/comunicado1432025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-08-03"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "pgece-tecnico-representacao-judicial-2025",
+  "nome": "PGE-CE 2025 - Técnico de Representação Judicial",
+  "ano": 2025,
+  "orgao": "PGE-CE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/concurso-pge-2024/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/02/pgedireitog1.pdf",
+    "cargo": "Técnico de Representação Judicial - Direito",
+    "n": 80,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/03/comunicado41.2025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO1 - DIREITO",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-02-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/02/pgeadministracaog1.pdf",
+    "cargo": "Técnico de Representação Judicial - Administração",
+    "n": 80,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/03/comunicado41.2025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 2 - ADMINISTRAÇÃO",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-02-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/02/pgecontabidildadeg1.pdf",
+    "cargo": "Técnico de Representação Judicial - Contabilidade",
+    "n": 80,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/03/comunicado41.2025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 3 - CONTABILIDADE",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-02-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/02/pgeengcivilg1.pdf",
+    "cargo": "Técnico de Representação Judicial - Engenharia Civil",
+    "n": 80,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/03/comunicado41.2025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 4 - ENGENHARIA CIVIL",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-02-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/02/pgeengproducaog1.pdf",
+    "cargo": "Técnico de Representação Judicial - Engenharia de Produção",
+    "n": 80,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/03/comunicado41.2025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 5 - ENGENHARIA DE PRODUÇÃO",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-02-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/02/pgetiadsg1.pdf",
+    "cargo": "Técnico de Representação Judicial - TI: Análise e Desenvolvimento de Sistemas",
+    "n": 80,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/03/comunicado41.2025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "ANÁLISE E DESENVOLVIMENTO DE SISTEMAS",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-02-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/02/pgetiinfrag1.pdf",
+    "cargo": "Técnico de Representação Judicial - TI: Infraestrutura",
+    "n": 80,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/03/comunicado41.2025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 7 - TECNOLOGIA DA INFORMAÇÃO: INFRAESTRUTURA",
+      "GABARITO 1"
+     ]
+    },
+    "data": "2025-02-16"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "seas-ce-2024",
+  "nome": "SEAS-CE 2024",
+  "ano": 2024,
+  "orgao": "SEAS-CE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/concurso-seas-2024/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/07/seas2024analistasocioeducativog1.pdf",
+    "cargo": "Analista Socioeducativo",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/08/comunicado87.2024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "ANALISTA SOCIOEDUCATIVO GABARITO 1"
+     ]
+    },
+    "data": "2024-06-30"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/07/seas2024socioeducadorg1.pdf",
+    "cargo": "Socioeducador",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/08/comunicado87.2024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "SOCIOEDUCADOR GABARITO 1"
+     ]
+    },
+    "data": "2024-06-30"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "seas-ce-2022",
+  "nome": "SEAS-CE 2022",
+  "ano": 2022,
+  "orgao": "SEAS-CE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/home/home/concursos-servicos/selecao-publica-da-seas-de-2021/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2022/02/seas2021socioeducadorg1-1.pdf",
+    "cargo": "Socioeducador",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2022/02/comunicado17.2022cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "SOCIOEDUCADOR - GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2022-01-23"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2022/02/seas2021asppg1-1.pdf",
+    "cargo": "Assistente Social, Psicólogo e Pedagogo",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2022/02/comunicado17.2022cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "PEDAGOGO - GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2022-01-23"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "metrofor-2022",
+  "nome": "METROFOR 2022",
+  "ano": 2022,
+  "orgao": "METROFOR",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/home/home/concursos-servicos/concurso-metrofor-2022/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2022/08/metorfor2022contabeisg1.pdf",
+    "cargo": "Analista de Gestão - Contador",
+    "n": 45,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2022/09/Comunicado-166-2022-METROFOR.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "GESTÃO/CIÊNCIAS CONTÁBEIS GABARITO 1"
+     ]
+    },
+    "data": "2022-08-21"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2022/08/metrofor2022mediog1.pdf",
+    "cargo": "Nível Médio e Médio/Técnico",
+    "n": 45,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2022/09/Comunicado-166-2022-METROFOR.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "NÍVEL MÉDIO E MÉDIO/TÉCNICO GABARITO 1"
+     ]
+    },
+    "data": "2022-08-21"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "cremec-2024",
+  "nome": "CREMEC 2024",
+  "ano": 2024,
+  "orgao": "CREMEC",
+  "esfera": "federal",
+  "pagina": "https://www.cev.uece.br/concurso-cremec-2024/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/09/cremecafg1.pdf",
+    "cargo": "Agente Fiscal",
+    "n": 40,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/10/comunicado121.2024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "AGENTE FISCAL - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2024-09-29"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/09/cremeccontg1.pdf",
+    "cargo": "Contador",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/10/comunicado1142024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CONTADOR - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2024-09-29"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/09/cremecttig1.pdf",
+    "cargo": "Técnico em Tecnologia da Informação",
+    "n": 40,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/10/comunicado1142024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "INFORMAÇÃO - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2024-09-29"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "sobral-prefeitura-2019",
+  "nome": "Prefeitura de Sobral 2019",
+  "ano": 2019,
+  "orgao": "Prefeitura de Sobral",
+  "esfera": "municipal",
+  "pagina": "https://www.cev.uece.br/2019/09/20/concurso-da-prefeitura-municipal-de-sobral2019/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c01contabilidadeg1.pdf",
+    "cargo": "Analista de Gestão/Contabilidade",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 01 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c02continternogovg1.pdf",
+    "cargo": "Analista de Gestão/Controle Interno Governamental",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 02 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c03desenvhumanog1.pdf",
+    "cargo": "Analista de Gestão/Desenvolvimento Humano",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 03 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c04servsocialg1.pdf",
+    "cargo": "Analista de Gestão/Serviço Social",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 04 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c05engambientalg1.pdf",
+    "cargo": "Analista de Saneamento/Engenharia Ambiental",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 05 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c07engnmecanicag1.pdf",
+    "cargo": "Analista de Saneamento/Engenharia Mecânica",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 07 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c08engquimicag1.pdf",
+    "cargo": "Analista de Saneamento/Engenharia Química",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 08 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c10veterinariag1.pdf",
+    "cargo": "Fiscal Municipal Agropecuário/Medicina Veterinária",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 10 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c11tecagrog1.pdf",
+    "cargo": "Técnico em Agropecuária/Agropecuária ou Agrícola",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 11 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c12analisequimicag1.pdf",
+    "cargo": "Técnico em Saneamento/Análises Químicas",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 12 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c14eletrotecnicag1.pdf",
+    "cargo": "Técnico em Saneamento/Eletrotécnica",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 14 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/sobral2019c15segtrabalhog1.pdf",
+    "cargo": "Técnico em Saneamento/Segurança do Trabalho",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado126.2019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CÓDIGO 15 GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2019-12-01"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "sobral-professor-2023",
+  "nome": "Prefeitura de Sobral 2023 - Professor",
+  "ano": 2023,
+  "orgao": "Prefeitura de Sobral",
+  "esfera": "municipal",
+  "pagina": "https://www.cev.uece.br/concurso-para-professor-de-educacao-basica-de-sobral-2023/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/01profsobral1.pdf",
+    "cargo": "Professor - Educação Infantil e Anos Iniciais",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Iniciais (1º ao 5º ano) Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/02profsobral1.pdf",
+    "cargo": "Professor - Língua Portuguesa",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Finais (6º ao 9º ano) - Língua Portuguesa Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/03profsobral1.pdf",
+    "cargo": "Professor - Matemática",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Finais (6º ao 9º ano) - Matemática Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/04profsobral1.pdf",
+    "cargo": "Professor - Ciências",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Finais (6º ao 9º ano) - Ciências Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/05profsobral1.pdf",
+    "cargo": "Professor - História",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Finais (6º ao 9º ano) - História Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/06profsobral1.pdf",
+    "cargo": "Professor - Geografia",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Finais (6º ao 9º ano) - Geografia Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/07profsobral1.pdf",
+    "cargo": "Professor - Língua Inglesa",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Finais (6º ao 9º ano) - Língua Inglesa Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/08profsobral1.pdf",
+    "cargo": "Professor - Educação Física",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Finais (6º ao 9º ano) - Educação Física Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/04/09profsobral1.pdf",
+    "cargo": "Professor - Arte-Educação",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/05/comunicado652023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Anos Finais (6º ao 9º ano) - Arte-Educação Gabarito 1"
+     ]
+    },
+    "data": "2023-04-16"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "itapipoca-2024",
+  "nome": "Prefeitura de Itapipoca 2024 - Professor e Nutricionista",
+  "ano": 2024,
+  "orgao": "Prefeitura de Itapipoca",
+  "esfera": "municipal",
+  "pagina": "https://www.cev.uece.br/concurso-para-professor-e-nutricionista-da-prefeitura-de-itapipoca/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/04/1nutricionistaitapipocag1.pdf",
+    "cargo": "Nutricionista",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/05/comunicado38.2024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "NUTRICIONISTA GABARITO 1"
+     ]
+    },
+    "data": "2024-04-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/04/2edinfantilitapipocag1.pdf",
+    "cargo": "Professor - Educação Infantil",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/05/comunicado38.2024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "PROFESSOR DE EDUCAÇÃO INFANTIL GABARITO 1"
+     ]
+    },
+    "data": "2024-04-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/04/3fundamental1itapipocag1.pdf",
+    "cargo": "Professor - Anos Iniciais",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/05/comunicado38.2024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "1º AO 5º ANO GABARITO 1"
+     ]
+    },
+    "data": "2024-04-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/04/4portuguesitapipocag1.pdf",
+    "cargo": "Professor - Língua Portuguesa",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/05/comunicado38.2024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "LÍNGUA PORTUGUESA GABARITO 1"
+     ]
+    },
+    "data": "2024-04-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2024/04/6edfisicaitapipocag1.pdf",
+    "cargo": "Professor - Educação Física",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2024/05/comunicado38.2024cevuece.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "9º ANO – EDUCAÇÃO FÍSICA GABARITO 1"
+     ]
+    },
+    "data": "2024-04-07"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "seduc-ce-professor-indigena-2023",
+  "nome": "SEDUC-CE 2023 - Professor em escolas indígenas",
+  "ano": 2023,
+  "orgao": "SEDUC-CE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/concurso-professor-indigena-2023/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/10/GABARITO-1-1-5-ANO.pdf",
+    "cargo": "Professor - Anos Iniciais",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/11/Comunicado-215-2023-Resultado-Definitivo-do-Recurso-Prova-Concurso-Prof-Indigena.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "1º AO 5º ANO GABARITO 1"
+     ]
+    },
+    "data": "2023-10-29"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/10/GABARITO-1-CIENCIAS-DA-NATUREZA.pdf",
+    "cargo": "Professor - Ciências da Natureza",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/11/Comunicado-215-2023-Resultado-Definitivo-do-Recurso-Prova-Concurso-Prof-Indigena.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CIÊNCIAS DA NATUREZA GABARITO 1"
+     ]
+    },
+    "data": "2023-10-29"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/10/GABARITO-1-LINGUAGENS.pdf",
+    "cargo": "Professor - Linguagens",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/11/Comunicado-215-2023-Resultado-Definitivo-do-Recurso-Prova-Concurso-Prof-Indigena.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "LINGUAGENS GABARITO 1"
+     ]
+    },
+    "data": "2023-10-29"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/10/GABARITO-1-CIENCIAS-HUMANAS.pdf",
+    "cargo": "Professor - Ciências Humanas",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/11/Comunicado-215-2023-Resultado-Definitivo-do-Recurso-Prova-Concurso-Prof-Indigena.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CIÊNCIAS HUMANAS GABARITO 1"
+     ]
+    },
+    "data": "2023-10-29"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "seduc-ce-certificacao-gestores-2023",
+  "nome": "SEDUC-CE 2023 - Certificação de Gestores Escolares",
+  "ano": 2023,
+  "orgao": "SEDUC-CE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/certificacaoregulares/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/08/certificacaoregulargab1.pdf",
+    "cargo": "Gestor Escolar",
+    "n": 20,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/09/comunicado1322023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Pública Estadual de Ensino do Ceará. GABARITO 1"
+     ]
+    },
+    "data": "2023-08-20"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "seduc-ce-certificacao-diretores-eeep-2023",
+  "nome": "SEDUC-CE 2023 - Certificação de Diretores (EEEP)",
+  "ano": 2023,
+  "orgao": "SEDUC-CE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/processo-de-certificacao-eeep/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/08/certificacaoeeepgab1.pdf",
+    "cargo": "Diretor Escolar (EEEP)",
+    "n": 24,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/09/comunicado1332023cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "Pública Estadual de Ensino do Ceará. GABARITO 1"
+     ]
+    },
+    "data": "2023-08-20"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "seduc-ce-diretores-eeep-2023",
+  "nome": "SEDUC-CE 2023 - Diretores (EEEP)",
+  "ano": 2023,
+  "orgao": "SEDUC-CE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/selecaodiretoreeep/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/11/selecaodiretoreeep2023g1.pdf",
+    "cargo": "Diretor Escolar (EEEP)",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/11/comunicado2072023cevr.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2023-11-12"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "seduc-ce-gestores-2023",
+  "nome": "SEDUC-CE 2023 - Gestores Escolares",
+  "ano": 2023,
+  "orgao": "SEDUC-CE",
+  "esfera": "estadual",
+  "pagina": "https://www.cev.uece.br/selecaogestoresregulares/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2023/11/selecaogestores2023g1.pdf",
+    "cargo": "Gestor Escolar",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2023/12/comunicado2062023cev2.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2023-11-12"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "taua-prefeitura-2025",
+  "nome": "Prefeitura de Tauá 2025",
+  "ano": 2025,
+  "orgao": "Prefeitura de Tauá",
+  "esfera": "municipal",
+  "pagina": "https://www.cev.uece.br/concurso-taua-2025/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-ENSINO-FUNDAMENTAL-ANOS-INICIAIS.pdf",
+    "cargo": "Professor - Anos Iniciais",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "ANOS INICIAIS DO ENSINO FUNDAMENTAL - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-AGENTE-DE-TRANSITO.pdf",
+    "cargo": "Agente de Trânsito",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "AGENTE DE TRÂNSITO - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-CADASTRADOR-DE-TRIBUTOS-MUNICIPAIS.pdf",
+    "cargo": "Cadastrador de Tributos Municipais",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "CADASTRADOR DE TRIBUTOS MUNICIPAIS- GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-FISCAL-de-obras-e-posturas.pdf",
+    "cargo": "Fiscal de Obras e Posturas",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "FISCAL DE OBRAS E POSTURAS - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-GUARDA-MUNICIPA.pdf",
+    "cargo": "Guarda Municipal",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "GUARDA MUNICIPAL - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-EDUCACAO-ESPECIAL.pdf",
+    "cargo": "Professor - Educação Especial",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BÁSICA NÍVEL II - EDUCAÇÃO ESPECIAL - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-EDUCACAO-INFANTIL.pdf",
+    "cargo": "Professor - Educação Infantil",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BÁSICA NÍVEL II - EDUCAÇÃO INFANTIL - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-CIENCIAS.pdf",
+    "cargo": "Professor - Ciências",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BÁSICA NÍVEL II - CIÊNCIAS - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-GEOGRAFIA-E-HISTORIA.pdf",
+    "cargo": "Professor - História e Geografia",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BÁSICA NÍVEL II - HISTÓRIA E GEOGRAFIA - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-LINGUA-ESPANHOLA.pdf",
+    "cargo": "Professor - Língua Espanhola",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BÁSICA NÍVEL II - LÍNGUA ESPANHOLA - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-LINGUA-INGLES.pdf",
+    "cargo": "Professor - Língua Inglesa",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BÁSICA NÍVEL II - LÍNGUA INGLESA - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-L-PORTUGUESA.pdf",
+    "cargo": "Professor - Língua Portuguesa",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BÁSICA NÍVEL II - LÍNGUA PORTUGUESA - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-MATEMATICA.pdf",
+    "cargo": "Professor - Matemática",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "BÁSICA NÍVEL II - MATEMÁTICA - GABARITO DEFINITIVO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-ANALISTA-AMBIENTAL.pdf",
+    "cargo": "Analista Ambiental",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "ANALISTA AMBIENTAL - GABARITO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-ASSISTENTE-SOCIAL.pdf",
+    "cargo": "Assistente Social",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "ASSISTENTE SOCIAL - GABARITO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-ENG-AGRONOMO.pdf",
+    "cargo": "Engenheiro Agrônomo",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "ENGENHEIRO AGRÔNOMO - GABARITO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-FISCAL-AMBIENTAL.pdf",
+    "cargo": "Fiscal Ambiental",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "FISCAL AMBIENTAL - GABARITO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-MEDICO-VETERINARIO.pdf",
+    "cargo": "Médico Veterinário",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "MÉDICO VETERINÁRIO - GABARITO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-NUTRICIONIST.pdf",
+    "cargo": "Nutricionista",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "NUTRICIONISTA - GABARITO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-PSICOLOGIA.pdf",
+    "cargo": "Psicólogo",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "PSICÓLOGO - GABARITO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/GABARITO-1-SECRETARIO-ESCOLAR.pdf",
+    "cargo": "Secretário Escolar",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2025/12/comunicado2682025cev.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "SECRETÁRIO ESCOLAR - GABARITO 1"
+     ]
+    },
+    "data": "2025-12-07"
+   }
+  ]
+ },
+ {
+  "banca": "funece",
+  "slug": "quixeramobim-prefeitura-2019",
+  "nome": "Prefeitura de Quixeramobim 2019",
+  "ano": 2019,
+  "orgao": "Prefeitura de Quixeramobim",
+  "esfera": "municipal",
+  "pagina": "https://www.cev.uece.br/2019/06/19/selecao-publica-de-quixeramobim-2019/",
+  "provas": [
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/3dentistag1.pdf",
+    "cargo": "Dentista PSF",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 3) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/4educadorfisg1.pdf",
+    "cargo": "Educador Físico",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 4) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/5enfermeirog1.pdf",
+    "cargo": "Enfermeiro",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 5) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/6engeletricistag1.pdf",
+    "cargo": "Engenheiro Eletricista",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 6) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2022/02/7farmaceuticog1.pdf",
+    "cargo": "Farmacêutico",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 7) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/8fisioterapeutag1.pdf",
+    "cargo": "Fisioterapeuta",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 8) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/9medicoclinicog1.pdf",
+    "cargo": "Médico Clínico PSF e SAD",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGOS 9 e 10) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/11psiquiatrag1.pdf",
+    "cargo": "Médico Psiquiatra",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 11) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/12nutricionistag1.pdf",
+    "cargo": "Nutricionista",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 12) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/13pedagogog1.pdf",
+    "cargo": "Pedagogo",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGOS 13 e 14) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/17tecanalisedadosg1.pdf",
+    "cargo": "Técnico de Análise de Dados",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 17) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/18tecnivelsuperiorg1.pdf",
+    "cargo": "Técnico de Nível Superior",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 18) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/19terapeutaocupacionalg1.pdf",
+    "cargo": "Terapeuta Ocupacional",
+    "n": 60,
+    "tipo": "1",
+    "nivel": "superior",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 19) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/20tecenfermagemg1.pdf",
+    "cargo": "Técnico de Enfermagem",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 20) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/21tecimobilizacaoortopedicag1.pdf",
+    "cargo": "Técnico de Imobilização Ortopédica",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 21) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/22tecsegurancatrabg1.pdf",
+    "cargo": "Técnico de Segurança do Trabalho",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGO 22) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   },
+   {
+    "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/24nivelmediog1.pdf",
+    "cargo": "Funções de Nível Médio",
+    "n": 50,
+    "tipo": "1",
+    "nivel": "medio",
+    "gabarito": {
+     "url": "https://www.cev.uece.br/wp-content/uploads/2021/10/comunicado632019.pdf",
+     "situacao": "definitivo",
+     "apos": [
+      "(CÓDIGOS 24 a 85) GABARITO 1 - DEFINITIVO"
+     ]
+    },
+    "data": "2019-08-04"
+   }
+  ]
  }
 ]

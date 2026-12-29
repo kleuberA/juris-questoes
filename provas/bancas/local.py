@@ -15,6 +15,8 @@ from .oficiais import ler_gabarito_pdf, ler_prova
 NOMES = {"fcc": "FCC", "ibfc": "IBFC", "quadrix": "Quadrix", "consulplan": "Consulplan", "idecan": "Idecan",
          "ibade": "Ibade", "selecon": "Selecon", "fepese": "Fepese", "iades": "Iades", "vunesp": "Vunesp",
          "aocp": "Instituto AOCP", "fundatec": "Fundatec", "fgv": "FGV", "cebraspe": "Cebraspe", "ibgp": "IBGP",
+         "cesgranrio": "Cesgranrio", "access": "Instituto ACCESS", "idcap": "IDCAP", "fundep": "FUNDEP", "ibam": "IBAM",
+         "consulpam": "ConsulPAM", "funece": "FUNECE (CEV/UECE)", "nossorumo": "Instituto Nosso Rumo",
          "propria": "Banca própria do órgão"}
 
 

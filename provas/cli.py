@@ -28,6 +28,7 @@
     python -m provas recoletar [--banca oab] [--concurso cprm]   # relê do cache tudo que já está no banco
     python -m provas mapa [--ano 2026] [--cargo juiz] [--disciplina penal] [--por norma] [--csv x.csv]
     python -m provas areas [--manter penal "direito civil" | --manter direito | --tudo]   # só as áreas que você quer
+    python -m provas importar-pasta                   # os PDFs que você baixou: baixadas/<banca>/<concurso e ano>/
     python -m provas importar-pdf fcc --prova p.pdf --gabarito g.pdf --nome "TRT 2 - Analista" --ano 2024
     python -m provas diagnostico                      # onde o sistema tem dificuldade e por quê, com exemplos
     python -m provas autopilot                        # todas as bancas, de 2019 até hoje, e tudo que vem depois
@@ -39,6 +40,7 @@ import time
 from pathlib import Path
 
 from .bancas import ADAPTERS, adapter as obter_adapter
+from .bancas.pasta import PASTA_BAIXADAS
 from .core.db import Banco
 from .enrich.disciplinas import classificar_banco as classificar_disciplinas
 from .core.models import CARGO_UNICO
@@ -244,6 +246,10 @@ def main(argv=None):
     s.add_argument("--questoes", type=int, help="quantas questões a prova tem (para conferir a leitura)")
     s.add_argument("--preliminar", action="store_true", help="o gabarito é o preliminar")
 
+    s = sub.add_parser("importar-pasta", help="importa de uma vez os PDFs que você baixou: baixadas/<banca>/<concurso e ano>/")
+    s.add_argument("pasta", nargs="?", default=PASTA_BAIXADAS, help=f"padrão: {PASTA_BAIXADAS}")
+    s.add_argument("--refazer", action="store_true", help="relê também as pastas que já entraram")
+
     s = sub.add_parser("coletar-lote", help="coleta N concursos de uma ou mais bancas")
     s.add_argument("bancas", nargs="+", help="ex.: fgv oab")
     s.add_argument("-n", type=int, default=10, help="concursos por banca (padrão 10)")
@@ -422,6 +428,14 @@ def main(argv=None):
             coletar(local, local.slug, db, data, Politica(), local.cliente())
             db.con.commit()
             _enriquecer(data / "provas.db")
+        elif args.cmd == "importar-pasta":
+            from .bancas.pasta import importar, preparar
+            if preparar(args.pasta):
+                print(f"Criei a pasta {args.pasta} com uma subpasta por banca. Dentro de cada uma, crie uma pasta por concurso (com o ano no "
+                      "nome), ponha a prova e o gabarito e rode este comando de novo.")
+            elif importar(args.pasta, db, data, Politica(), refazer=args.refazer):
+                db.con.commit()
+                _enriquecer(data / "provas.db")
         elif args.cmd == "coletar-lote":
             pol = Politica(todos_tipos=args.todos_tipos, cargos=tuple(args.cargo),
                            gabarito=args.gabarito)
@@ -458,6 +472,10 @@ def main(argv=None):
         elif args.cmd == "recoletar":
             alvo = [tuple(r) for r in db.con.execute("SELECT banca_id, slug FROM concurso ORDER BY banca_id, slug")
                     if (not args.banca or r[0] in args.banca) and (not args.concurso or r[1] in args.concurso)]
+            a_mao = {r[0] for r in db.con.execute("SELECT DISTINCT concurso_id FROM caderno WHERE url_prova LIKE 'arquivo:///%'")}
+            if fora := [r for r in alvo if ":".join(r) in a_mao]:       # não têm site: só a pasta sabe qual é o gabarito
+                alvo = [r for r in alvo if r not in fora]
+                print(f"{len(fora)} concurso(s) que você importou à mão ficam como estão (para reler: python -m provas importar-pasta --refazer)")
             print(f"{len(alvo)} concurso(s) a reler (PDFs já baixados vêm do cache)")
             cliente, erros = Cliente(delay=args.delay), []
             for i, (banca, slug) in enumerate(alvo, 1):

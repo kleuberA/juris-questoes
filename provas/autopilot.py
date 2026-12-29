@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import rodada
 from .bancas import adapter as obter_adapter
+from .bancas.pasta import PASTA_BAIXADAS
 from .core.http import Cliente
 from .lote import imprimir_relatorio, mais_demorados
 from .pipeline import Politica
@@ -66,6 +67,10 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
                             conexoes=conexoes, processos=processos)
     db.con.commit()
     imprimir_relatorio(resumos)
+    if Path(PASTA_BAIXADAS).is_dir():       # os PDFs que a pessoa baixou das bancas que não aceitam robô
+        from .bancas.pasta import importar
+        print(f"provas baixadas à mão ({PASTA_BAIXADAS}/): {importar(PASTA_BAIXADAS, db, data, Politica(), refazer=refazer)} caderno(s)")
+        db.con.commit()
     if pedacos := db.tirar_fragmentos():
         print(f"cadernos pela metade retirados (outro tipo da mesma prova está inteiro no banco): {pedacos}")
     if velhos := db.tirar_leituras_velhas():
