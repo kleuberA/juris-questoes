@@ -17,10 +17,12 @@ import requests
 
 from provas.bancas import ADAPTERS
 from provas.bancas.local import ProvaLocal
-from provas.bancas.oficiais import catalogo, ler_gabarito_pdf
+from provas.bancas.oficiais import catalogo, ler_gabarito_pdf, ler_prova
+from provas.confianca import conferir_prova
 from provas.core.db import Banco
+from provas.core.gabarito_posicional import conferir, ler_trechos
 from provas.core.http import PASTA_CERTS, Cliente
-from provas.core.leitor import juntar, ler_questoes, ler_respostas, linhas_do_pdf, recortar
+from provas.core.leitor import Linha, juntar, ler_itens, ler_questoes, ler_respostas, linhas_do_pdf, recortar
 from provas.enrich import normas
 from provas.pipeline import coletar, destino_pdf
 
@@ -201,6 +203,106 @@ class TestCatalogo(unittest.TestCase):
 
     def test_fragmento_usa_o_mesmo_arquivo(self):
         self.assertEqual(destino_pdf("x", "https://a/b.pdf#um"), destino_pdf("x", "https://a/b.pdf#dois"))
+
+
+class TestCertoErrado(unittest.TestCase):
+    """Cadernos de certo/errado (MPSC 2024) e de verdadeiro/falso (MPSC 2019)."""
+
+    def test_numero_na_margem_e_comando(self):
+        def linha(x, t):
+            return Linha(t, x)
+        itens = ler_itens([
+            linha(50, "DIREITO CIVIL"), linha(50, "Com base no Código Civil, julgue os itens a seguir."),
+            linha(50, "1 A capacidade civil plena"), linha(70, "2 anos depois do prazo é presumida."),       # número dentro do item
+            linha(50, "2 O domicílio é o lugar da residência."),
+            linha(50, "DIREITO PENAL"), linha(50, "Julgue o item a seguir."),
+            linha(50, "3 O dolo é presumido."), linha(50, "4 A culpa exige previsão legal.")])
+        self.assertEqual([q.numero for q in itens], [1, 2, 3, 4])
+        self.assertEqual(juntar(itens[0].enunciado), "A capacidade civil plena 2 anos depois do prazo é presumida.")
+        self.assertEqual([q.disciplina for q in itens], ["DIREITO CIVIL"] * 2 + ["DIREITO PENAL"] * 2)
+        self.assertEqual(itens[1].apoio, "Com base no Código Civil, julgue os itens a seguir.")
+        self.assertEqual([itens[2].apoio, itens[3].apoio], ["Julgue o item a seguir.", None])       # "o item": só um
+
+    def test_texto_que_nao_se_entende_para_a_leitura(self):
+        with self.assertRaises(ValueError):
+            ler_itens([Linha("1 A posse que se prolonga", 50), Linha("sem oposição é mansa.", 50), Linha("2 O prazo é de dez anos.", 50)])
+
+    def _verdadeiro_falso(self, ordinais=range(1, 25)):
+        return [t for n in ordinais for t in (f"{n}ª QUESTÃO:", f"(   ) O enunciado numero {'abcdefghijklmnopqrstuvwxyz'[n - 1] * 3} trata do prazo.")]
+
+    def test_parenteses_fora_de_ordem(self):
+        self.assertEqual([q.numero for q in ler_itens(self._verdadeiro_falso())], list(range(1, 25)))
+        with self.assertRaises(ValueError):
+            ler_itens(self._verdadeiro_falso([*range(1, 22), 23, 22, 24]))
+
+    def test_gabarito_v_f_com_nota_no_meio_e_conferencia(self):
+        certo = {n: "VFFVF"[n % 5] for n in range(1, 41)}
+        certo[7] = "ANULADA"
+        with tempfile.TemporaryDirectory() as d:
+            g, p = Path(d, "g.pdf"), Path(d, "p.pdf")
+            linhas = [(60, 60, "GABARITO - PROVA MATUTINA")]
+            for n in range(1, 33):
+                linhas += [(60, 60 + 18 * n, str(n)), (90, 60 + 18 * n, certo[n] + ("1" if n == 3 else ""))]
+            linhas += [(60, 700, "1 Publicação original, em 15/07/2019, constava como resposta certa F. Em 17/07/2019, foi"),
+                       (60, 712, "retificado para V."), (60, 800, "30")]
+            pdf(g, [linhas, [(x, 60 + 18 * (n - 32), t) for n in range(33, 41) for x, t in ((60, str(n)), (90, certo[n]))]
+                    + [t for n in range(1, 26) for t in ((300, 60 + 18 * n, str(n)), (330, 60 + 18 * n, "VF"[n % 2]))]])
+            v = ler_gabarito_pdf(g, ["PROVA MATUTINA"], None, 40, formato="certo_errado").respostas
+            self.assertEqual({n: r.letra for n, r in v.items()}, {n: {"V": "C", "F": "E"}.get(c) for n, c in certo.items()})
+            ok, outra, _ = conferir({n: (r.letra or "*", True) for n, r in v.items()}, ler_trechos(g))
+            self.assertEqual((len(ok), outra), (40, {}))        # 33-40, na outra página, só valem emendadas às 1-32
+
+            corpo = self._verdadeiro_falso()
+            pdf(p, [[(60, 60 + 14 * k, t) for k, t in enumerate(corpo)]])
+            qs, _, _ = ler_prova(p, Path(d), formato="certo_errado")
+            self.assertEqual({q.numero: q.alternativas for q in qs}, {n: {"C": "Certo", "E": "Errado"} for n in range(1, 25)})
+            r = conferir_prova(p, [(q.numero, "C", q.enunciado, "Certo", True) for q in qs])
+            self.assertEqual(set(r.values()), {("ok", "ok")})
+
+    def test_tabela_de_letras_nao_serve_para_certo_errado(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = Path(d, "g.pdf")
+            pdf(g, [[(60, 60 + 14 * n, f"{n} {'ABCDE'[n % 5]}") for n in range(1, 21)]])
+            self.assertFalse(ler_gabarito_pdf(g, None, None, 20, formato="certo_errado").respostas)
+
+
+class TestProvasDoMinisterioPublico(unittest.TestCase):
+    def test_cabecalho_de_grupo_no_meio_da_alternativa(self):       # MPF: "- 5 -" e "GRUPO I" abrem toda página
+        linhas = questoes(6, letras="ABCD")
+        k = linhas.index("(D) opção D da questão 3.")
+        linhas[k:k + 1] = ["(D) opção D", "- 5 -", "GRUPO I", "da questão 3."]
+        qs = ler_questoes(["GRUPO I", *linhas])
+        self.assertEqual(juntar(qs[2].alternativas["D"]), "opção D da questão 3.")
+        self.assertIsNone(qs[3].apoio)
+
+    def test_afirmativas_impressas_depois_das_alternativas(self):
+        linhas = questoes(6, letras="ABCD")
+        k = linhas.index("(D) opção D da questão 3.")
+        linhas[linhas.index("3. Sobre o tema 3, assinale a alternativa correta.")] = "3. Consideradas as afirmativas abaixo, marque:"
+        linhas[k + 1:k + 1] = ["I – A citação é obrigatória.", "II – O prazo é em dobro."]
+        qs = ler_questoes(linhas)
+        self.assertEqual(juntar(qs[2].enunciado),
+                         "Consideradas as afirmativas abaixo, marque: I – A citação é obrigatória. II – O prazo é em dobro.")
+        self.assertEqual(juntar(qs[2].alternativas["D"]), "opção D da questão 3.")
+
+    def test_uma_letra_digitada_em_minuscula(self):                  # MPT 2024, questão 25
+        linhas = questoes(6)
+        linhas[linhas.index("(C) opção C da questão 3.")] = "(c) opção C da questão 3."
+        qs = ler_questoes(linhas)
+        self.assertEqual([len(q.alternativas) for q in qs], [5] * 6)
+        self.assertEqual(juntar(qs[2].alternativas["C"]), "opção C da questão 3.")
+
+    def test_quadrinho_de_marcar_e_nao_respondida(self):
+        linhas = []
+        for n in range(1, 7):
+            linhas += [f"{n}. Sobre o tema {n}, assinale a alternativa correta.",
+                       *(f"{a}{'' if n == 3 else ')'} ( ) opção {a} da questão {n}." for a in "abcd"), "e) Não respondida."]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "p.pdf")
+            pdf(p, [[(60, 60 + 14 * k, t) for k, t in enumerate(linhas)]])
+            qs, _, _ = ler_prova(p, Path(d))
+        self.assertEqual([list(q.alternativas) for q in qs], [list("ABCD")] * 6)
+        self.assertEqual(qs[2].alternativas["B"], "opção b da questão 3.")
 
 
 class TestLeitorDaFunece(unittest.TestCase):

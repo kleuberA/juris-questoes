@@ -9,6 +9,7 @@ crie `provas/bancas/<id>.py` com uma classe `BancaAdapter`, registre em `provas/
   provas, `trecho.apos` são os títulos que antecedem o caderno (em sequência) e `trecho.ate` o que vem depois; dois
   cadernos do mesmo PDF se distinguem por `#algo` no fim da `url`. Se o gabarito tem várias tabelas, `gabarito.apos` são
   os títulos acima da certa. Anulação ou errata publicada à parte entra em `gabarito.anuladas` e `erratas`.
+  Prova de certo/errado ou de verdadeiro/falso leva `"formato": "certo_errado"`. Abra antes o robots.txt do site: pasta proibida fica fora.
   Uma banca nova no catálogo é uma subclasse de duas linhas em `provas/bancas/oficiais.py`.
 - **Você tem os PDFs no computador?** `python -m provas importar-pdf <banca> --prova p.pdf --gabarito g.pdf --nome "..." --ano 2024`.
   Muitos de uma vez: ponha em `baixadas/<banca>/<concurso e ano>/` e rode `python -m provas importar-pasta` (o autopilot também lê).

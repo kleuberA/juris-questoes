@@ -15,6 +15,7 @@ from collections import defaultdict
 NUMERO = re.compile(r"0*(\d{1,3})[ºª.):]?[-–]?")          # "11", "11.", "11-"
 JUNTOS = re.compile(r"0*(\d{1,3})[.)\-–:]+([A-E]|\*|ANULADA)(\*{0,2})", re.I)     # "01-A", "13.B"
 MARCA = re.compile(r"\*?([A-E])\*{0,2}|(\*{1,2}|#|[XN]|anulad[ao]s?|nula)", re.I)
+VERDADEIRO_FALSO = re.compile(r"([VF])\d?")      # página com tabela de V e F (MPSC 2019): são o C e o E; "V1" chama uma nota
 TRACO = re.compile(r"[-–—:.|]+")
 ANULADA = "*"
 MIN_TRECHO, MIN_TRECHO_CE = 5, 10
@@ -145,14 +146,35 @@ def _janelas(itens):
     return saida
 
 
+def _emendar(antes, depois):
+    """Coluna partida pela página: 1-32 no pé de uma e 33-40 no alto da outra. Só quando uma única coluna para em 32 e uma
+    única começa em 33."""
+    def unica(trechos, ponta):
+        por_ponta = defaultdict(list)
+        for t in trechos:
+            por_ponta[ponta(t)].append(t)
+        maiores = {n: max(ts, key=len) for n, ts in por_ponta.items()}
+        return {n: t for n, t in maiores.items() if all(x.items() <= t.items() for x in por_ponta[n])}
+    fins, comecos = unica(antes, max), unica(depois, min)
+    return [{**fins[n], **comecos[n + 1]} for n in fins if n + 1 in comecos]
+
+
 def ler_trechos(pdf):
     """Todos os trechos de respostas do PDF: [{número: letra ou '*'}]."""
     import pymupdf
-    saida, corrido = [], []
+    saida, corrido, anteriores = [], [], []
     with pymupdf.open(str(pdf)) as d:
         for pagina in d:
-            for pares in _pares_da_pagina([w[:5] for w in pagina.get_text("words")]):
-                saida += _trechos(pares)
+            palavras = [w[:5] for w in pagina.get_text("words")]
+            vf = [VERDADEIRO_FALSO.fullmatch(w[4]) for w in palavras]
+            e_vf = min(sum(m is not None and m[1] == v for m in vf) for v in "VF") >= MIN_TRECHO_CE
+            if e_vf:
+                palavras = [(*w[:4], "C" if m[1] == "V" else "E") if m else w for w, m in zip(palavras, vf)]
+            da_pagina = [t for pares in _pares_da_pagina(palavras) for t in _trechos(pares)]
+            saida += da_pagina
+            if e_vf:
+                saida += _emendar(anteriores, da_pagina)
+            anteriores = da_pagina if e_vf else []
             corrido += [w[4] for w in pagina.get_text("words", sort=False)]
     itens = _respostas_no_texto(" ".join(corrido))
     return saida + _janelas(itens) if len(itens) >= MIN_TRECHO else saida

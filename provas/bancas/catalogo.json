@@ -2307,5 +2307,199 @@
     "data": "2019-08-04"
    }
   ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mpt-procurador-2020",
+  "nome": "MPT - 21º Concurso para Procurador do Trabalho",
+  "ano": 2020,
+  "orgao": "MPT",
+  "esfera": "federal",
+  "pagina": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/21o-concurso",
+  "provas": [
+   {
+    "url": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/21o-concurso/1a-prova-objetiva/prova-objetiva1.pdf",
+    "cargo": "Procurador do Trabalho",
+    "data": "2020-03-08",
+    "n": 100,
+    "gabarito": {
+     "url": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/21o-concurso/1a-prova-objetiva/gabarito-definitivo21.pdf",
+     "situacao": "definitivo"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mpt-procurador-2022",
+  "nome": "MPT - 22º Concurso para Procurador do Trabalho",
+  "ano": 2022,
+  "orgao": "MPT",
+  "esfera": "federal",
+  "pagina": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/22o-concurso",
+  "provas": [
+   {
+    "url": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/22o-concurso/1a-prova-objetiva/prova-final.pdf",
+    "cargo": "Procurador do Trabalho",
+    "data": "2022-11-13",
+    "n": 100,
+    "gabarito": {
+     "url": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/22o-concurso/1a-prova-objetiva/gabarito-definitivo22.pdf",
+     "situacao": "definitivo"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mpt-procurador-2024",
+  "nome": "MPT - 23º Concurso para Procurador do Trabalho",
+  "ano": 2024,
+  "orgao": "MPT",
+  "esfera": "federal",
+  "pagina": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/23o-concurso",
+  "provas": [
+   {
+    "url": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/23o-concurso/1a-prova-objetiva/arquivo-completo-final-para-grafica.pdf",
+    "cargo": "Procurador do Trabalho",
+    "data": "2024-04-07",
+    "n": 100,
+    "gabarito": {
+     "url": "https://mpt.mp.br/pgt/trabalho-mpt/procurador/23o-concurso/1a-prova-objetiva/gabarito-definitivo23.pdf",
+     "situacao": "definitivo"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mpf-procurador-2025",
+  "nome": "MPF - 31º Concurso para Procurador da República",
+  "ano": 2025,
+  "orgao": "MPF",
+  "esfera": "federal",
+  "pagina": "https://www.mpf.mp.br/o-mpf/sobre-o-mpf/estagios-e-concursos/concursos-de-procuradores/31o-concurso",
+  "provas": [
+   {
+    "url": "https://www.mpf.mp.br/o-mpf/sobre-o-mpf/estagios-e-concursos/concursos-de-procuradores/31o-concurso/documentos/prova-objetiva/@@download/file",
+    "cargo": "Procurador da República",
+    "data": "2025-06-29",
+    "n": 120,
+    "gabarito": {
+     "url": "https://www.mpf.mp.br/o-mpf/sobre-o-mpf/estagios-e-concursos/concursos-de-procuradores/31o-concurso/documentos/gabarito-oficial/@@download/file",
+     "situacao": "definitivo"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mpf-procurador-2022",
+  "nome": "MPF - 30º Concurso para Procurador da República",
+  "ano": 2022,
+  "orgao": "MPF",
+  "esfera": "federal",
+  "pagina": "https://www.mpf.mp.br/o-mpf/sobre-o-mpf/estagios-e-concursos/concursos-de-procuradores/concursos-anteriores/30-concurso",
+  "provas": [
+   {
+    "url": "https://www.mpf.mp.br/o-mpf/sobre-o-mpf/estagios-e-concursos/concursos-de-procuradores/concursos-anteriores/30-concurso/documentos/prova-objetiva-30o-27nov22.pdf/@@download/file",
+    "cargo": "Procurador da República",
+    "data": "2022-11-27",
+    "n": 120,
+    "trecho": {
+     "apos": [
+      "E LEVADA PELO CANDIDATO"
+     ]
+    },
+    "gabarito": {
+     "url": "https://www.mpf.mp.br/o-mpf/sobre-o-mpf/estagios-e-concursos/concursos-de-procuradores/concursos-anteriores/30-concurso/gabarito-oficial/@@download/file",
+     "situacao": "definitivo"
+    }
+   }
+  ]
+ },
+ {
+  "banca": "propria",
+  "slug": "mpsc-promotor-2019",
+  "nome": "MPSC - 41º Concurso para Promotor de Justiça",
+  "ano": 2019,
+  "orgao": "MPSC",
+  "esfera": "estadual",
+  "pagina": "https://www.mpsc.mp.br/concurso-promotor-de-justica/concursos-anteriores-pj/41%C2%BA-concurso",
+  "provas": [
+   {
+    "url": "https://www.mpsc.mp.br/documents/d/guest/pdf-prova-preambular-objetiva-matutino-1",
+    "cargo": "Promotor de Justiça - fase matutina",
+    "data": "2019-07-14",
+    "n": 200,
+    "formato": "certo_errado",
+    "gabarito": {
+     "url": "https://www.mpsc.mp.br/documents/d/guest/9-comunicado",
+     "situacao": "definitivo",
+     "apos": [
+      "Em face do julgamento dos recursos",
+      "PROVA PREAMBULAR – MATUTINA"
+     ]
+    }
+   },
+   {
+    "url": "https://www.mpsc.mp.br/documents/d/guest/pdf-prova-preambular-objetiva-vespertina-1",
+    "cargo": "Promotor de Justiça - fase vespertina",
+    "data": "2019-07-14",
+    "n": 200,
+    "formato": "certo_errado",
+    "gabarito": {
+     "url": "https://www.mpsc.mp.br/documents/d/guest/9-comunicado",
+     "situacao": "definitivo",
+     "apos": [
+      "Em face do julgamento dos recursos",
+      "PROVA PREAMBULAR – VESPERTINA"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "banca": "consulplan",
+  "slug": "mpsc-promotor-2024",
+  "nome": "MPSC - 44º Concurso para Promotor de Justiça",
+  "ano": 2024,
+  "orgao": "MPSC",
+  "esfera": "estadual",
+  "pagina": "https://www.mpsc.mp.br/44-concurso",
+  "provas": [
+   {
+    "url": "https://www.mpsc.mp.br/documents/d/guest/promotor-de-just-subst-tipo-1-branca-p1-fase-matutina-objetiva-",
+    "cargo": "Promotor de Justiça - fase matutina",
+    "data": "2024-03-17",
+    "n": 200,
+    "formato": "certo_errado",
+    "gabarito": {
+     "url": "https://www.mpsc.mp.br/documents/d/guest/gabarito-oficial-definitivo",
+     "situacao": "definitivo",
+     "apos": [
+      "P1 – FASE MATUTINA OBJETIVA",
+      "TIPO 1"
+     ]
+    },
+    "tipo": "1"
+   },
+   {
+    "url": "https://www.mpsc.mp.br/documents/d/guest/promotor-de-just-subst-tipo-1-branca-p2-fase-vespertina-objetiva-1",
+    "cargo": "Promotor de Justiça - fase vespertina",
+    "data": "2024-03-17",
+    "n": 200,
+    "formato": "certo_errado",
+    "gabarito": {
+     "url": "https://www.mpsc.mp.br/documents/d/guest/gabarito-oficial-definitivo",
+     "situacao": "definitivo",
+     "apos": [
+      "P2 – FASE VESPERTINA OBJETIVA",
+      "TIPO 1"
+     ]
+    },
+    "tipo": "1"
+   }
+  ]
  }
 ]
