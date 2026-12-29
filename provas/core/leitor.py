@@ -36,6 +36,7 @@ REGEX_APOIO = re.compile(
     r"(?:textos?|figura|gr[áa]fico|tabela|charge)\b.{0,160}quest|(?:instru[çc][ãa]o|aten[çc][ãa]o)\s*:|(?:o texto|a figura|as quest[õo]es)\b.{0,60}"
     r"(?:quest[õo]es|refere)|para responder [àa]s?\s+quest|read (?:the )?text)")
 REGEX_AGRUPADOR = re.compile(r"(?i)^\s*(?:bloco|eixo|grupo(?:\s+tem[áa]tico)?|parte|m[óo]dulo)\s+(?:[ivx]+|\d+)\b\s*[-–:]?\s*(.*)$")
+REGEX_NUMERO_DA_PAGINA = re.compile(r"^\s*[-–]\s*\d{1,3}\s*[-–]\s*$")
 REGEX_NOME_DO_CADERNO = re.compile(r"(?i)^\s*(?:prova\s+\d+|gabarito\s+\d+)\b|^\s*(?:manh[ãa]|tarde)\b")
 REGEX_NUMERO_LEI = re.compile(
     r"((?:Lei|Leis|Decreto|Decreto-Lei|Complementar|Federal|Estadual|Municipal|Constitucional|Provimento|Resolu[çc][ãa]o|S[úu]mula|Vinculante"
@@ -119,6 +120,15 @@ def _alinhar_marcadores(linhas):
     return saida
 
 
+class Linha(str):
+    """Texto de uma linha que lembra onde ela começa na página (`x`): em prova de certo/errado é o recuo que separa o item
+    do comando seguinte."""
+    def __new__(cls, texto, x=None):
+        linha = super().__new__(cls, texto)
+        linha.x = x
+        return linha
+
+
 def _agrupar(linhas):
     """Pedaços na mesma altura são uma linha só (texto justificado sai palavra por palavra em alguns PDFs)."""
     saida = []
@@ -128,7 +138,8 @@ def _agrupar(linhas):
             saida[-1][1].append((x0, texto))
         else:
             saida.append([meio, [(x0, texto)]])
-    return [(meio, " ".join(t.strip() for _, t in sorted(partes, key=lambda p: p[0]))) for meio, partes in saida]
+    return [(meio, Linha(" ".join(t.strip() for _, t in sorted(partes, key=lambda p: p[0])), min(x for x, _ in partes)))
+            for meio, partes in saida]
 
 
 def _sem_repetidas(paginas):
@@ -341,6 +352,38 @@ def _alternativas_em_outro_estilo(q):
             return
 
 
+def _letra_trocada(q):
+    """"(A) ... (B) ... (c) ... (D) ...": uma letra digitada em minúscula colou o resto na alternativa anterior."""
+    corpo = [*q.enunciado, *(l for a, v in q.alternativas.items() for l in (f"({a}) {v[0]}", *v[1:]))]
+    novas, _ = _segmentar(["1", *corpo], ESTILOS_NUMERO["solto"], re.compile(ESTILOS_ALTERNATIVA["(A)"].pattern, re.I))
+    if novas and novas[0].completa and novas[0].enunciado == q.enunciado:
+        q.alternativas = novas[0].alternativas
+
+
+def _sem_grupo_repetido(linhas):
+    """MPF: toda página abre com "- 5 -" e "GRUPO I". Repetido, é cabeçalho no meio de uma questão, não começo de seção."""
+    saida, grupo = [], None
+    for l in linhas:
+        if REGEX_AGRUPADOR.match(l):
+            if saida and REGEX_NUMERO_DA_PAGINA.match(saida[-1]):
+                saida.pop()
+                if l.strip() == grupo:
+                    continue
+            grupo = l.strip()
+        saida.append(l)
+    return saida
+
+
+def _afirmativas_depois(q):
+    """"Consideradas as afirmativas abaixo, marque: a)... d)... I - ... II - ...": as afirmativas são do enunciado."""
+    if not q.alternativas or not re.search(r"(?i)\b(?:afirmativas|assertivas|proposições|itens)\s+abaixo\b", juntar(q.enunciado)):
+        return
+    linhas = q.alternativas[max(q.alternativas)]
+    k = next((k for k, l in enumerate(linhas) if k and re.match(r"I\s*[-–)]\s", l) and FIM_DE_FRASE.search(linhas[k - 1])), None)
+    if k and not any(re.match(r"I\s*[-–)]\s", l) for l in q.enunciado):
+        q.enunciado, q.alternativas[max(q.alternativas)] = [*q.enunciado, *linhas[k:]], linhas[:k]
+
+
 def _faixa_citada(texto):
     m = re.search(r"(?i)quest[õo]es\s+(?:de\s+n[úu]meros?\s+|de\s+)?0*(\d{1,3})\s*(?:a|à|e|até|to|-|–)\s*0*(\d{1,3})", texto)
     return (int(m.group(1)), int(m.group(2))) if m and int(m.group(1)) <= int(m.group(2)) else None
@@ -441,7 +484,7 @@ def _apoio_da_questao(q, textos):
 
 def ler_questoes(linhas, primeiro=1):
     """[Lida] do caderno, no estilo de numeração que rende mais questões completas."""
-    linhas = _abrir_alternativas(linhas)
+    linhas = _abrir_alternativas(_sem_grupo_repetido(linhas))
     melhor, nota_melhor = ([], 0), (-1, 0)
     for rx_num in ESTILOS_NUMERO.values():
         for rx_alt in ESTILOS_ALTERNATIVA.values():
@@ -464,6 +507,9 @@ def ler_questoes(linhas, primeiro=1):
     for q in qs:
         if not q.alternativas:
             _alternativas_em_outro_estilo(q)
+        elif not q.completa:
+            _letra_trocada(q)
+        _afirmativas_depois(q)
     quatro = sum(len(q.alternativas) == 4 for q in qs) > len(qs) / 2
     for q in qs:        # "(E)" impresso por engano, sem texto, numa prova de quatro alternativas
         if quatro and len(q.alternativas) == 5 and not juntar(q.alternativas["E"]):
@@ -491,6 +537,82 @@ def ler_questoes(linhas, primeiro=1):
             _encerrar_ultima(q)
         q.apoio = _apoio_da_questao(q, textos)
     return qs
+
+
+REGEX_ITEM = re.compile(r"^\s*0*(\d{1,3})\s+(\S.*)$")                 # "03 É constitucional lei estadual que..."
+REGEX_ITEM_PARENTESES = re.compile(r"^\s*\(\s*\)\s*(\S.*)$")          # "( ) É constitucional...", debaixo de "3ª QUESTÃO:"
+REGEX_QUESTAO_ORDINAL = re.compile(r"(?i)^\s*0*(\d{1,3})\s*[ªa]\s*quest[ãa]o\s*:?\s*$")
+REGEX_COMANDO_CE = re.compile(r"(?i)\b(?:julgue|avalie|analise|assinale)\b")
+FOLGA_DO_RECUO = 4      # pontos
+
+
+def ler_itens(linhas):
+    """[Lida] de um caderno de certo/errado (ou verdadeiro/falso), com o comando de cada item em `apoio`.
+
+    O item começa no número (ou no "( )") e as outras linhas dele têm recuo; linha que volta à margem é título de matéria,
+    texto-base ou o comando dos próximos itens. Item cortado no meio, ou "3ª QUESTÃO" fora de ordem, é erro de leitura:
+    para tudo, em vez de dar a resposta de um item a outro."""
+    parenteses = sum(REGEX_ITEM_PARENTESES.match(l) is not None for l in linhas) >= 20
+    itens, soltas, materia, comando, ate = [], [], None, None, None
+
+    def fechar():
+        """Lê os títulos e o comando acumulados desde o item anterior."""
+        nonlocal materia, comando, ate
+        numero = len(itens) + 1
+        titulos = [l for l in soltas if _so_maiusculas(l)]
+        corpo = [l for l in soltas if not _so_maiusculas(l)]
+        if not itens:           # antes do 1º item vem a capa
+            titulos = [t for t in titulos[-1:] if not REGEX_TITULO_CAPA.search(t)]
+            k = max((k for k, l in enumerate(corpo) if REGEX_COMANDO_CE.search(l) or _faixa_citada(l)), default=None)
+            while k and not FIM_DE_FRASE.search(corpo[k - 1]):
+                k -= 1
+            corpo = [] if k is None or REGEX_CAPA.search(" ".join(corpo[k:])) else corpo[k:]
+        nome = _nome_da_materia(titulos)
+        if nome:
+            materia, comando, ate = nome, None, None
+        texto = juntar(corpo)
+        if texto:
+            if itens and (texto[0].islower() or not FIM_DE_FRASE.search(juntar(itens[-1].enunciado))):
+                raise ValueError(f"não entendi o texto entre os itens {numero - 1} e {numero}: {texto[:80]!r}")
+            faixa = _faixa_citada(texto[:400])
+            um_so = re.search(r"(?i)\b(?:julgue|avalie|analise)\s+o\s+(?:próximo\s+)?item\b", texto)
+            comando, ate = texto, faixa[1] if faixa and faixa[0] == numero else numero if um_so else None
+        elif ate and numero > ate:
+            comando = ate = None
+
+    margem, recuo = 0, None
+    for l in linhas:
+        if "[[IMG" in l or not l.strip():       # emblema e enfeite; figura de item, quem cadastra a prova vê e deixa a prova fora
+            continue
+        x = getattr(l, "x", None)
+        na_margem = not itens or x is None or x <= margem + FOLGA_DO_RECUO
+        if parenteses:
+            ordinal = REGEX_QUESTAO_ORDINAL.match(l)
+            if ordinal:
+                if int(ordinal[1]) != len(itens) + 1:
+                    raise ValueError(f"{l.strip()!r} veio depois do item {len(itens)}")
+                continue
+            m = REGEX_ITEM_PARENTESES.match(l)
+        else:
+            m = REGEX_ITEM.match(l)
+            if m and (int(m[1]) != len(itens) + 1 or not na_margem):
+                m = None
+        if m:
+            fechar()
+            soltas = []
+            itens.append(Lida(len(itens) + 1, [m[m.lastindex]], {}, materia, comando))
+            margem = x or 0
+        elif not itens or soltas:
+            soltas.append(l)
+        elif parenteses and re.match(r"\([a-z]\)\s", l):       # "(a) Sempre me disseram..." logo abaixo: exemplo do próprio item
+            itens[-1].enunciado.append(l)
+        elif na_margem or re.search(r"[.?!”]$", itens[-1].enunciado[-1]) and (         # título centrado, parágrafo de texto-base
+                _so_maiusculas(l) or recuo and x > recuo + 1.5 * FOLGA_DO_RECUO):
+            soltas.append(l)
+        else:
+            recuo = x           # muda um pouco quando o número do item ganha um algarismo
+            itens[-1].enunciado.append(l)
+    return itens
 
 
 def recortar(linhas, apos=(), ate=None):

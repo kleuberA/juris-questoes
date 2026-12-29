@@ -76,7 +76,8 @@ def _so_letras(t):
 
 
 RE_NUMERO = re.compile(r"0*(\d{1,3})[.)ºª:]?")
-RE_RESPOSTA_IMPRESSA = re.compile(r"[A-Z]\d{5,}|CORRETO|ERRADO|ANULADO|ALTERADO|PARA|[-–|]")
+RE_RESPOSTA_IMPRESSA = re.compile(r"[A-Z]\d{5,}|CORRETO|ERRADO|ANULADO|ALTERADO|PARA|[-–|]"
+                                 r"|QUESTÃO:|[()]")                # MPSC 2019: "30ª QUESTÃO: ( ) A requisição..."
 RE_ROTULO = re.compile(r"^\(?([A-Ea-e])[).:]?$|^\(([A-Ea-e])\)|^([A-E])\)")
 
 

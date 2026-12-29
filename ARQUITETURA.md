@@ -1938,3 +1938,22 @@ arquivos. Isso não é contornado. A lista (cargo, órgão, ano e endereço) é 
 Direito, de 2019 em diante, das bancas de `SO_A_MAO`. `provas/guia.py` abre cada página no navegador, espera a pessoa baixar prova e gabarito e move
 só os PDFs que chegaram depois disso para `baixadas/<banca>/<órgão - cargo ano>/`, de onde `importar-pasta` e o autopilot já leem. O que foi
 guardado ou pulado não volta. Da FCC, o PCI quase não tem prova recente; do IDECAN, nenhuma de cargo jurídico foi achada.
+
+## 64. Provas de MPs no site do próprio órgão, e leitor de certo/errado (2026-12-29)
+
+Entraram no catálogo, com prova e gabarito definitivo no site oficial: MPT 21º, 22º e 23º (2020, 2022, 2024), MPF 30º e 31º (2022, 2025) e MPSC 41º e
+44º (2019, 2024; dois cadernos de 200 itens cada). São 1.340 questões; 1.133 iriam para o app. O resto é português, criminologia, anulada ou sem
+certeza de ser jurídica. Uma segunda rodada não mudou nada.
+
+- `leitor.ler_itens` (`"formato": "certo_errado"`): o item começa no número da margem ou no "( )"; o que volta à margem entre dois itens é título ou
+  comando. Item que não termina, texto que começa em minúscula ou "3ª QUESTÃO" fora de ordem param a leitura. O comando vale até o próximo, como
+  impresso: o MPSC 2024 tem itens soltos depois de um comando que não é deles.
+- V e F viram C e E. No MPSC 2019 uma nota de rodapé e o número da página, no meio da tabela, deslocavam as respostas a partir do item 5: apareceu
+  comparando com uma leitura independente do PDF. Os nove gabaritos batem com ela em todas as respostas.
+- `gabarito_posicional` lê páginas de V/F e emenda a coluna que continua na página seguinte (só nelas).
+- `ler_questoes`: "- 5 -" e "GRUPO I" no alto de cada página do MPF não cortam mais a alternativa; afirmativas impressas depois das alternativas voltam
+  ao enunciado; "(c)" entre maiúsculas é a alternativa C. Em 90 PDFs de outras provas (3.337 questões) a leitura ficou idêntica.
+- MPT: a alternativa E é sempre "Não respondida" (deixar em branco) e não é guardada.
+
+**Ficaram de fora.** TRF4: o robots.txt proíbe `/trf4/upload/`, onde estão as provas. MPPR: robots.txt responde 403. MPSP: verificação de navegador.
+DPE-RJ: certificado não reconhecido daqui. TRF3, TRF5, MPRJ, MPGO e MPM: não responderam daqui, sem teste. MPSC 42º e 43º já vêm pelo Cebraspe.
