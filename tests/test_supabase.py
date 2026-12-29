@@ -100,6 +100,25 @@ class TestSupabase(unittest.TestCase):
             self.assertEqual(self.enviar()["fora: com imagem"], 1, texto)
         self.assertIsNone(supabase.REGEX_FIGURA.search("A figura do consumidor. Dano à imagem da vítima. Diante do quadro apresentado, assinale a seguir"))
 
+    def test_apoio_so_vai_quando_a_questao_o_usa(self):
+        def apoio(texto, enunciado, ce=False, banca="Cebraspe"):
+            return supabase.apoio_da_questao(texto, enunciado, ce, banca)
+        # múltipla escolha do Cebraspe: título de seção, texto de Português e sobra da questão anterior ficam de fora
+        for herdado in ("GRUPO I", "Texto CG1A1-II O terror torna-se total", "intempestiva.", "B - ERRADO. O texto não descreve"):
+            self.assertEqual(apoio(herdado, "Maria foi presa. Na situação hipotética apresentada, cabe"), (None, False))
+        caso = "Situação hipotética 6A1-I José é servidor"
+        self.assertEqual(apoio(caso, "Considerando a situação hipotética 6A1-I, o ato é"), (caso, False))
+        self.assertEqual(apoio("violência ou incitação ao ódio.", "Em relação ao texto 1A08, assinale"), (None, True))
+        self.assertEqual(apoio("Texto 1A2-II Outro", "De acordo com o texto 1A2-I, é correto"), (None, True))
+        self.assertEqual(apoio("", "Considerando a situação descrita no texto 1, é correto", banca="FGV"), (None, True))
+        self.assertEqual(apoio("O texto refere-se às três próximas questões. Fernando estacionou", "Fernando cometeu", banca="FGV")[1], False)
+        # certo/errado: o comando fica; título, sobra do item anterior e comentário da banca saem
+        comando = "Com base na Lei n.º 8.112/1990, julgue os itens a seguir."
+        for antes in ("", "GRUPO I ", "DIREITO CONSTITUCIONAL ", "vinculação hierárquica entre delegante e delegado. "):
+            self.assertEqual(apoio(antes + comando, "A posse é ato solene", True), (comando, False))
+        self.assertEqual(apoio("denúncias ao Conselho.JUSTIFICATIVA - Certo. Nos termos do art. 130-A, julgue", "Compete à AGU", True), (None, False))
+        self.assertEqual(apoio("a ampla defesa.", "é nulo o ato", True), (None, True))
+
     def test_so_vai_a_juridica_com_certeza(self):
         certa = supabase.certamente_juridica
         tcc = '["assunto parece Direito: 51%"]'
