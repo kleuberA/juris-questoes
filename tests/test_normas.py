@@ -13,6 +13,21 @@ def disp(texto, **kw):
 
 
 class TestNormas(unittest.TestCase):
+    def test_formas_de_escrever_o_artigo(self):
+        achados = lambda t: [(d[0], d[1]) for d in disp(t)]
+        cf, cp, el = "cf:1988", "dl:2848:1940", "lei:9504:1997"
+        for texto, esperado in (
+                ("previstas no art. 6.º do Código de Processo Penal", [("dl:3689:1941", "6")]),
+                ("no artigo 37, § 6.º, da Constituição Federal", [(cf, "37")]),
+                ("o §11, do art. 14, da CR/88", [(cf, "14")]),
+                ("o art. 227, “caput” da Constituição Federal", [(cf, "227")]),
+                ("previsto no Art. 150, Inc. VI, Al. d, da Constituição da República", [(cf, "150")]),
+                ("segundo os art. 1852 e 1836 do Código Civil", [("lei:10406:2002", "1852"), ("lei:10406:2002", "1836")]),
+                ("dos artigos 147, 147–A e 147–B do Código Penal", [(cp, "147"), (cp, "147-A"), (cp, "147-B")]),
+                ("Arts. 23, §4º, inciso V e 39, §7º, da Lei nº 9.504/1997", [(el, "23"), (el, "39")]),
+                ("A Lei nº 14.133/2021 preceitua que: Art. 75. É dispensável a licitação", [("lei:14133:2021", "75")])):
+            self.assertEqual(sorted(achados(texto)), sorted(esperado), texto)
+
     def test_numerada_com_e_sem_ano(self):
         ids = [m.norma_id for m in mencoes_de_normas(
             "Lei nº 8.112/90; Lei 8.112, de 11 de dezembro de 1990; Lei Complementar nº 101/2000; "

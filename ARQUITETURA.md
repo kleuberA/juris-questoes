@@ -1802,3 +1802,29 @@ Sem eles a cópia marcaria 152 de 162; os 9 "erros" novos eram todos artigos que
 **Medido e recusado:** alternativa errada de pergunta comum (a banca tira a errada do artigo ao lado: 34 divergentes em 121, mesmo com duas copiando) e uma só das outras alternativas de quem pede a incorreta (56 divergentes em 100).
 
 **Log.** O tempo da limpeza do texto das questões, dentro da etapa 3, passou a aparecer: a soma das partes deixava cerca de 66 s sem explicação.
+
+## 56. Citações que não eram lidas, lei fora da época da prova e mais acordo entre métodos (2026-12-29)
+
+A rodada com o banco grande depois da §55 deu 21.960 questões com artigo confirmado (+308) em 25 minutos. Três coisas saíram da leitura do diagnóstico:
+
+**Formas de escrever o artigo (`normas.py`, versão 4).** "art. 5.º da CF", como o Cebraspe escreve, ficava em dúvida, e "art. 1852" sem ponto era lido como 185. Agora são lidos também: "§ 6.º", "Inc. VI, Al. d", "“caput”" entre aspas,
+"147–A" com travessão, "CR/88", "Arts. 23, § 4º, inciso V e 39, § 7º, da Lei…" e "a Lei X preceitua que: Art. 75. …".
+
+**Lei fora da época da prova (`vigencia.py`).** A questão 97a4ca3 (honorários contra a Fazenda Pública) tinha passado do CPC de 2015 para o de 1973, revogado, porque a frase é a mesma. A lei revogada antes da prova, ou posterior a ela, não conta na cópia
+nem entre as leis prováveis, e a conferência final a barra (`lei_fora_do_tempo`). Não vale quando a questão cita a lei. Só a revogação da lei inteira está na lista, escrita à mão; quando só se sabe o ano do edital, a prova pode ter sido no seguinte.
+O banco de teste não tem nenhum caso desses: a regra está conferida só pelos testes.
+
+**Mais acordo entre métodos (`mapa.py`).** Nenhum destes ensina o reordenador nem as questões parecidas:
+
+- citação que não diz de que lei é: confirma se o reordenador, sem ver a citação, põe o mesmo artigo em 1º com certeza de 0,50, ou se a cópia da lei é do mesmo artigo. Se continua em dúvida, não impede mais as inferências;
+- questão sem gabarito com o artigo citado numa alternativa: confirma com certeza de 0,80;
+- artigo citado como contexto: confirma só se for o 1º do reordenador e também o texto mais parecido;
+- lei citada só numa alternativa errada: deixa de barrar se o artigo é também o texto mais parecido;
+- questão que não cita lei: o apoio (§55) vale se a nota da lei provável é de pelo menos 0,20 (lidas: 37 de 39 certas; abaixo disso, muitos erros).
+
+**Medido no banco de teste (28 mil questões):** 3.612 para 3.716 questões com artigo (118 ganhas, 14 perdidas). Na régua lida à mão, 702 de 720 (antes 687 de 704): a mesma precisão. O corte do reordenador foi de 0,850 para 0,847, e parte das ganhas
+(e das perdidas) é só isso: questões que estavam na beirada. A segunda rodada não muda nada. Os limites foram escolhidos lendo as mesmas questões, então quem confere é o próximo diagnóstico.
+
+**Erro conhecido:** bb50de6 (homicídio com recurso que dificultou a defesa) fica com o art. 61 do CP, que repete a frase do art. 121.
+
+**Log.** O diagnóstico conta e sorteia 8 das citações confirmadas por outro método, e mostra as barradas por `lei_fora_do_tempo`.

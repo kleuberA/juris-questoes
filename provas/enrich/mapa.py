@@ -2,7 +2,8 @@
 
 Junta numa tabela só (`questao_artigo`) o artigo de cada questão, venha de onde vier:
 
-  citado            o texto cita o artigo e a norma (questao_dispositivo, ver enrich/normas.py)
+  citado            o texto cita o artigo e a norma (questao_dispositivo, ver enrich/normas.py); ou cita o artigo sem dizer de que
+                    lei, e quem não olha a citação (o reordenador, a cópia da lei) chega ao mesmo artigo
   citado_distrator  só uma alternativa errada cita o artigo: a questão fala dele, mas é palpite -> revisar
   citado_contexto   o enunciado cita o artigo, mas só como contexto do caso ("roubo (art. 157 do CP)" numa questão
                     de processo penal; ver enrich/interpretacao.py) -> revisar, e a questão passa pela inferência
@@ -12,7 +13,7 @@ Junta numa tabela só (`questao_artigo`) o artigo de cada questão, venha de ond
   inferido_copia    o que a questão afirma copia o artigo (enrich/copia.py). Vale sobre as outras inferências; vários
                     itens podem copiar artigos diferentes, e aí todos entram
   inferido_apoio    o reordenador pôs o artigo em 1º sem certeza bastante, e é ele também o dispositivo mais parecido com o que a questão
-                    afirma, em todas as leis (questao_artigo_apoio)
+                    afirma, em todas as leis (questao_artigo_apoio). Vale também quando a lei é só provável
   inferido_vizinho  artigo de uma questão parecida já rotulada (enrich/vizinhos.py); entra só como `ok` medido
   revisado          artigo que você acrescentou na página de revisão (provas/revisao.py)
 
@@ -34,6 +35,8 @@ import sqlite3
 from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
+
+from .vigencia import anos_das_provas, fora_do_tempo
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_artigo (
@@ -98,6 +101,9 @@ LEFT JOIN disciplina d ON d.id = qd.disciplina_id;
 PAPEIS_OK = ("enunciado", "apoio", "correta")     # lei citada aí é o assunto; só numa alternativa errada, palpite
 
 CERTEZA_COM_APOIO = 0.30        # certeza do reordenador que basta quando o texto da lei também aponta o artigo
+NOTA_COM_APOIO = 0.20           # quem não cita lei: nota mínima da lei provável em que os dois acham o mesmo artigo (abaixo dela, lidas, 6 erradas em 18)
+CERTEZA_COM_CITACAO = 0.50      # a citação que não diz de que lei é, quando o reordenador, sem ver a citação, põe o mesmo artigo em 1º
+CERTEZA_SEM_RESPOSTA = 0.80     # idem, citado numa alternativa de questão sem gabarito
 PESO_STATUS = {"ok": 1, "revisar": 0}
 
 
@@ -134,7 +140,7 @@ def _pede_lei_local(enunciado, norma):
     return norma == "lei:8112:1990" and bool(_SERVIDOR_LOCAL.search(enunciado)) and not _SERVIDOR_FEDERAL.search(enunciado)
 
 
-def duvidas(con, linhas):
+def duvidas(con, linhas, apoiados=(), do_texto=None):
     """{(questão, norma, artigo): motivo} dos artigos `ok` que não passam na conferência final, a mesma para todas as etapas:
     artigo_fora_da_lei    a lei está baixada e não tem esse artigo: a lei ou o número foram lidos errado (ou o texto está incompleto)
     so_no_texto_de_apoio  o artigo só aparece no texto que a questão manda ler; a pergunta e as alternativas não o citam
@@ -147,7 +153,11 @@ def duvidas(con, linhas):
     lei_sem_dono          "Lei Orgânica do Município Alfa", "o regimento interno": não se sabe de qual cidade ou órgão, ou é inventada
     lei_so_na_errada      o artigo foi achado pela parecença com uma lei que só uma alternativa errada cita, e as questões
                           parecidas apontam outra. Lidas à mão (2026-12-26): com as parecidas apontando a mesma lei, 1 errado
-                          em 31; apontando outra ou nenhuma, 9 em 18"""
+                          em 31; apontando outra ou nenhuma, 9 em 18. Não vale se o artigo é também o mais parecido, entre todas as leis,
+                          com o que a questão afirma (`apoiados`): 4 certas em 4
+    lei_fora_do_tempo     a questão não cita a lei, que já estava revogada ou ainda não existia no dia da prova (enrich/vigencia.py)
+    `do_texto`: {questão: (norma, artigo, certeza)} do 1º do reordenador."""
+    do_texto = do_texto or {}
     com_texto = set()
     if con.execute("SELECT 1 FROM sqlite_master WHERE name='norma_dispositivo'").fetchone():
         com_texto = set(con.execute("SELECT DISTINCT norma_id, artigo FROM norma_dispositivo WHERE artigo IS NOT NULL"))
@@ -169,6 +179,7 @@ def duvidas(con, linhas):
     inferidas = {c[:2] for c, v in linhas.items() if v[1] == "ok" and v[0].startswith("inferido_")}
     enunciados = dict(con.execute("SELECT id, enunciado FROM questao")) if tem_questao else {}
     pede_local = {(q, n) for q, n in inferidas if _pede_lei_local(enunciados.get(q) or "", n)}
+    anos = anos_das_provas(con)
     saida = {}
     for chave, (fonte, status, _, _) in linhas.items():
         if status != "ok":
@@ -180,14 +191,17 @@ def duvidas(con, linhas):
         elif fonte == "citado" and papeis.get(chave) == {"apoio"}:
             saida[chave] = "so_no_texto_de_apoio"
         elif fonte == "citado" and "alternativa" in papeis.get(chave, ()) and not papeis[chave] & set(PAPEIS_OK):
-            saida[chave] = "resposta_desconhecida"
+            if do_texto.get(chave[0], ())[:2] != chave[1:] or do_texto[chave[0]][2] < CERTEZA_SEM_RESPOSTA:
+                saida[chave] = "resposta_desconhecida"
+        elif fonte.startswith("inferido_") and chave[:2] not in papel_da_lei and fora_do_tempo(chave[1], anos.get(chave[0])):
+            saida[chave] = "lei_fora_do_tempo"
         elif fonte == "inferido_vizinho" and do_enunciado.get(chave[0]) and chave[1] not in do_enunciado[chave[0]]:
             saida[chave] = "enunciado_cita_outra_lei"
         elif fonte in ("inferido_rerank", "inferido_apoio") and chave[1] not in do_enunciado[chave[0]] and any(map(_LEI_LOCAL.match, do_enunciado[chave[0]])):
             saida[chave] = "constituicao_ou_lei_local"
         elif fonte.startswith("inferido_") and chave[:2] in pede_local and chave[1] not in do_enunciado[chave[0]] and not _LEI_LOCAL.match(chave[1]):
             saida[chave] = "constituicao_ou_lei_local"
-        elif fonte in ("inferido_rerank", "inferido_apoio") and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
+        elif fonte in ("inferido_rerank", "inferido_apoio") and chave not in apoiados and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
             saida[chave] = "lei_so_na_errada"
     return saida
 
@@ -272,6 +286,16 @@ def construir(caminho_db, com_copia=True):
             """SELECT questao_id, seq, norma_id, artigo, papel, status, confianca FROM questao_dispositivo
                WHERE artigo IS NOT NULL AND norma_id IS NOT NULL"""):
         citados.setdefault(q, []).append((norma, artigo, papel, status, conf, funcoes.get((q, seq), "cobrado")))
+    do_texto = {q: (n, a, c or 0) for q, n, a, c in con.execute(
+        "SELECT questao_id, norma_id, artigo, certeza FROM questao_artigo_inferido WHERE rank = 0 AND certeza IS NOT NULL")} if com_copia else {}
+    apoiados = set(con.execute("SELECT questao_id, norma_id, artigo FROM questao_artigo_apoio")) if com_copia else set()
+    copias = con.execute("SELECT questao_id, norma_id, artigo, de, parte FROM questao_artigo_copia").fetchall() if com_copia else []
+    copiadas = {x[:3] for x in copias}
+
+    def outro_metodo(q, norma, artigo):
+        """Quem não olha a citação chega ao mesmo artigo?"""
+        n, a, certeza = do_texto.get(q, (None, None, 0))
+        return (n, a) == (norma, artigo) and certeza >= CERTEZA_COM_CITACAO or (q, norma, artigo) in copiadas
     # citado só como contexto do caso ou artigo de uma faixa (enrich/interpretacao.py): fica como sugestão, e a
     # questão passa pelas inferências como se não citasse artigo
     cobrados = set()
@@ -280,9 +304,12 @@ def construir(caminho_db, com_copia=True):
         for norma, artigo, papel, status, conf, f in principais or lista:
             if not principais:
                 guardar(q, norma, artigo, "citado_distrator", "revisar", conf)
-            elif f == "cobrado":
+            elif f == "cobrado" or f == "contexto" and (q, norma, artigo) in apoiados and do_texto.get(q, ())[:2] == (norma, artigo):
+                if status != "ok" and outro_metodo(q, norma, artigo):
+                    status = "ok"       # "o art. 38", sem dizer de que lei: a lei era palpite, e o texto dela confirma
                 guardar(q, norma, artigo, "citado", status, conf)
-                cobrados.add(q)
+                if status == "ok":      # a citação que ficou em dúvida não impede as inferências
+                    cobrados.add(q)
             else:
                 guardar(q, norma, artigo, f"citado_{f}", "revisar", conf)
     contexto = defaultdict(set)
@@ -290,11 +317,10 @@ def construir(caminho_db, com_copia=True):
         if v[0] in ("citado_contexto", "citado_faixa"):
             contexto[q].add((norma, artigo))
     copiados = defaultdict(dict)
-    for q, norma, artigo, de, parte in con.execute("SELECT questao_id, norma_id, artigo, de, parte FROM questao_artigo_copia"):
-        if com_copia and q not in cobrados and (norma, artigo) not in contexto.get(q, ()):
+    for q, norma, artigo, de, parte in copias:
+        if q not in cobrados and (norma, artigo) not in contexto.get(q, ()):
             copiados[q][(norma, artigo)] = de
             guardar(q, norma, artigo, "inferido_copia", "ok", parte)
-    apoiados = set(con.execute("SELECT questao_id, norma_id, artigo FROM questao_artigo_apoio")) if com_copia else set()
     for q, norma, artigo, metodo, status, score, certeza in con.execute(
             """SELECT questao_id, norma_id, artigo, metodo, status, score, certeza FROM questao_artigo_inferido
                WHERE rank = 0"""):
@@ -308,6 +334,16 @@ def construir(caminho_db, com_copia=True):
             if set(copiados.get(q, {}).values()) - NAO_DESMENTEM:
                 status = "revisar"      # a resposta copia outro artigo: é o dela que se cobra. (Com itens ou pergunta pela incorreta, cada um pode cobrar o seu.)
             guardar(q, norma, artigo, f"inferido_{metodo}", status, score)
+    # quem não cita lei: o reordenador procurou nas leis prováveis e nenhum artigo passou do corte. Se o que ele achou é também o dispositivo
+    # mais parecido com o que a questão afirma, entre todas as leis, vale a mesma regra dos dois métodos
+    if apoiados:
+        com_ok = {k[0] for k, v in linhas.items() if v[1] == "ok"}
+        for q, norma, artigo, certeza in con.execute(
+                """SELECT c.questao_id, c.norma_id, c.artigo, c.certeza FROM questao_norma_candidata c
+                   JOIN questao_artigo_apoio a ON a.questao_id = c.questao_id AND a.norma_id = c.norma_id AND a.artigo = c.artigo
+                   WHERE c.nota >= ? AND c.certeza >= ? ORDER BY c.questao_id, c.nota""", (NOTA_COM_APOIO, CERTEZA_COM_APOIO)):
+            if q not in com_ok and q not in cobrados and (norma, artigo) not in contexto.get(q, ()):
+                guardar(q, norma, artigo, "inferido_apoio", "ok", certeza)
     # questão parecida já rotulada (enrich/vizinhos.py): entra só quando é `ok` (medido) e a questão não tem outro
     # artigo `ok`; aí substitui as sugestões `revisar` dela (o BM25 em 1º, que é só um palpite)
     vizinhos_ok = {q: (norma, artigo, sim) for q, norma, artigo, sim in con.execute(
@@ -318,7 +354,7 @@ def construir(caminho_db, com_copia=True):
     for q, (norma, artigo, sim) in vizinhos_ok.items():
         if q not in com_ok:
             guardar(q, norma, artigo, "inferido_vizinho", "ok", sim)
-    em_duvida = duvidas(con, linhas)
+    em_duvida = duvidas(con, linhas, apoiados, do_texto)
     for chave in em_duvida:
         linhas[chave] = (linhas[chave][0], "revisar", *linhas[chave][2:])
     aplicar_revisoes(con, linhas)           # o que você decidiu na revisão vale sobre a conferência
