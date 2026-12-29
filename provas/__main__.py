@@ -15,3 +15,9 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\nInterrompido. O que já foi gravado está salvo: rode o mesmo comando para continuar.")
         sys.exit(130)
+    except Exception as exc:
+        from . import disco
+        if not disco.motivo(exc):
+            raise
+        print(disco.explicar(exc), flush=True)
+        sys.exit(1)
