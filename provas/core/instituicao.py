@@ -121,6 +121,8 @@ def esfera_do_orgao(orgao):
         return "conselho"
     if AMBIGUO.search(orgao):
         return None
+    if orgao.startswith("Instituto Federal d"):     # "...e Tecnologia do Estado do Ceará" continua federal
+        return "federal"
     achadas = {e for e, rx in MARCADORES.items() if rx.search(orgao)}
     if any(f in orgao for f in FEDERAIS):
         achadas.add("federal")

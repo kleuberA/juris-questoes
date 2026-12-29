@@ -1,7 +1,8 @@
+from .aocp import Aocp
 from .cebraspe import Cebraspe
 from .fgv import Fgv
 from .oab import Oab
-from .oficiais import Aocp, Cesgranrio, Consulplan, Fapec, Fundatec, Funece, Ibfc, Ibgp, Propria, Vunesp
+from .oficiais import Cesgranrio, Consulplan, Fapec, Fundatec, Funece, Ibfc, Ibgp, Propria, Vunesp
 
 ADAPTERS = {a.id: a for a in (Cebraspe, Fgv, Oab, Vunesp, Aocp, Fundatec, Ibgp, Cesgranrio, Ibfc, Consulplan, Fapec, Funece, Propria)}
 

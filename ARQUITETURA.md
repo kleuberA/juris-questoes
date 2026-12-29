@@ -1876,10 +1876,12 @@ Sem o texto herdado, a mesma questão de dois cargos passou a aparecer repetida 
 |---|---|
 | Cebraspe, FGV | sozinhas, completas (coletor próprio) |
 | FUNECE (CEV/UECE) | sozinha, pelo catálogo: 18 concursos, 91 cadernos (novo) |
-| Vunesp, AOCP, Fundatec, Cesgranrio, IBFC, Consulplan | só o que um órgão publicou (catálogo); o resto, à mão |
+| AOCP | sozinha, no site da banca (§61) |
+| Vunesp, Fundatec, Cesgranrio, IBFC, Consulplan | só o que um órgão publicou (catálogo); o resto, à mão |
 | FCC | robots.txt proíbe; à mão |
 | IDECAN, Quadrix, IDCAP, ACCESS | o site barra robô (403 ou verificação de navegador); à mão |
-| IADES, Selecon, Fundep, ConsulPAM, IBAM-SP | robots.txt proíbe onde estão os PDFs; à mão |
+| IADES, Selecon, ConsulPAM, IBAM-SP | robots.txt proíbe onde estão os PDFs; à mão |
+| Fundep | a página de concursos realizados voltou, mas quase não tem anexo desde 2019, e os novos estão no selecao.net.br, que proíbe; à mão |
 | IBAM (ibam-concursos), Nosso Rumo | nas páginas vistas publicam o gabarito, mas não o caderno |
 
 **FUNECE.** Os quatro "gabaritos" são as mesmas questões embaralhadas: só o 1 entra. O definitivo sai em comunicado, uma tabela por
@@ -1897,3 +1899,26 @@ caderno e o que é gabarito e casa os dois por número de questões, versão, c�
 que serviria a dois cadernos não entra em nenhum. Medido com 70 cadernos da FUNECE como se baixados à mão: 59 casados, 0 errados, 11 recusados
 (a tabela não dizia o cargo). Gabarito que não se diz definitivo entra como preliminar. O autopilot lê a pasta sozinho; pasta já vista
 é pulada. O formato da FCC só foi testado com PDFs montados, porque o site não pode ser lido daqui.
+
+## 61. AOCP direto do site, e nova checagem de todas as bancas (2026-12-29)
+
+**Coletor** (`bancas/aocp.py`). O §60 dizia que a AOCP não dava para coletar: errado. O robots.txt que proíbe é o de
+`arquivos-site.institutoaocp.org.br` (editais). As provas estão em `link.institutoaocp.org.br`: a lista de concursos é um JSON aberto e o
+concurso com prova publicada tem o link "Visualizar Cadernos de Questões e Gabarito Definitivo", sem login.
+
+- A página só mostra a prova a quem entrou pelo link publicado, e guarda o concurso na sessão: cada concurso usa cookies próprios
+  (`Cliente.isolado`), e a resposta é recusada se os cargos do menu não forem os do concurso pedido.
+- O gabarito é a tabela da página: letra comum, letra em amarelo (trocada nos recursos; conferido refazendo três contas) e X vermelho
+  (anulada). Número pulado, outra marca ou outra cor param a leitura do caderno. A tabela é guardada num PDF, com o endereço de origem.
+- Número repetido é inglês/espanhol à escolha: fica sem resposta. O ano é o do comunicado de recursos, não o do edital.
+- O PDF vem por endereço temporário do S3, dado pela própria página. O S3 responde 403 a tudo que não é assinado, até ao robots.txt; por isso
+  vale o robots.txt da página (`get(..., assinado=True)`).
+- Só concursos de 2023 em diante têm o link (nenhum dos anteriores, de 2020 a 2022, tem). Concurso encerrado sem prova volta a ser olhado em 30 dias
+  (`ConcursoRef.encerrado`). Link que pede login do candidato fica de fora.
+
+Coleta real: 18 concursos, 423 cadernos (410 sem alerta), 11.285 questões; 7.848 respostas confirmadas, 27 a conferir. 3.169 têm só o preliminar
+(PC-BA, IFPA, Amapá) e não vão para o app até sair o definitivo.
+
+**As outras, com o cliente identificado como robô.** Quadrix, Consulplan, IDCAP, ACCESS e os concursos do IDECAN: verificação de navegador do
+Cloudflare. Vunesp e Cesgranrio: 403. Fundatec: página vazia de proteção. FCC: robots.txt proíbe `/concursos/` e PDFs. IBFC: o site abre, mas os
+cadernos saem do ar depois de um tempo ("Este link não está mais disponível") ou pedem login; fica só o gabarito. Selecon: arquivos no selecao.net.br.

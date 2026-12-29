@@ -150,11 +150,6 @@ class Vunesp(Oficiais):
     nome = "Vunesp"
 
 
-class Aocp(Oficiais):
-    id = "aocp"
-    nome = "Instituto AOCP"
-
-
 class Fundatec(Oficiais):
     id = "fundatec"
     nome = "Fundatec"

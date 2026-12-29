@@ -26,6 +26,8 @@ class ResumoConcurso:
 
 def ano_do_concurso(ref):
     """Melhor palpite do ano pelo nome/slug (None se não der para saber)."""
+    if ref.ano:
+        return ref.ano
     m = re.findall(r"(?<!\d)(20\d{2})(?!\d)", ref.nome)
     if m:
         return int(m[-1])

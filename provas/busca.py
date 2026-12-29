@@ -341,7 +341,9 @@ def _o_que_falta(adapter, refs, abertos, db, anos, politica, refazer, so_listar,
         elif situacao == "sem_prova" and ano_do_concurso(ref) in anos:
             # concurso do período cuja prova ainda não saiu: entra no relatório para não sumir em silêncio
             resumos.append(ResumoConcurso(adapter.id, ref.slug, ref.nome, "vazio", detalhe=detalhe))
-        elif situacao == "nao" and not so_listar:
+            if ref.encerrado and not so_listar:
+                _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, docs, "fora", adapter)
+        elif (situacao == "nao" or ref.encerrado) and not so_listar:
             _anotar(db, f"{adapter.id}:{ref.slug}", anos, politica, docs, "fora", adapter)
     if sem_pagina:
         log(f"[{adapter.id}] {len(sem_pagina)} concurso(s) anteriores a {min(anos)} sem página no site; nova olhada em {DIAS_FORA} dias")

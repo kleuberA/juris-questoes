@@ -1,5 +1,6 @@
 """Cliente HTTP único: robots.txt, pausa entre requisições, retry e cache de PDFs."""
 import atexit
+import copy
 import hashlib
 import os
 import random
@@ -22,6 +23,9 @@ INTERVALO_ARQUIVO = 4       # s entre pedidos ao arquivo da web: mais rápido qu
 FORA_DO_AR = 6              # pedidos seguidos sem resposta nenhuma: o site caiu, não adianta insistir em cada página
 PAUSA_SITE = 300            # s sem procurar o site que caiu
 PAUSA_ARQUIVO = 600         # s sem insistir no arquivo da web depois que ele para de responder
+
+
+FONTES = {}                 # servidor -> f(cliente, url) que devolve o PDF, quando ele não é um arquivo num endereço fixo
 
 
 def _normalizar_url(url):
@@ -121,6 +125,16 @@ class Cliente:
         self._sessao_sistema = None
         self._arquivo_volta = 0         # até quando não procurar o arquivo da web (relógio monotônico)
         self._modo = {}         # servidor -> lista de autoridades que o reconheceu
+        self.sessoes = {}       # estado que uma fonte de `FONTES` guarda entre um PDF e outro
+        self.trava_das_sessoes = threading.Lock()
+
+    def isolado(self):
+        """Este cliente com cookies só dele. O ritmo dos pedidos, o robots.txt e a parada continuam os mesmos."""
+        outro = copy.copy(self)
+        outro.session = requests.Session()
+        outro.session.headers.update({"User-Agent": self.user_agent})
+        outro._sessao_sistema = None
+        return outro
 
     def _dormir(self, segundos):
         if self.parar.wait(segundos):
@@ -273,9 +287,10 @@ class Cliente:
             self._arquivo_volta = time.monotonic() + PAUSA_ARQUIVO
             raise ArquivoForaDoAr(aviso) from exc
 
-    def get(self, url):
+    def get(self, url, assinado=False):
+        """`assinado`: endereço temporário que uma página aberta, já conferida com o robots.txt dela, acabou de fornecer."""
         url = _normalizar_url(url)
-        if not self.permitido(url):
+        if not assinado and not self.permitido(url):
             raise Bloqueado(f"robots.txt bloqueia {url}")
         ultimo = None
         for i in range(self.tentativas):
@@ -308,7 +323,8 @@ class Cliente:
         destino = Path(destino)
         if not (destino.exists() and destino.stat().st_size):
             try:
-                self._salvar(url, destino, self.get(url).content)
+                fonte = FONTES.get(urlparse(url).netloc)
+                self._salvar(url, destino, fonte(self, url) if fonte else self.get(url).content)
             except requests.HTTPError as exc:
                 codigo = exc.response.status_code if exc.response is not None else 0
                 if not usar_arquivo or codigo not in (404, 410):
