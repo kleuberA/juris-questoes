@@ -54,10 +54,10 @@ class TestSupabase(unittest.TestCase):
         self.con = sqlite3.connect(caminho)
         self.con.executescript(normas.ESQUEMA + alinhamento.ESQUEMA + mapa.ESQUEMA + confianca.ESQUEMA)
         self.con.execute("CREATE TABLE IF NOT EXISTS questao_disciplina (questao_id, disciplina_id, status)")
-        self.con.execute("CREATE TABLE IF NOT EXISTS questao_juridica (questao_id, nivel)")
+        self.con.execute("CREATE TABLE IF NOT EXISTS questao_juridica (questao_id, nivel, regra, motivos)")
         self.ids = {r[1].split()[0]: r[0] for r in self.con.execute("SELECT id, enunciado FROM questao")}
         for nome, i in self.ids.items():
-            self.con.execute("INSERT INTO questao_juridica (questao_id, nivel) VALUES (?, ?)", (i, "nao" if nome == "crase" else "sim"))
+            self.con.execute("INSERT INTO questao_juridica VALUES (?, ?, 'texto', ?)", (i, "nao" if nome == "crase" else "sim", '["assunto parece Direito: 97%"]'))
             self.con.execute("INSERT OR REPLACE INTO questao_confianca VALUES (?, 'confirmada', '[]', '1')", (i,))
         self.con.executemany("INSERT INTO questao_artigo (questao_id, norma_id, artigo, fonte, status) VALUES (?, 'dl:2848:1940', ?, 'citado', ?)",
                              [(self.ids["furto"], "155", "ok"), (self.ids["furto"], "157", "revisar")])
@@ -72,7 +72,7 @@ class TestSupabase(unittest.TestCase):
         return supabase.enviar(self.con, self.api, avisar=lambda t: None)
 
     def test_so_vao_as_de_direito_e_o_artigo_confirmado_ligado_a_versao_mais_nova(self):
-        self.assertEqual(self.enviar()["enviadas"], 2)
+        self.assertEqual(self.enviar()["novas"], 2)
         furto = self.api.questions[supabase.id_da_questao(self.ids["furto"])]
         self.assertEqual((furto["correct_option"], furto["options"][1]["text"], furto["year"], furto["kind"]), ("B", "furto alternativa B", 2025, "multiple_choice"))
         self.assertEqual(self.api.textos[furto["text_id"]]["content"], "Texto para a questão")
@@ -81,9 +81,32 @@ class TestSupabase(unittest.TestCase):
 
     def test_repetir_so_manda_o_que_mudou(self):
         self.enviar()
-        self.assertEqual((self.enviar().get("enviadas", 0), self.api.envios), (0, 1))
+        de_novo = self.enviar()
+        self.assertEqual((de_novo["novas"], de_novo["atualizadas"], self.api.envios), (0, 0, 1))
         self.con.execute("UPDATE questao SET enunciado = 'roubo, texto corrigido' WHERE id = ?", (self.ids["roubo"],))
-        self.assertEqual(self.enviar()["enviadas"], 1)
+        mudou = self.enviar()
+        self.assertEqual((mudou["novas"], mudou["atualizadas"]), (0, 1))
+
+    def test_a_apagada_no_app_nao_volta(self):
+        self.enviar()
+        roubo = supabase.id_da_questao(self.ids["roubo"])
+        del self.api.questions[roubo]
+        self.enviar()
+        self.assertNotIn(roubo, self.api.questions)
+
+    def test_com_imagem_nao_vai(self):
+        for texto in ("[[IMG:p7_1_2_3.png]] é crime", "Analise a imagem a seguir: é crime", "é crime, conforme ilustrado na figura precedente"):
+            self.con.execute("UPDATE questao SET enunciado = ? WHERE id = ?", (texto, self.ids["roubo"]))
+            self.assertEqual(self.enviar()["fora: com imagem"], 1, texto)
+        self.assertIsNone(supabase.REGEX_FIGURA.search("A figura do consumidor. Dano à imagem da vítima. Diante do quadro apresentado, assinale a seguir"))
+
+    def test_so_vai_a_juridica_com_certeza(self):
+        certa = supabase.certamente_juridica
+        tcc = '["assunto parece Direito: 51%"]'
+        self.assertFalse(certa("O Código de Ética do Serviço Social de 1965 não mencionava princípios", "cita_norma", tcc, "servico_social", False))
+        self.assertFalse(certa("Em relação à NR-12, assinale", "cita_norma", '["assunto parece Direito: 93%"]', None, False))
+        self.assertTrue(certa("Nos termos da Lei nº 4.320/1964, é receita", "cita_norma", tcc, "contabilidade", False))
+        self.assertTrue(certa("No que concerne à nulidade", "termos_juridicos", '["assunto parece Direito: 90%"]', "lingua_portuguesa", False))
 
     def test_a_que_deixa_de_valer_e_retirada_e_pode_voltar(self):
         for i in range(8):          # para a que sai não parecer troca de banco

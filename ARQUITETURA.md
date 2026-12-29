@@ -1842,3 +1842,13 @@ O banco de teste não tem nenhum caso desses: a regra está conferida só pelos 
 - Quem está logado lê; anônimo não lê; só admin altera.
 
 Não vai o aviso de artigo alterado depois da prova (`questao_desatualizada`): ficou para depois, a pedido.
+
+## 58. O que não entra no app: imagem e o que só encosta no Direito (2026-12-29)
+
+O primeiro envio (55.592 questões) mostrou três coisas, lidas no próprio Supabase:
+
+- 9 questões com a marca `[[IMG:...]]` e umas 20 que falam de uma figura (o leitor do Cebraspe não guarda imagem, então só o texto denuncia). A que cita lei fica no banco local mesmo com imagem; no envio, `REGEX_FIGURA` e a tabela `imagem` barram todas.
+- O nível `sim` inclui o que cita norma técnica de outra matéria. `certamente_juridica` pede mais uma prova: artigo confirmado, prova da OAB, disciplina jurídica com assunto a partir de 60%, pergunta apoiada numa lei, ou assunto a partir de 90% sem NR, NBR ou código de ética. No banco de teste saem 404 de 9.783 (4%). Das 50 barradas lidas, a maioria é ética profissional, NR, RDC e contabilidade; umas 15 são de Direito e saem por falta de prova. Das 50 que passam mais perto do limite, todas cobram lei, menos uma (OWASP com LGPD).
+- A disciplina sugerida erra muito fora do Direito ("Língua Inglesa" num caso de servidor público, porque o cabeçalho é da seção ao lado). Só vai disciplina jurídica; as outras ficam em branco.
+
+A tabela local `supabase_enviada` guarda os ids que já foram. O que foi apagado no app não é mandado de novo; se o app estiver vazio, vai tudo.
