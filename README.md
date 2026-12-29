@@ -8,6 +8,7 @@ pip install -r requirements.txt
 python -m provas autopilot          # coleta (2019 até hoje), classifica, acha leis e artigos, confere e dá o selo
 cd web && npm install && npm run build && cd ..
 python -m provas app                # abre o app
+python -m provas baixar-provas      # abre as provas de Direito das bancas que não aceitam robô e guarda o que você baixar
 python -m provas verificar-banco    # testa o disco e confere se o banco está inteiro (depois de queda de energia ou erro de disco)
 python -m provas diagnostico        # onde o sistema tem dificuldade e por quê (o autopilot também gera diagnostico.txt)
 python -m provas exportar --out data/questoes.jsonl --so-juridicas     # só respostas confirmadas

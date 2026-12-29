@@ -1930,3 +1930,11 @@ No PC, o autopilot morreu com `disk I/O error` no meio do Amapá: registrou o er
 diz o motivo, o espaço livre e o que fazer. Coleta não começa com menos de 1 GB livre. `verificar-banco` grava e relê 64 MB na pasta de dados e
 roda `integrity_check`; não muda nada. Cada caderno é uma transação: medido com um disco cheio de verdade, a rodada parou, e a seguinte completou
 os três cadernos sem repetir questão.
+
+## 63. `baixar-provas`: a lista do PCI Concursos, com a pessoa baixando (2026-12-29)
+
+O PCI Concursos tem as provas das bancas que não aceitam robô, mas o robots.txt proíbe programas em `*.pdf` e a página pede captcha para liberar os
+arquivos. Isso não é contornado. A lista (cargo, órgão, ano e endereço) é aberta: `bancas/provas_pci.json` guarda as provas de cargos ligados ao
+Direito, de 2019 em diante, das bancas de `SO_A_MAO`. `provas/guia.py` abre cada página no navegador, espera a pessoa baixar prova e gabarito e move
+só os PDFs que chegaram depois disso para `baixadas/<banca>/<órgão - cargo ano>/`, de onde `importar-pasta` e o autopilot já leem. O que foi
+guardado ou pulado não volta. Da FCC, o PCI quase não tem prova recente; do IDECAN, nenhuma de cargo jurídico foi achada.
