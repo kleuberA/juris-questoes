@@ -17,6 +17,8 @@ class ConcursoRef:
     nome: str
     url: str
     nome_completo: str | None = None     # nome oficial, quando a fonte informa (API do Cebraspe)
+    ano: int | None = None               # o da prova, quando a fonte diz: vale mais do que o palpite pelo nome
+    encerrado: bool = False              # não vai publicar mais nada: sem prova hoje, só volta a ser olhado em DIAS_FORA
 
 
 @dataclass

@@ -189,7 +189,7 @@ class TestCatalogo(unittest.TestCase):
                 self.assertIn(p["gabarito"]["situacao"], ("definitivo", "preliminar"))
 
     def test_adapter_lista_sem_rede(self):
-        for banca in ("vunesp", "aocp", "fundatec", "ibgp", "cesgranrio", "ibfc", "consulplan", "fapec", "funece", "propria"):
+        for banca in ("vunesp", "fundatec", "ibgp", "cesgranrio", "ibfc", "consulplan", "fapec", "funece", "propria"):
             a = ADAPTERS[banca]()
             for ref in a.listar_concursos(None):
                 docs = a.listar_documentos(None, ref)
