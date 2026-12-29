@@ -251,6 +251,13 @@ def main(argv=None):
     s.add_argument("pasta", nargs="?", default=PASTA_BAIXADAS, help=f"padrão: {PASTA_BAIXADAS}")
     s.add_argument("--refazer", action="store_true", help="relê também as pastas que já entraram")
 
+    s = sub.add_parser("baixar-provas", help="abre no navegador as provas de Direito das bancas que não aceitam robô e guarda o que você baixar")
+    s.add_argument("bancas", nargs="*", help="ex.: vunesp quadrix (padrão: todas)")
+    s.add_argument("--cargo", help="só os que têm este texto no cargo ou no órgão, ex.: juiz")
+    s.add_argument("--anos", help="ex.: 2023- (padrão: todos os da lista, 2019 em diante)")
+    s.add_argument("--downloads", help="pasta em que o navegador salva (padrão: a do sistema)")
+    s.add_argument("--listar", action="store_true", help="só mostra a lista, com os endereços")
+
     s = sub.add_parser("coletar-lote", help="coleta N concursos de uma ou mais bancas")
     s.add_argument("bancas", nargs="+", help="ex.: fgv oab")
     s.add_argument("-n", type=int, default=10, help="concursos por banca (padrão 10)")
@@ -408,6 +415,10 @@ def main(argv=None):
         return 0
 
     data.mkdir(parents=True, exist_ok=True)
+    if args.cmd == "baixar-provas":
+        from .guia import executar as baixar_provas
+        baixar_provas(data, args.bancas, args.cargo, parse_anos(args.anos) if args.anos else None, args.downloads, listar=args.listar)
+        return 0
     if args.cmd in ("coletar", "coletar-lote", "buscar", "recoletar", "autopilot"):
         disco.exigir_espaco(data)
     db = Banco(data / "provas.db")
