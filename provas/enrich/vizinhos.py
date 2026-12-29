@@ -188,7 +188,7 @@ def calibrar(base, indice, textos, normas_q):
 def _rotulos(con):
     rot = defaultdict(set)
     for q, n, a in con.execute("""SELECT questao_id, norma_id, artigo FROM questao_artigo
-                                  WHERE status='ok' AND fonte NOT IN ('inferido_vizinho', 'inferido_rerank')"""):
+                                  WHERE status='ok' AND fonte NOT IN ('inferido_vizinho', 'inferido_rerank', 'inferido_apoio')"""):
         rot[q].add((n, a))
     return rot
 

@@ -23,6 +23,8 @@ AVALIACAO = Path(__file__).resolve().parent.parent / "avaliacao"
 ROTULOS_JURIDICA = AVALIACAO / "juridica.csv"
 # o segundo não entra na régua do reordenador: foi sorteado só entre as já confirmadas, e a deixaria otimista
 ROTULOS_ARTIGO = (AVALIACAO / "artigos.csv", AVALIACAO / "artigos_confirmados.csv")
+# outros artigos que as mesmas questões também cobram (um por item ou alternativa). Separados porque artigos.csv escolhe o corte do reordenador
+ROTULOS_TAMBEM = AVALIACAO / "artigos_tambem.csv"
 EXEMPLOS = 4
 LUGARES = 8
 VISIVEL = "NOT EXISTS (SELECT 1 FROM questao_removida rm WHERE rm.questao_id = {q})"
@@ -382,7 +384,8 @@ def _juridicas(con):
 
 
 FONTES = {"citado": "a questão cita o artigo", "inferido_literal_enunciado": "o enunciado transcreve o artigo", "inferido_vizinho": "questão parecida já rotulada",
-          "inferido_copia": "a resposta certa (ou o item certo) copia o artigo",
+          "inferido_copia": "a resposta, o item ou a frase que a banca trocou copia o artigo",
+          "inferido_apoio": "o reordenador e o texto da lei apontam o mesmo artigo",
           "inferido_rerank": "parecença com o texto da lei (reordenador)", "revisado": "sua revisão",
           "citado_contexto": "artigo citado só como contexto", "citado_distrator": "artigo citado numa alternativa errada",
           "citado_faixa": "citado dentro de uma faixa (arts. X a Y)"}
@@ -425,7 +428,7 @@ def _conferencia_dos_artigos(con):
         yield from _lista(funcoes, n=12)
 
 
-AMOSTRA = {"questões aceitas como de Direito": 8, "questões descartadas sozinhas": 8, "artigos confirmados": 5, "inferido_copia": 12}
+AMOSTRA = {"questões aceitas como de Direito": 8, "questões descartadas sozinhas": 8, "artigos confirmados": 5, "inferido_copia": 12, "inferido_apoio": 12}
 
 
 def _amostra(con, rodada):
@@ -439,7 +442,7 @@ def _amostra(con, rodada):
         yield f"  {titulo}:"
         for q in sorteio.sample(ids, min(len(ids), AMOSTRA[titulo])):
             yield f"    {q[:12]} | {_curto(con.execute('SELECT enunciado FROM questao WHERE id=?', (q,)).fetchone()[0], 260)}"
-    for fonte in ("citado", "inferido_copia", "inferido_literal_enunciado", "inferido_vizinho", "inferido_rerank"):
+    for fonte in ("citado", "inferido_copia", "inferido_apoio", "inferido_literal_enunciado", "inferido_vizinho", "inferido_rerank"):
         linhas = con.execute("SELECT x.questao_id, x.norma_id, x.artigo FROM questao_artigo x WHERE x.status='ok' AND x.fonte=? AND "
                              f"{VISIVEL.format(q='x.questao_id')} ORDER BY 1, 2, 3", (fonte,)).fetchall()
         if linhas:
@@ -564,7 +567,7 @@ def _quase_confirmadas(con):
 def _artigos_lidos_a_mao(con):
     """O resultado final (todos os métodos juntos) conferido com as questões lidas à mão (avaliacao/artigos*.csv)."""
     certos = defaultdict(set)
-    for caminho in ROTULOS_ARTIGO:
+    for caminho in (*ROTULOS_ARTIGO, ROTULOS_TAMBEM):
         if not caminho.exists():
             continue
         with open(caminho, encoding="utf-8") as f:

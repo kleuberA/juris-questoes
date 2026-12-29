@@ -88,10 +88,12 @@ def executar(db, data, bancas, anos, refazer=False, com_leis=True, cliente=None,
             print("depois da recoleta:", contagem)
 
         etapa("3. confiança, disciplina, jurídica e leis citadas")
+        inicio = time.time()
         if limpas := db.tirar_comentarios_da_banca():
             print(f"questões em que o comentário da banca tinha entrado no texto, agora limpas: {limpas}")
         if soltas := db.marcar_defeitos_soltos():
             print(f"questões com defeito de leitura que estavam sem aviso, agora marcadas para revisão: {soltas}")
+        partes.append(("3. limpeza do texto das questões", time.time() - inicio))
         partes += [(f"3. {nome}", s) for nome, s in _classificar(caminho)]
 
     if com_leis:

@@ -1777,3 +1777,28 @@ no primeiro caso saíam 67 artigos, quase todos certos; no segundo entravam 30 q
 Das 13 questões perdidas, a maior parte vem daqui: saem erros lidos à mão e também algumas certas.
 
 **Log.** O diagnóstico separa os tempos da etapa 3 (levou 228 s sem nada novo e não se sabia em quê), mostra as cópias por origem, quantas questões viraram de Direito por elas e 12 exemplos.
+
+## 55. Mais provas pela cópia da lei e dois métodos no mesmo artigo (2026-12-29)
+
+A cópia (§54) foi a parte que mais acertou na rodada com o banco grande: 129 de 133 na régua, e as 12 amostras do diagnóstico lidas estavam certas. Ela só olhava o que o gabarito dá como verdadeiro. Agora vale também:
+
+- **outras**: quem pede a INCORRETA dá as outras alternativas como verdadeiras. Só conta com duas copiando o mesmo artigo;
+- **trocada**: a própria alternativa incorreta, que é a lei com um detalhe mudado. Não vale a do "EXCETO": em 3 dos casos lidos ela vinha de outro artigo;
+- **errado**: o enunciado de julgar com gabarito Errado (18 em 18 iguais ao artigo que já havia, e 2 novas);
+- **item_falso**: cada item que o gabarito dá como errado.
+
+`outras`, `trocada`, `item` e `item_falso` acrescentam o artigo e não derrubam o de outra etapa: cada alternativa pode cobrar o seu.
+
+**Dois métodos no mesmo artigo (`inferido_apoio`).** O reordenador põe um artigo em 1º, mas abaixo do corte. Se esse mesmo artigo é, entre todas as leis baixadas, o que mais se parece com algo que a questão afirma
+(4 sequências iguais, 30% da frase, o segundo com no máximo metade), ele é confirmado. Exige certeza de 0,30. Não ensina o reordenador nem as questões parecidas.
+
+**Medido no banco de teste (28 mil questões):** 3.562 para 3.612 questões com artigo (52 ganhas, 2 perdidas) e outras 53 com artigo acrescentado ou corrigido. O corte do reordenador continuou em 0,850. A segunda rodada não muda nada.
+As 52 ganhas foram lidas: 1 é duvidosa (71eb344) e em 1 a régua diz que nenhum artigo responde (4c8aa1d: o item falso é o art. 975 do CPC com o prazo trocado). Os limites do apoio foram escolhidos olhando as mesmas questões, então o próximo diagnóstico, que sorteia 12 delas, é que confere.
+
+**Régua.** Ela listava só o artigo principal de algumas questões de itens. Nove artigos que a cópia acrescentou, e o art. 24 da CF em 19df8f1, foram lidos na questão e estão em `avaliacao/artigos_tambem.csv`.
+Sem eles a cópia marcaria 152 de 162; os 9 "erros" novos eram todos artigos que a questão traz escritos. O arquivo é separado de propósito: juntos em `artigos.csv`, eles baixavam o corte do reordenador para 0,848 e entravam
+36 questões a mais com menos precisão medida (95,3% em vez de 95,7%).
+
+**Medido e recusado:** alternativa errada de pergunta comum (a banca tira a errada do artigo ao lado: 34 divergentes em 121, mesmo com duas copiando) e uma só das outras alternativas de quem pede a incorreta (56 divergentes em 100).
+
+**Log.** O tempo da limpeza do texto das questões, dentro da etapa 3, passou a aparecer: a soma das partes deixava cerca de 66 s sem explicação.
