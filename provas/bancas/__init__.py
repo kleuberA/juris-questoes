@@ -1,9 +1,9 @@
 from .cebraspe import Cebraspe
 from .fgv import Fgv
 from .oab import Oab
-from .oficiais import Aocp, Cesgranrio, Consulplan, Fapec, Fundatec, Ibfc, Ibgp, Propria, Vunesp
+from .oficiais import Aocp, Cesgranrio, Consulplan, Fapec, Fundatec, Funece, Ibfc, Ibgp, Propria, Vunesp
 
-ADAPTERS = {a.id: a for a in (Cebraspe, Fgv, Oab, Vunesp, Aocp, Fundatec, Ibgp, Cesgranrio, Ibfc, Consulplan, Fapec, Propria)}
+ADAPTERS = {a.id: a for a in (Cebraspe, Fgv, Oab, Vunesp, Aocp, Fundatec, Ibgp, Cesgranrio, Ibfc, Consulplan, Fapec, Funece, Propria)}
 
 
 def adapter(banca):

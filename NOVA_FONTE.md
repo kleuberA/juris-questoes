@@ -11,6 +11,7 @@ crie `provas/bancas/<id>.py` com uma classe `BancaAdapter`, registre em `provas/
   os títulos acima da certa. Anulação ou errata publicada à parte entra em `gabarito.anuladas` e `erratas`.
   Uma banca nova no catálogo é uma subclasse de duas linhas em `provas/bancas/oficiais.py`.
 - **Você tem os PDFs no computador?** `python -m provas importar-pdf <banca> --prova p.pdf --gabarito g.pdf --nome "..." --ano 2024`.
+  Muitos de uma vez: ponha em `baixadas/<banca>/<concurso e ano>/` e rode `python -m provas importar-pasta` (o autopilot também lê).
   É o caminho das bancas que não aceitam coleta automática. Não tente contornar o bloqueio delas.
 - Nos dois casos quem lê é `provas/core/leitor.py`, que descobre sozinho o estilo de numeração da prova.
 - Confira no robots.txt se o órgão permite (o TRF4, por exemplo, não permite: só por `importar-pdf`).

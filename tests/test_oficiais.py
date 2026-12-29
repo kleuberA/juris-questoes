@@ -189,7 +189,7 @@ class TestCatalogo(unittest.TestCase):
                 self.assertIn(p["gabarito"]["situacao"], ("definitivo", "preliminar"))
 
     def test_adapter_lista_sem_rede(self):
-        for banca in ("vunesp", "aocp", "fundatec", "ibgp", "cesgranrio", "ibfc", "consulplan", "fapec", "propria"):
+        for banca in ("vunesp", "aocp", "fundatec", "ibgp", "cesgranrio", "ibfc", "consulplan", "fapec", "funece", "propria"):
             a = ADAPTERS[banca]()
             for ref in a.listar_concursos(None):
                 docs = a.listar_documentos(None, ref)
@@ -201,6 +201,30 @@ class TestCatalogo(unittest.TestCase):
 
     def test_fragmento_usa_o_mesmo_arquivo(self):
         self.assertEqual(destino_pdf("x", "https://a/b.pdf#um"), destino_pdf("x", "https://a/b.pdf#dois"))
+
+
+class TestLeitorDaFunece(unittest.TestCase):
+    def test_expoente_no_comunicado_nao_derruba_o_gabarito(self):
+        r, motivo = ler_respostas("área de 1 m ² e 2 m ²\nGABARITO 1\n" + "\n".join(f"{i} {a}" for i, a in enumerate("ABCDEABCDE", 1)),
+                                  ["GABARITO 1"], None, 10)
+        self.assertEqual("".join(r[i].letra for i in range(1, 11)), "ABCDEABCDE", motivo)
+
+    def test_pagina_de_linhas_curtas_segue_as_duas_colunas_do_caderno(self):
+        import pymupdf
+        cheia = "texto que enche a linha inteira da coluna do caderno"
+        with pymupdf.open() as d:
+            for p in range(4):
+                pagina, curta = d.new_page(), p == 3
+                for lado, x in enumerate((40, 310)):
+                    y = 60
+                    for k in range(3):
+                        n = p * 6 + lado * 3 + k + 1
+                        for linha in (f"{n:02d}. {'Quanto e' if curta else cheia}", *(f"{a}) {n}{a}" if curta else f"{a}) {cheia}" for a in "ABCD")):
+                            pagina.insert_text((x, y), linha, fontsize=9)
+                            y += 14
+            qs = ler_questoes(linhas_do_pdf(d)[0])
+        self.assertEqual([q.numero for q in qs], list(range(1, 25)))
+        self.assertTrue(all(len(q.alternativas) == 4 for q in qs))
 
 
 class TestSecaoERecurso(unittest.TestCase):

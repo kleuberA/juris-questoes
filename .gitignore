@@ -4,6 +4,7 @@ __pycache__/
 
 # gerados / reproduzíveis pelo pipeline
 data/
+baixadas/
 visualizador.html
 visualizador_oab.html
 painel.html
