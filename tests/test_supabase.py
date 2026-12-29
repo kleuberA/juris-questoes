@@ -1,0 +1,135 @@
+"""Envio das questões de Direito para o Supabase do app (provas/supabase.py), com um Supabase de mentira."""
+import json
+import sqlite3
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+from provas import confianca, supabase
+from provas.core.db import Banco
+from provas.core.models import Caderno, Concurso, GabaritoItem, QuestaoLida
+from provas.enrich import alinhamento, mapa, normas
+from provas.servidor import garantir_tabela
+
+
+class Falso:
+    """Guarda o que o Supabase guardaria."""
+
+    def __init__(self):
+        self.questions, self.artigos, self.textos, self.envios = {}, {}, {}, 0
+
+    def tudo(self, tabela, colunas, **filtros):
+        return {"laws": [{"id": "L1", "tipo": "Norma", "numero": "2.848", "ano": 1940, "sigla": "CP", "esfera": "Federal"}],
+                "law_versions": [{"id": "v1", "law_id": "L1", "versao": 1}, {"id": "v2", "law_id": "L1", "versao": 2}],
+                "legal_nodes": [{"id": f"{v}-155", "version_id": v, "identificador": "Art. 155"} for v in ("v1", "v2") if v in filtros.get("version_id", "")],
+                "questions": list(self.questions.values())}[tabela]
+
+    def pedir(self, metodo, caminho, params=None, data=None):
+        corpo = json.loads(data)
+        if metodo == "PATCH":
+            for i in params["id"][4:-1].split(","):
+                self.questions[i].update(corpo)
+            return
+        self.envios += 1
+        lote = corpo["p_batch"]
+        self.textos.update({t["id"]: t for t in lote["texts"]})
+        for q in lote["questions"]:
+            self.questions[q["id"]] = {**q, "status": "published"}
+            self.artigos[q["id"]] = [a for a in lote["articles"] if a["question_id"] == q["id"]]
+
+
+class TestSupabase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        caminho = Path(self.tmp.name) / "p.db"
+        b = Banco(caminho)
+        b.upsert_banca("fgv", "FGV")
+        b.upsert_concurso(Concurso("fgv:a", "fgv", "a", "Polícia Civil", "u", ano=2025))
+        qs = [QuestaoLida(n, f"{t} é crime previsto em lei penal", {x: f"{t} alternativa {x}" for x in "ABCDE"}) for n, t in enumerate(("furto", "roubo", "crase"), 1)]
+        qs[0].texto_apoio = "Texto para a questão"
+        b.importar_caderno(Caderno("fgv:a", "u", "s", cargo="Delegado", tipo="1", data_aplicacao=date(2025, 3, 1)), qs, {n: GabaritoItem("B") for n in (1, 2, 3)})
+        b.fechar()
+        garantir_tabela(caminho)
+        self.con = sqlite3.connect(caminho)
+        self.con.executescript(normas.ESQUEMA + alinhamento.ESQUEMA + mapa.ESQUEMA + confianca.ESQUEMA)
+        self.con.execute("CREATE TABLE IF NOT EXISTS questao_disciplina (questao_id, disciplina_id, status)")
+        self.con.execute("CREATE TABLE IF NOT EXISTS questao_juridica (questao_id, nivel)")
+        self.ids = {r[1].split()[0]: r[0] for r in self.con.execute("SELECT id, enunciado FROM questao")}
+        for nome, i in self.ids.items():
+            self.con.execute("INSERT INTO questao_juridica (questao_id, nivel) VALUES (?, ?)", (i, "nao" if nome == "crase" else "sim"))
+            self.con.execute("INSERT OR REPLACE INTO questao_confianca VALUES (?, 'confirmada', '[]', '1')", (i,))
+        self.con.executemany("INSERT INTO questao_artigo (questao_id, norma_id, artigo, fonte, status) VALUES (?, 'dl:2848:1940', ?, 'citado', ?)",
+                             [(self.ids["furto"], "155", "ok"), (self.ids["furto"], "157", "revisar")])
+        self.con.commit()
+        self.api = Falso()
+
+    def tearDown(self):
+        self.con.close()
+        self.tmp.cleanup()
+
+    def enviar(self):
+        return supabase.enviar(self.con, self.api, avisar=lambda t: None)
+
+    def test_so_vao_as_de_direito_e_o_artigo_confirmado_ligado_a_versao_mais_nova(self):
+        self.assertEqual(self.enviar()["enviadas"], 2)
+        furto = self.api.questions[supabase.id_da_questao(self.ids["furto"])]
+        self.assertEqual((furto["correct_option"], furto["options"][1]["text"], furto["year"], furto["kind"]), ("B", "furto alternativa B", 2025, "multiple_choice"))
+        self.assertEqual(self.api.textos[furto["text_id"]]["content"], "Texto para a questão")
+        self.assertEqual([(a["article"], a["law_id"], a["node_id"]) for a in self.api.artigos[furto["id"]]], [("155", "L1", "v2-155")])
+        self.assertNotIn(supabase.id_da_questao(self.ids["crase"]), self.api.questions)
+
+    def test_repetir_so_manda_o_que_mudou(self):
+        self.enviar()
+        self.assertEqual((self.enviar().get("enviadas", 0), self.api.envios), (0, 1))
+        self.con.execute("UPDATE questao SET enunciado = 'roubo, texto corrigido' WHERE id = ?", (self.ids["roubo"],))
+        self.assertEqual(self.enviar()["enviadas"], 1)
+
+    def test_a_que_deixa_de_valer_e_retirada_e_pode_voltar(self):
+        for i in range(8):          # para a que sai não parecer troca de banco
+            self.api.questions[f"x{i}"] = {"id": f"x{i}", "content_hash": "", "status": "retired"}
+        self.enviar()
+        supabase.MINIMO_PARA_RETIRAR, antes = 0.5, supabase.MINIMO_PARA_RETIRAR
+        self.addCleanup(setattr, supabase, "MINIMO_PARA_RETIRAR", antes)
+        self.con.execute("INSERT INTO questao_removida (questao_id) VALUES (?)", (self.ids["roubo"],))
+        self.assertEqual(self.enviar()["retiradas"], 1)
+        roubo = supabase.id_da_questao(self.ids["roubo"])
+        self.assertEqual(self.api.questions[roubo]["status"], "retired")
+        self.con.execute("DELETE FROM questao_removida")
+        self.enviar()
+        self.assertEqual(self.api.questions[roubo]["status"], "published")
+
+    def test_banco_pequeno_nao_retira_as_do_banco_grande(self):
+        self.api.questions = {f"x{i}": {"id": f"x{i}", "content_hash": "", "status": "published"} for i in range(50)}
+        self.assertEqual(self.enviar()["retiradas"], 0)
+
+    def test_sem_alternativa_ou_anulada_nao_vai(self):
+        self.con.execute("UPDATE alternativa SET texto = '' WHERE ordem = 0 AND questao_id = ?", (self.ids["roubo"],))
+        self.con.execute("UPDATE aplicacao SET gabarito_status = 'anulada' WHERE questao_id = ?", (self.ids["furto"],))
+        self.assertEqual(self.enviar()["no app"], 0)
+
+    def test_gabarito_todo_na_mesma_letra_nao_vai(self):
+        caderno, letras = self.con.execute("SELECT caderno_id, letras_json FROM aplicacao").fetchone()
+        for n in range(4, 13):
+            self.con.execute("INSERT INTO aplicacao VALUES (?, ?, ?, 'B', 'valido', NULL, ?)", (caderno, n, self.ids["crase"], letras))
+        self.assertEqual(self.enviar()["no app"], 0)
+
+    def test_artigo_e_lei_do_app(self):
+        casos = {"Art. 5º": "5", " Art. 189": "189", "Art. 1.000": "1000", "Art. 6ºA": "6-A", "Art. 10A": "10-A", "Art. 359-M-A": "359-M-A", "Art. 1o": "1", "Arts. 17 a 19": None, "§ 1º": None}
+        self.assertEqual({k: supabase.chave_do_artigo(k) for k in casos}, casos)
+        leis = [{"id": t + n, "tipo": t, "numero": n, "ano": a, "sigla": s, "esfera": e} for t, n, a, s, e in (
+            ("Decreto", "5.452", 1943, "CLT", "Federal"), ("Lei Complementar", "20", 1998, None, "Estadual"), ("Norma", "88", 1988, "CF/88", "Federal"),
+            ("Constituição do Estado de São Paulo", "0", 1989, "CE-SP", "Estadual"))]
+        achar = supabase.lei_no_app(leis)
+        self.assertEqual([achar(n) for n in ("dl:5452:1943", "dec:5452:1943", "lc:20:1998", "cf:1988", "ce:sao-paulo", "res:cnj:1:2010")],
+                         ["Decreto5.452", "Decreto5.452", None, "Norma88", "Constituição do Estado de São Paulo0", None])
+
+    def test_chave_que_so_le_e_recusada(self):
+        self.assertEqual(supabase.conferir_chave("sb_secret_x"), "sb_secret_x")
+        for chave in ("sb_publishable_x", "eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.x", ""):
+            with self.assertRaises(supabase.Erro):
+                supabase.conferir_chave(chave)
+
+
+if __name__ == "__main__":
+    unittest.main()
