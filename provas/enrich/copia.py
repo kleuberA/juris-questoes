@@ -32,6 +32,7 @@ import numpy as np
 from ..paralelo import mapear
 from .alinhamento import _ITENS, _RESPOSTA_DE_ITENS, _partir_itens, leis_citadas, palavras, trincas
 from .vetores import Trechos
+from .vigencia import anos_das_provas, fora_do_tempo
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_artigo_copia (
@@ -159,7 +160,7 @@ def achar(leis, citadas, enunciado, certa, outras=()):
     return _procurar(leis, citadas, enunciado, certa, outras)[0]
 
 
-def _procurar(leis, citadas, enunciado, certa, outras):
+def _procurar(leis, citadas, enunciado, certa, outras, anos=None):
     """(cópias, apoios): os artigos copiados e os [(norma, artigo, trincas, parte)] só parecidos."""
     from .mapa import _pede_lei_local
     ditas = afirmacoes(enunciado, certa, outras)
@@ -167,6 +168,8 @@ def _procurar(leis, citadas, enunciado, certa, outras):
         return [], []
     com_texto, nas_outras = onde_procurar(citadas, enunciado, leis)
     comparadas = [(de, *leis.parecidos(texto)) for de, texto in ditas]
+    if anos:            # a lei revogada antes da prova, ou posterior a ela, não ganha da que valia nem empata com ela
+        comparadas = [(de, n, [x for x in lista if x[1] in com_texto or not fora_do_tempo(x[1], anos)]) for de, n, lista in comparadas]
     exigido = (PARTE_FORA, FOLGA_FORA) if citadas else (PARTE, FOLGA)
     # nas outras leis, só se nada saiu das citadas: "com base no ECA, …" é do ECA, mesmo que um item repita também a Constituição
     achados = _copiados(comparadas, lambda n: n in com_texto, PARTE, FOLGA) or (
@@ -215,7 +218,8 @@ def executar(caminho_db, indice):
         con.close()
         return {"sem_texto_de_lei": 1}
     citadas = leis_citadas(con)
-    itens = {q: (citadas.get(q, set()), enunciado or "", certa, []) for q, enunciado, certa in con.execute(
+    anos = anos_das_provas(con)
+    itens = {q: (citadas.get(q, set()), enunciado or "", certa, [], anos.get(q)) for q, enunciado, certa in con.execute(
         "SELECT q.id, q.enunciado, a.texto FROM questao q JOIN alternativa a ON a.questao_id = q.id AND a.ordem = q.alt_correta_ordem ORDER BY q.id")}
     for q, texto in con.execute("SELECT a.questao_id, a.texto FROM alternativa a JOIN questao q ON q.id = a.questao_id AND a.ordem != q.alt_correta_ordem "
                                 "ORDER BY a.questao_id, a.ordem"):

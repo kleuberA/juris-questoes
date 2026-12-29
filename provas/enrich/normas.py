@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from ..core.paralelo import mapear
 from .texto_juridico import contexto, sem_siglas, siglas_alheias
 
-VERSAO = 3
+VERSAO = 4
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_dispositivo (
@@ -74,7 +74,7 @@ CATALOGO = [
      # "Constituição" sozinha só com maiúscula ("a constituição de uma coletividade" não é norma)
      r"|(?<!Comiss[ãa]o de )\b(?-i:Constitui[çc][ãa]o)\b(?!\s+(?:Estadual|Federal|Brasileira|do\s+Estado|e\s+Justi|d[oa]\s+[A-ZÀ-Ú])))"
      r"(?!\s*(?:de\s+|/\s*)(?:1824|1891|1934|1937|1946|1967|1969)\b)",          # constituições anteriores
-     r"\b(?:CRFB|CF)(?:\s*/\s*(?:19)?88)?\b"),
+     r"\b(?:CRFB|CF)(?:\s*/\s*(?:19)?88)?\b|\bCR\s*/\s*(?:19)?88\b"),
     ("adct:1988", "Ato das Disposições Constitucionais Transitórias", "ADCT",
      r"Ato\s+das\s+Disposi[çc][õo]es\s+Constitucionais\s+Transit[óo]rias", r"\bADCT\b"),
     ("lei:10406:2002", "Código Civil", "CC",
@@ -291,7 +291,10 @@ _TRIBUNAIS = {"supremo tribunal federal": "stf", "superior tribunal de justica":
 
 # -------------------------------------------------------------- dispositivos ---
 # sufixo de artigo colado ao número ("121-A", "241- A"); "Art. 100 - A ação penal" é travessão + artigo "A"
-_NUM = r"\d{1,3}(?:\.\d{3})*(?:\s*[º°]|o)?(?![A-Za-zà-ú])(?:-\s?[A-Z](?![A-Za-zà-ú]))?"
+# "5.º" e "5.o" (o Cebraspe escreve assim) e "8ª"; "art. 1852" sem o ponto do milhar é o 1.852, não o 185
+_ORDINAL = r"(?:\s*\.?\s*[º°]|ª|\.?o(?![A-Za-zà-ú]))"
+_NUM = (r"(?:[12]\d{3}(?![\d.]\d)|\d{1,3}(?:\.\d{3})*)(?!\d)" + _ORDINAL + r"?(?![A-Za-zà-ú])"
+        r"(?:(?:-\s?|[–‑])[A-Z](?![A-Za-zà-ú]))?")
 REGEX_ARTIGO = re.compile(
     r"(?<![A-Za-zà-ú])(?i:art(?:igo)?s?)\.?\s*(?P<lista>" + _NUM
     + r"(?:\s*(?P<lig>,|e|ou|ao?|at[ée])\s*(?:(?:d?[oa]\s+)?(?i:art(?:igo)?s?)\.?\s*)?" + _NUM + r")*)")
@@ -299,31 +302,31 @@ _UM_NUM = re.compile(_NUM)
 _ROMANO = r"[IVXLC]{1,7}"
 _ASPAS = "\"“”'‘’"
 REGEX_UNIDADE = re.compile(
-    r"\s*,?\s*(?P<lig>e\s+|ou\s+|a\s+|at[ée]\s+)?(?P<con>(?:n?[oa]s?|d[oa]s?)\s+)?(?:"
-    r"(?P<par>(?:§§?|(?i:par[áa]grafos?))\s*(?:(?P<pn>\d{1,3})\s*(?:[º°]|o(?![a-z]))?(?P<psuf>\s*-\s*[A-Z](?![a-z]))?"
+    r"\s*,?\s*(?P<lig>e\s+|ou\s+|a\s+|at[ée]\s+)?(?P<con>(?:n?[oa]s?|d[oa]s?|seus?|suas?)\s+)?(?:"
+    r"(?P<par>(?:§§?|(?i:par[áa]grafos?))\s*(?:(?P<pn>\d{1,3})\s*" + _ORDINAL + r"?(?P<psuf>\s*-\s*[A-Z](?![a-z]))?"
     r"|(?P<pu>(?i:[úu]nico))))"
-    r"|(?P<caput>(?i:caput)\b)"
-    r"|(?<=[,e]\s)(?P<pnb>\d{1,3})\s*(?:[º°]|o(?![a-z]))?(?![\d.,]\d)"
-    rf"|(?i:incisos?)\s+(?P<inc>{_ROMANO})(?![A-Za-zà-ú])"
+    rf"|[{_ASPAS}]?(?P<caput>(?i:caput)\b)[{_ASPAS}]?"
+    r"|(?<=[,e]\s)(?P<pnb>\d{1,3})\s*" + _ORDINAL + r"?(?![\d.,]\d)"
+    rf"|(?i:incisos?|inc\.)\s+(?P<inc>{_ROMANO})(?![A-Za-zà-ú])"
     rf"|(?P<incb>{_ROMANO})(?![A-Za-zà-ú\-])"
-    rf"|(?i:al[íi]neas?)\s*[{_ASPAS}]?(?P<al>[a-z])[{_ASPAS}]?(?![a-zà-ú])"
+    rf"|(?i:al[íi]neas?|al\.)\s*[{_ASPAS}]?(?P<al>[a-z])[{_ASPAS}]?(?![a-zà-ú])"
     rf"|(?<=[,e]\s)[{_ASPAS}](?P<alb>[a-z])[{_ASPAS}]"
     r"|(?<=,\s)(?P<alc>[a-z])(?=\s*[,)])"          # "Art. 195, I, c, da CF": só depois de inciso (ver abaixo)
     r")")
 # unidades ANTES do artigo: "§ 1º do art. 17-B", "parágrafo único do Art. 316", "inciso XXVIII do art. 7º"
 REGEX_PRE = re.compile(
-    r"((?:(?:§§?\s*\d{1,3}\s*[º°o]?|(?i:par[áa]grafos?)\s+(?:\d{1,3}\s*[º°o]?|(?i:[úu]nico))|(?i:caput)"
+    r"((?:(?:§§?\s*\d{1,3}\s*\.?\s*[º°o]?|(?i:par[áa]grafos?)\s+(?:\d{1,3}\s*\.?\s*[º°o]?|(?i:[úu]nico))|(?i:caput)"
     rf"|(?i:incisos?)\s+{_ROMANO}|(?i:al[íi]neas?)\s*[{_ASPAS}]?[a-z][{_ASPAS}]?)"
     rf"(?:\s*(?:,|e|a)\s*(?:{_ROMANO}|\d{{1,3}}\s*[º°o]?)(?![A-Za-zà-ú]))*\s*,?\s*(?:d[oa]s?|n[oa]s?)\s+)+)$")
 _PRE_UNIDADE = re.compile(
-    r"(?P<par>§§?|(?i:par[áa]grafos?))\s*(?P<pn>\d{1,3})?\s*(?:[º°]|o(?![a-z]))?\s*(?P<pu>(?i:[úu]nico))?"
+    r"(?P<par>§§?|(?i:par[áa]grafos?))\s*(?P<pn>\d{1,3})?\s*\.?\s*(?:[º°]|o(?![a-z]))?\s*(?P<pu>(?i:[úu]nico))?"
     rf"|(?P<caput>(?i:caput))|(?i:incisos?)\s+(?P<inc>{_ROMANO})|(?i:al[íi]neas?)\s*[{_ASPAS}]?(?P<al>[a-z])"
     rf"|(?<=[,e]\s)(?P<mais>{_ROMANO}|\d{{1,3}})")
 
 # entre o artigo e a norma: "e seguintes", um parêntese ("Art. 304 (uso de documento falso) do CP"), o fecho de um
 # parêntese ("(Art. 3 ao 25) da Convenção"), vírgula ("art. 1.025, CPC") e o conectivo ("da", "ambos do", "à")
 _LIGA_DEPOIS = re.compile(
-    r"(?:\s*e\s+(?:seguintes|ss\.?))?(?:\s*\([^()\n]{1,60}\))?\s*\)?\s*,?\s*"
+    r"(?:\s*,?\s*in\s+fine\b)?(?:\s*e\s+(?:seguintes|ss\.?))?(?:\s*\([^()\n]{1,60}\))?\s*\)?\s*,?\s*"
     r"(?:(?:(?:ambos|ambas|todos|todas)\s+)?(?:d[aoe]s?|[àa]|ao|n[oa]s?)\s+|\(\s*)?", re.I)
 _EM_SEU = re.compile(r"(?:(?:em|n[oa])\s+(?:seu|sua)s?|(?:de\s+acordo\s+com|conforme|segundo)\s+(?:o\s+|a\s+)?(?:seu|sua)s?)\s+$",
                      re.I)
@@ -333,6 +336,11 @@ _ANAFORA = re.compile(
     re.I)
 _GAP_ANTES = re.compile(r"\s*\)?\s*(?:\([^()]{0,30}\))?\s*,?\s*\(?\s*(?:(?:em|n[oa]s?)\s+(?:(?:seu|sua|seus|suas)\s+)?)?$",
                         re.I)
+# a lista que continua depois das unidades: "Arts. 23, § 4º, inciso V e 39, § 7º, da Lei", "art. 33, caput c.c 40, V da Lei"
+_MAIS_UM = re.compile(r"\s*(?:,|,?\s*\be\b|,?\s*c\s*[./]?\s*c\b\.?)\s*(?P<n>" + _NUM + r")")
+# a lei e, logo a seguir, o artigo transcrito: "a Lei nº 14.133/2021 preceitua que: Art. 75. É dispensável…"
+_GAP_TRANSCRITO = re.compile(r"[^.;:?!\n]{0,80}?(?:\([^()\n]{1,40}\)[^.;:?!\n]{0,60}?)?\s*[:,]\s*[" + _ASPAS + r"]?\s*$")
+_TRANSCRITO = re.compile(r"\s*[.\-–—]\s*[" + _ASPAS + r"]?\s*(?:\(\.{3}\)|\[\.{3}\]|\.{3})?\s*[A-ZÀ-Ú]|\s+[A-ZÀ-Ú][a-zà-ú]")
 _GAP_LISTA = re.compile(r"\s*[,;]?\s*(?:e|ou|c/c\.?|n/f)?\s*(?:(?:n|d|pel)?[oa]s?\s+)?$", re.I)    # c/c: combinado com
 
 
@@ -486,8 +494,8 @@ def _ano4(ano):
 def _num(n):
     """'1.962' -> '1962'; '2º-B' -> '2-B'; '5o' -> '5'."""
     n = re.sub(r"[.\s]", "", n)
-    n = re.sub(r"[º°o]", "", n)
-    return n.upper()
+    n = re.sub(r"[º°ªo]", "", n)
+    return re.sub(r"[–‑]", "-", n).upper()
 
 
 ROMANOS = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
@@ -788,12 +796,27 @@ def _artigos_da_lista(lista):
     nums = [(_num(x.group(0)), x) for x in _UM_NUM.finditer(lista)]
     arts = []
     for k, (n, x) in enumerate(nums):
-        if k and re.search(r"\s(?:ao?|at[ée])\s",lista[nums[k - 1][1].end():x.start()] + " ") \
+        if k and re.match(r"(?:19|20)\d\d", x.group(0)) and len(nums[k - 1][0]) < 4:
+            break               # "art. 5º, 1988": depois de um número menor, quatro algarismos sem o ponto do milhar são um ano
+        if k and re.search(r"\s(?:ao?|at[ée])\s", lista[nums[k - 1][1].end():x.start()] + " ") \
                 and arts and arts[-1].isdigit() and n.isdigit() and 0 < int(n) - int(arts[-1]) <= 30:
             arts += [str(j) for j in range(int(arts[-1]) + 1, int(n) + 1)]
         else:
             arts.append(n)
     return list(dict.fromkeys(a for a in arts if a and a != "0"))
+
+
+def _resto_da_lista(texto, fim, por_inicio):
+    """"Arts. 23, § 4º, inciso V e 39, § 7º, da Lei nº 9.504/1997": os artigos que continuam a lista depois das unidades do primeiro.
+    ([(artigo, folhas)], a norma, fim). Só vale se a lista termina na norma: sem isso, o número pode ser qualquer outra coisa."""
+    mais = []
+    while m := _MAIS_UM.match(texto, fim):
+        unidades, fim = _unidades_depois(texto, m.end())
+        mais.append((_num(m.group("n")), _folhas(unidades)))
+        liga = _LIGA_DEPOIS.match(texto, fim)
+        if liga and liga.end() in por_inicio:
+            return mais, por_inicio[liga.end()], fim
+    return [], None, fim
 
 
 # "Lei nº 8.429/1992, com as alterações introduzidas pela Lei nº 14.230/2021": "os arts. 9º e 10 da citada lei" são da 8.429
@@ -830,6 +853,7 @@ class _Grupo:
     norma: Mencao | None = None
     origem: str | None = None
     fim_norma: int | None = None
+    mais: list = field(default_factory=list)     # [(artigo, folhas)] da lista que continua depois das unidades
 
 
 def _grupos(texto, mencoes, anteriores):
@@ -852,6 +876,10 @@ def _grupos(texto, mencoes, anteriores):
         if liga and liga.end() in por_inicio:
             g.norma, g.origem = por_inicio[liga.end()], "explicita"
         if not g.norma:
+            g.mais, norma, ate = _resto_da_lista(texto, fim, por_inicio)
+            if norma:
+                g.norma, g.origem, g.fim = norma, "explicita", ate
+        if not g.norma:
             ana = _ANAFORA.match(texto, fim)
             if ana:
                 nome = _sem_acento(ana.group("nome").lower())
@@ -866,6 +894,10 @@ def _grupos(texto, mencoes, anteriores):
                 if x.fim <= g.inicio and g.inicio - x.fim <= 25 and _GAP_ANTES.match(texto[x.fim:g.inicio]) \
                         and not x.norma_id.startswith(("sv:", "sumula")):
                     g.norma, g.origem = x, "antes"
+            antes = next((x for x in reversed(mencoes) if x.fim <= g.inicio), None)
+            if not g.norma and antes and not antes.norma_id.startswith(("sv:", "sumula")) and _TRANSCRITO.match(texto, m.end()) \
+                    and _GAP_TRANSCRITO.fullmatch(texto[antes.fim:g.inicio]):
+                g.norma, g.origem = antes, "antes"
         if not g.norma and _EM_SEU.search(texto[max(0, g.inicio - 40):g.inicio]):
             # "A Constituição Federal prevê expressamente, em seu Art. 98": a norma que é o sujeito da mesma frase
             for x in reversed(mencoes):
@@ -935,6 +967,8 @@ def detectar(enunciado, alternativas, texto_apoio=None, correta=None):
                     res.dispositivos.append(d)
                     if not g.norma:
                         pendentes.append(d)
+            for art, folhas in g.mais:
+                res.dispositivos += [Dispositivo(g.norma.norma_id, art, *f, g.origem, trecho, parte, alt, _papel(parte, alt, correta)) for f in folhas]
         if parte in ("apoio", "enunciado"):
             for x in mencoes:
                 x.altera = _NORMA_QUE_ALTERA.search(texto[max(0, x.inicio - 90):x.inicio]) is not None

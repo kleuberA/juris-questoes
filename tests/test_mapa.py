@@ -72,6 +72,59 @@ class TestMapa(unittest.TestCase):
         self.assertNotIn("inferido_apoio:ok", construir(self.caminho))
         con.close()
 
+    def _mapa(self, q, **kw):
+        construir(self.caminho, **kw)
+        con = sqlite3.connect(self.caminho)
+        try:
+            return {(n, a): (f, s) for n, a, f, s in con.execute("SELECT norma_id, artigo, fonte, status FROM questao_artigo WHERE questao_id=?", (q,))}
+        finally:
+            con.close()
+
+    def test_citacao_sem_lei_e_confirmada_por_quem_nao_olha_a_citacao(self):
+        con = sqlite3.connect(self.caminho)
+        cp, furto = "dl:2848:1940", (self.furto,)
+        with con:
+            con.execute("UPDATE questao_dispositivo SET status='revisar', origem='norma_do_enunciado'")
+            con.execute("UPDATE questao_artigo_inferido SET metodo='rerank', artigo='155', certeza=0.4 WHERE questao_id=?", furto)
+        self.assertEqual(self._mapa(self.furto), {(cp, "155"): ("citado", "revisar")})
+        with con:
+            con.execute("UPDATE questao_artigo_inferido SET certeza=0.6 WHERE questao_id=?", furto)
+        self.assertEqual(self._mapa(self.furto), {(cp, "155"): ("citado", "ok")})
+        self.assertEqual(self._mapa(self.furto, com_copia=False), {(cp, "155"): ("citado", "revisar")})      # não ensina o reordenador
+        with con:           # a citação em dúvida não impede a cópia, que aponta outro artigo
+            con.execute("UPDATE questao_artigo_inferido SET certeza=0.1 WHERE questao_id=?", furto)
+            con.execute("INSERT INTO questao_artigo_copia VALUES (?, ?, '157', 'resposta', 9, 0.9, '')", (*furto, cp))
+        self.assertEqual(self._mapa(self.furto)[cp, "157"], ("inferido_copia", "ok"))
+        con.close()
+
+    def test_apoio_com_lei_so_provavel(self):
+        construir(self.caminho)
+        con = sqlite3.connect(self.caminho)
+        q1, cp = self.outras[1], "dl:2848:1940"
+        with con:
+            colunas = [r[1] for r in con.execute("PRAGMA table_info(questao_norma_candidata)")]
+            valores = {"questao_id": q1, "norma_id": cp, "artigo": "121", "nota": 0.1, "certeza": 0.5}
+            con.execute(f"INSERT INTO questao_norma_candidata ({', '.join(colunas)}) VALUES ({', '.join('?' * len(colunas))})",
+                        [valores.get(c, 0) for c in colunas])
+            con.execute("INSERT INTO questao_artigo_apoio VALUES (?, ?, '121', 5, 0.4)", (q1, cp))
+        self.assertEqual(self._mapa(q1), {})            # lei improvável
+        with con:
+            con.execute("UPDATE questao_norma_candidata SET nota=0.3")
+        self.assertEqual(self._mapa(q1), {(cp, "121"): ("inferido_apoio", "ok")})
+        con.close()
+
+    def test_lei_revogada_antes_da_prova_nao_confirma(self):
+        construir(self.caminho)
+        con = sqlite3.connect(self.caminho)
+        q1 = self.outras[0]
+        with con:
+            con.execute("DELETE FROM questao_artigo_inferido")
+            con.executemany("INSERT INTO questao_artigo_copia VALUES (?, ?, '20', 'item', 9, 0.9, '')", [(q1, "lei:5869:1973"), (q1, "lei:13105:2015")])
+        mapa = self._mapa(q1)
+        self.assertEqual((mapa["lei:5869:1973", "20"][1], mapa["lei:13105:2015", "20"][1]), ("revisar", "ok"))
+        self.assertEqual(con.execute("SELECT motivo FROM questao_artigo_duvida").fetchall(), [("lei_fora_do_tempo",)])
+        con.close()
+
     def _artigos(self):
         con = sqlite3.connect(self.caminho)
         try:

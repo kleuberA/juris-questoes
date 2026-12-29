@@ -34,6 +34,7 @@ from ..paralelo import mapear
 from .alinhamento import esconder_citacoes, palavras
 from .texto_juridico import contexto
 from .vetores import Postos, maiores
+from .vigencia import anos_das_provas, fora_do_tempo
 from .vizinhos import MIN_CASOS, MIN_SUGERIR, Base, _escolher, termos
 
 VERSAO = 3
@@ -218,8 +219,8 @@ def _de_nova(d, alvo):
     """([(nota, lei)] das melhores leis com texto, (nota, lei, sinais, vizinha) da melhor de todas). Só o que se usa: os sinais de todas as
     leis de todas as questões, juntos, eram o maior gasto de memória da etapa."""
     from .reranker import prob
-    q, texto = alvo
-    candidatas = _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].pesar(termos(texto)), texto)
+    q, texto, anos = alvo
+    candidatas = [c for c in _candidatas(d["base"], d["disc"], d["leis"], q, d["base"].pesar(termos(texto)), texto) if not fora_do_tempo(c[0], anos)]
     notas = sorted(((prob(x, d["modelo"]), lei, x, viz) for lei, x, viz in candidatas), key=lambda e: e[:2], reverse=True)
     return [e[:2] for e in notas if e[1] in d["leis"].leis][:TENTAR_LEIS], notas[0] if notas else None
 
@@ -326,7 +327,8 @@ def executar(caminho_db, log=print):
     prontas = {}
     if modelo is not None:
         base.so_prever()
-        prontas = dict(zip(alvos, mapear(_de_nova, {"base": base, "disc": disc, "leis": leis, "modelo": modelo}, [(q, textos[q]) for q in alvos])))
+        anos = anos_das_provas(con)
+        prontas = dict(zip(alvos, mapear(_de_nova, {"base": base, "disc": disc, "leis": leis, "modelo": modelo}, [(q, textos[q], anos.get(q)) for q in alvos])))
     for q in alvos:
         if modelo is not None:
             # uma regra só: a medição do modelo já cobre os casos que as outras duas pegariam

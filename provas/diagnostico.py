@@ -395,7 +395,13 @@ DUVIDAS = {"artigo_fora_da_lei": "o artigo não existe no texto baixado da lei (
            "enunciado_cita_outra_lei": "veio de questão parecida, mas o enunciado cita outra lei",
            "constituicao_ou_lei_local": "parece com uma lei federal, mas o enunciado pergunta pela constituição do estado ou por lei local",
            "lei_sem_dono": "lei de cidade, estado ou órgão que a questão inventou ou não diz qual é",
+           "lei_fora_do_tempo": "a questão não cita a lei, e ela não valia no dia da prova",
            "lei_so_na_errada": "a lei só é citada numa alternativa errada e as questões parecidas apontam outra"}
+
+# a citação ficou em dúvida em `questao_dispositivo` e mesmo assim o mapa a confirmou: ver enrich/mapa.py
+CITADO_POR_OUTRO = ("SELECT x.questao_id, x.norma_id, x.artigo FROM questao_artigo x WHERE x.status='ok' AND x.fonte='citado' AND NOT EXISTS "
+                    "(SELECT 1 FROM questao_dispositivo t WHERE t.questao_id = x.questao_id AND t.norma_id = x.norma_id AND t.artigo = x.artigo "
+                    "AND t.status='ok') ORDER BY 1, 2, 3")
 
 
 def _conferencia_dos_artigos(con):
@@ -406,6 +412,7 @@ def _conferencia_dos_artigos(con):
         partes = con.execute("SELECT de, COUNT(*), SUM(parte < 0.7), SUM(parte >= 0.9) FROM questao_artigo_copia GROUP BY 1 ORDER BY 2 DESC").fetchall()
         yield "  cópias da lei por origem (com menos de 70% do texto na lei; com 90% ou mais): " + ("; ".join(f"{d} {n} ({f}; {c})" for d, n, f, c in partes) or "nenhuma")
         novas = con.execute("SELECT COUNT(*) FROM questao_juridica WHERE regra = 'copia_da_lei'").fetchone()[0] if _tem(con, "questao_juridica") else 0
+        yield f"  citações sem a lei escrita ao lado, confirmadas porque outro método chegou ao mesmo artigo: {len(con.execute(CITADO_POR_OUTRO).fetchall())}"
         yield f"  questões dadas como de Direito só por copiarem a lei: {novas}"
     motivos, exemplos = Counter(), defaultdict(list)
     for q, n, a, motivo, texto in con.execute("SELECT d.questao_id, d.norma_id, d.artigo, d.motivo, (SELECT trecho FROM questao_dispositivo t "
@@ -442,6 +449,11 @@ def _amostra(con, rodada):
         yield f"  {titulo}:"
         for q in sorteio.sample(ids, min(len(ids), AMOSTRA[titulo])):
             yield f"    {q[:12]} | {_curto(con.execute('SELECT enunciado FROM questao WHERE id=?', (q,)).fetchone()[0], 260)}"
+    linhas = con.execute(CITADO_POR_OUTRO).fetchall() if _tem(con, "questao_dispositivo") else []
+    if linhas:
+        yield "  citações sem a lei escrita ao lado, confirmadas por outro método:"
+    for q, n, a in sorteio.sample(linhas, min(len(linhas), 8)):
+        yield f"    {q[:12]} {n} art. {a} | {_curto(con.execute('SELECT enunciado FROM questao WHERE id=?', (q,)).fetchone()[0], 260)}"
     for fonte in ("citado", "inferido_copia", "inferido_apoio", "inferido_literal_enunciado", "inferido_vizinho", "inferido_rerank"):
         linhas = con.execute("SELECT x.questao_id, x.norma_id, x.artigo FROM questao_artigo x WHERE x.status='ok' AND x.fonte=? AND "
                              f"{VISIVEL.format(q='x.questao_id')} ORDER BY 1, 2, 3", (fonte,)).fetchall()

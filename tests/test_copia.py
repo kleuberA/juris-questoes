@@ -89,6 +89,18 @@ class TestCopia(unittest.TestCase):
         self.assertEqual(self.achar("Assinale a correta.", ENSINO), [])
         self.assertEqual(self.achar("Assinale a correta.", LEIS[3][2]), [])
 
+    def test_lei_que_nao_valia_no_dia_da_prova_nao_ganha_da_que_valia(self):
+        da_cf = self.indice.trechos.pop("cf:1988"), self.indice.unidades.pop("cf:1988")        # a mesma frase em duas leis, uma revogada
+        for lei, artigo in (("lei:5869:1973", "20"), ("lei:13105:2015", "85")):
+            self.indice.trechos[lei], self.indice.unidades[lei] = da_cf[0], [(artigo, 9, ENSINO)]
+        self.leis = copia.Leis(self.indice)
+        artigos = lambda anos, citadas=(): [x[0] for x in copia._procurar(self.leis, set(citadas), "Assinale a correta.", ENSINO, (), anos)[0]]
+        self.assertEqual(artigos(None), [])                                 # sem data, as duas empatam
+        self.assertEqual(artigos((2024, 2024)), ["lei:13105:2015"])
+        self.assertEqual(artigos((2012, 2012)), ["lei:5869:1973"])
+        self.assertEqual(artigos((2012, 2024)), [])
+        self.assertEqual(artigos((2024, 2024), ["lei:5869:1973"]), ["lei:5869:1973"])       # a questão fala da antiga
+
     def test_executar_grava_e_da_como_de_direito(self):
         con = sqlite3.connect(self.caminho)
         con.executemany("INSERT INTO questao VALUES (?,?,0)", [("a", "Assinale a correta."), ("b", "Assinale a correta.")])
