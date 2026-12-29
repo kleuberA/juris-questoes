@@ -21,7 +21,7 @@ from pathlib import Path
 
 import requests
 
-from .core.normalize import slug
+from .core.normalize import normalizar
 
 ESPACO = uuid.UUID("6f1f0c5e-6a53-5d0e-9d1c-2f6f3a0b7c11")      # não mude: os ids das questões já enviadas saem daqui
 LOTE = 200
@@ -115,7 +115,7 @@ def chave_do_artigo(identificador):
 def lei_no_app(leis):
     """Função norma -> id da lei no app, ou None. Só vale a que não deixa dúvida, e o número federal não serve para a lei do estado."""
     por_sigla = {x["sigla"]: x["id"] for x in leis if x["sigla"]}
-    por_estado = {re.sub(r"-d[eao]s?(?=-)", "", slug(m[1], 80)): x["id"] for x in leis if (m := re.match(r"Constituição do Estado d[eao] (.+)", x["tipo"]))}
+    por_estado = {"-".join(p for p in normalizar(m[1]).split() if p not in ("de", "do", "da")): x["id"] for x in leis if (m := re.match(r"Constituição do Estado d[eao] (.+)", x["tipo"]))}
     por_numero = defaultdict(set)
     for x in leis:
         if (x["esfera"] or "Federal") == "Federal":
