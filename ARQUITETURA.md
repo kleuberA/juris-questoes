@@ -1828,3 +1828,17 @@ O banco de teste não tem nenhum caso desses: a regra está conferida só pelos 
 **Erro conhecido:** bb50de6 (homicídio com recurso que dificultou a defesa) fica com o art. 61 do CP, que repete a frase do art. 121.
 
 **Log.** O diagnóstico conta e sorteia 8 das citações confirmadas por outro método, e mostra as barradas por `lei_fora_do_tempo`.
+
+## 57. Questões de Direito no Supabase do app de leis (2026-12-29)
+
+`python -m provas enviar-supabase` (`provas/supabase.py`) manda para o app as questões com nível `sim` e selo `confirmada`, sem apagar nada daqui. Migrações no Supabase: `create_questions` e `questions_sync_batch`.
+
+- `questions`: enunciado, alternativas (`options`), letra certa, disciplina, banca, órgão, cargo, ano. `question_texts`: o texto de apoio, uma vez só (no banco de teste 2.182 questões usam 537 textos). `question_articles`: só artigos confirmados, com `law_id` e `node_id`.
+- `node_id` é o artigo na versão mais recente da lei, a que o app mostra. Artigo repetido na lei fica sem ligação. No banco de teste, 95% dos artigos confirmados são de leis que o app tem.
+- O id é calculado do código da questão e `content_hash` diz se mudou: repetir só manda a diferença. O plano gratuito tem 500 MB, e regravar tudo a cada rodada incharia o banco.
+- `sync_questions` grava 200 questões por vez numa transação; só a chave secreta a executa. A chave é pedida na hora e não fica guardada.
+- A questão que deixa de valer vira `retired`. Se o banco local tem menos de 70% do que está publicado, nada é retirado.
+- Caderno com 80% ou mais das respostas na mesma letra não vai: foi assim que saiu a PC-PE 2023 antes de o leitor ser corrigido, e o banco de teste ainda a tem.
+- Quem está logado lê; anônimo não lê; só admin altera.
+
+Não vai o aviso de artigo alterado depois da prova (`questao_desatualizada`): ficou para depois, a pedido.

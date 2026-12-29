@@ -10,6 +10,7 @@ cd web && npm install && npm run build && cd ..
 python -m provas app                # abre o app
 python -m provas diagnostico        # onde o sistema tem dificuldade e por quê (o autopilot também gera diagnostico.txt)
 python -m provas exportar --out data/questoes.jsonl --so-juridicas     # só respostas confirmadas
+python -m provas enviar-supabase --url https://SEU-PROJETO.supabase.co          # questões de Direito para o app de leis (--simular só conta)
 ```
 
 No app, o Painel também exporta e busca provas novas, sem usar o terminal. `python -m provas --help` lista tudo. Decisões e medições: [ARQUITETURA.md](ARQUITETURA.md) (versão 2.0 na seção 36).

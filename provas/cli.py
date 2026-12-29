@@ -320,6 +320,9 @@ def main(argv=None):
 
 
 
+    s = sub.add_parser("enviar-supabase", help="manda as questões de Direito confirmadas para o Supabase do app de leis (só o que mudou)")
+    s.add_argument("--url", help="endereço do projeto (só na primeira vez)")
+    s.add_argument("--simular", action="store_true", help="só mostra quantas iriam e o tamanho")
     s = sub.add_parser("app", help="abre o app (web/, Vite): provas, artigos e leis mais cobrados, questões")
     s.add_argument("--porta", type=int, default=8765)
     s.add_argument("--sem-abrir", action="store_true", help="não abre o navegador")
@@ -621,6 +624,9 @@ def main(argv=None):
             # --amostra: amostra aleatória (fixa) de uma fonte `ok`, para medir a precisão real
             _abrir_app(data, args, "revisao", {"fonte": args.amostra, "status": "ok"} if args.amostra else {})
             return 0
+        elif args.cmd == "enviar-supabase":
+            from .supabase import comando
+            return comando(data / "provas.db", args.url, args.simular)
         elif args.cmd == "diagnostico":
             from .diagnostico import gerar
             db.con.commit()
