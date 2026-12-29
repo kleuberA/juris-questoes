@@ -1,11 +1,11 @@
 """Envia as questões de Direito com resposta confirmada para o Supabase do app de leis: `python -m provas enviar-supabase`.
 
 Vai o mesmo que `exportar --so-juridicas`: nível 'sim' em `questao_juridica` e selo `confirmada`; fora as removidas, as anuladas e as que você
-marcou com erro. De artigo, só os confirmados. As tabelas (questions, question_texts, question_articles) e a função `sync_questions` já
+marcou com erro. Aqui a exigência é maior que no banco: não vai questão com imagem nem a que só encosta no Direito (`certamente_juridica`). De artigo, só os confirmados. As tabelas (questions, question_texts, question_articles) e a função `sync_questions` já
 estão no Supabase.
 
 Repetir é seguro: o id sai do código da questão e só vai o que mudou desde o último envio (`content_hash`). A questão que deixa de valer
-fica lá como 'retired', porque alguém pode tê-la respondido.
+fica lá como 'retired', porque alguém pode tê-la respondido. A que foi apagada no app não volta (tabela local `supabase_enviada`).
 """
 import base64
 import getpass
@@ -21,13 +21,23 @@ from pathlib import Path
 
 import requests
 
+from . import figuras
+from .areas import JURIDICAS
 from .core.normalize import normalizar
+from .enrich import juridica, texto_juridico
 
 ESPACO = uuid.UUID("6f1f0c5e-6a53-5d0e-9d1c-2f6f3a0b7c11")      # não mude: os ids das questões já enviadas saem daqui
 LOTE = 200
 MINIMO_PARA_RETIRAR = 0.7       # com menos que isto do que está publicado, parece outro banco: não retira nada
 TIPOS = {"lei": ("lei", "norma"), "dl": ("decreto-lei", "decreto", "norma"), "lc": ("lei complementar",), "decreto": ("decreto",), "dec": ("decreto",), "ec": ("emenda constitucional",)}
 SIGLAS = {"cf:1988": "CF/88", "adct:1988": "ADCT", "lei:5172:1966": "CTN"}         # o CTN está no app com o ano 1996
+
+ASSUNTO_CERTO, ASSUNTO_COM_ROTULO = 90, 60      # % de "assunto parece Direito"; lidas 135 questões à mão (ARQUITETURA.md, seção 58)
+REGEX_ASSUNTO = re.compile(r"assunto parece Direito: (\d+)%")
+REGEX_NORMA_TECNICA = re.compile(r"\b(?:NR[\s-]?\d{1,2}|NBR|ABNT|NBC|RDC)\b|(?i:\bnormas? regulamentador|\bc[óo]digo de [ée]tica\b)")
+_FIGURA = r"(?:figura|gr[áa]fico|imagem|imagen|ilustra[çc][ãa]o|charge|tirinha|mapa|foto|fotografia|infogr[áa]fico|diagrama|fluxograma|organograma|croqui)s?"
+REGEX_FIGURA = re.compile(rf"""(?ix)\[\[IMG:|apenas\ na\ imagem\] | \b{_FIGURA}\b[^.;]{{0,25}}?\b(?:abaixo|acima|a\ seguir|ao\ lado|seguintes?|anterior|precedentes?)\b
+    | \b(?:observe|analise|considere|veja)\s+[ao]s?\s+{_FIGURA}\b""")
 
 ESCOLHIDAS = """SELECT q.id FROM questao q JOIN questao_juridica j ON j.questao_id = q.id AND j.nivel = 'sim'
     JOIN questao_confianca c ON c.questao_id = q.id AND c.selo = 'confirmada'
@@ -53,9 +63,23 @@ def cadernos_suspeitos(con):
     return {k for k, c in letras.items() if sum(c.values()) >= 10 and max(c.values()) >= 0.8 * sum(c.values())}
 
 
-def questoes(con, passo=500):
+def certamente_juridica(texto, regra, motivos, disciplina, tem_artigo):
+    """O nível 'sim' mais uma prova: artigo confirmado, prova só de Direito, disciplina jurídica com texto que concorda, pergunta apoiada numa lei
+    ou texto claramente de Direito. Sem isso passavam ética contábil e projeto pedagógico que só citam uma norma."""
+    if tem_artigo or regra in juridica.REGRAS_FINAIS:
+        return True
+    assunto = REGEX_ASSUNTO.search(motivos or "")
+    assunto = int(assunto[1]) if assunto else 0
+    if disciplina in JURIDICAS and assunto >= ASSUNTO_COM_ROTULO or juridica.apoiada_na_norma(texto):
+        return True
+    return assunto >= ASSUNTO_CERTO and not REGEX_NORMA_TECNICA.search(texto)
+
+
+def questoes(con, passo=500, fora_por=None):
     """Uma por vez, no formato das tabelas: {"question", "text", "articles"}. Lê aos poucos: o banco grande não cabe na memória."""
     con.row_factory = sqlite3.Row
+    fora_por = Counter() if fora_por is None else fora_por
+    com_imagem = figuras.com_imagem(con)
     fora = {q for k in cadernos_suspeitos(con) for (q,) in con.execute("SELECT questao_id FROM aplicacao WHERE caderno_id = ?", (k,))}
     ids = [r[0] for r in con.execute(ESCOLHIDAS) if r[0] not in fora]
     for i in range(0, len(ids), passo):
@@ -68,15 +92,22 @@ def questoes(con, passo=500):
                                         k.nome AS concurso, k.orgao, k.ano, COALESCE(b.nome, k.banca_id) AS banca
                                  FROM aplicacao a JOIN caderno c ON c.id = a.caderno_id JOIN cargo g ON g.id = c.cargo_id
                                  JOIN concurso k ON k.id = c.concurso_id LEFT JOIN banca b ON b.id = k.banca_id
-                                 WHERE a.questao_id IN {em} ORDER BY k.id, g.nome, c.tipo, a.numero""", parte):
+                                 WHERE a.questao_id IN {em} ORDER BY k.id, g.nome, c.tipo, a.numero, c.id""", parte):
             aplicacoes[r["questao_id"]].append(r)
         for r in con.execute(f"""SELECT x.questao_id, x.norma_id, x.artigo, n.nome FROM questao_artigo x LEFT JOIN norma n ON n.id = x.norma_id
                                  WHERE x.status = 'ok' AND x.artigo IS NOT NULL AND x.questao_id IN {em} ORDER BY 1, 2, 3""", parte):
             artigos[r["questao_id"]].append({"law_ref": r["norma_id"], "article": r["artigo"], "law_name": r["nome"]})
-        for q in con.execute(f"""SELECT q.*, d.nome AS disciplina, x.status AS disciplina_status FROM questao q
+        for q in con.execute(f"""SELECT q.*, d.nome AS disciplina, d.id AS disciplina_id, x.status AS disciplina_status, j.regra, j.motivos
+                                 FROM questao q JOIN questao_juridica j ON j.questao_id = q.id
                                  LEFT JOIN questao_disciplina x ON x.questao_id = q.id LEFT JOIN disciplina d ON d.id = x.disciplina_id
                                  WHERE q.id IN {em} ORDER BY q.id""", parte):
-            if pronta := _montar(q, textos[q["id"]], aplicacoes[q["id"]], artigos[q["id"]]):
+            tudo = " ".join([q["enunciado"] or "", q["texto_apoio"] or "", *(t or "" for t in textos[q["id"]].values())])
+            if q["id"] in com_imagem or REGEX_FIGURA.search(tudo):
+                fora_por["com imagem"] += 1
+            elif not certamente_juridica(f"{texto_juridico.contexto(q['texto_apoio'])} {q['enunciado']}", q["regra"], q["motivos"], q["disciplina_id"],
+                                         bool(artigos[q["id"]])):
+                fora_por["não é jurídica com certeza"] += 1
+            elif pronta := _montar(q, textos[q["id"]], aplicacoes[q["id"]], artigos[q["id"]]):
                 yield pronta
 
 
@@ -99,8 +130,10 @@ def _montar(q, textos, aplicacoes, artigos):
     return {"text": texto, "articles": [{"question_id": id_, **a} for a in artigos], "question": {
         "id": id_, "source_id": q["id"], "kind": "true_false" if len(ordens) == 2 else "multiple_choice", "statement": _limpo(q["enunciado"]),
         "text_id": texto and texto["id"], "options": [{"letter": chr(65 + i), "text": _limpo(textos[o])} for i, o in enumerate(ordens)],
-        "correct_option": chr(65 + ordens.index(q["alt_correta_ordem"])), "discipline": q["disciplina"],
-        "discipline_confirmed": q["disciplina_status"] == "ok", "banca": primeira["banca"], "organ": primeira["orgao"],
+        "correct_option": chr(65 + ordens.index(q["alt_correta_ordem"])),
+        # "Língua Portuguesa" numa questão de Direito é o cabeçalho da seção ao lado: melhor sem disciplina
+        "discipline": q["disciplina"] if q["disciplina_id"] in JURIDICAS else None,
+        "discipline_confirmed": q["disciplina_status"] == "ok" and q["disciplina_id"] in JURIDICAS, "banca": primeira["banca"], "organ": primeira["orgao"],
         "concurso": primeira["concurso"], "cargo": primeira["cargo"], "year": int(data[:4]) if data else primeira["ano"], "exam_date": data,
         "appearances": list(concursos.values())}}
 
@@ -225,19 +258,29 @@ def enviar(con, api, avisar=print):
     ligacoes = ligar(api, normas)
     avisar(f"leis das questões que o app tem: {len(ligacoes)} de {len(normas)}")
     la = {r["id"]: r for r in api.tudo("questions", "id,content_hash,status")}
-    conta, vistas, lote = Counter(), set(), []
+    conta, vistas, lote, fora_por = Counter(novas=0), set(), [], Counter()
+    con.execute("CREATE TABLE IF NOT EXISTS supabase_enviada (id TEXT PRIMARY KEY)")
+    ja_enviadas = {r[0] for r in con.execute("SELECT id FROM supabase_enviada")} if la else set()       # app vazio: manda tudo de novo
+    con.executemany("INSERT OR IGNORE INTO supabase_enviada VALUES (?)", [(i,) for i in la])
+    con.commit()
 
     def mandar():
         textos = {x["text"]["id"]: x["text"] for x in lote if x["text"]}
         corpo = {"p_batch": {"texts": list(textos.values()), "questions": [x["question"] for x in lote], "articles": [a for x in lote for a in x["articles"]]}}
         api.pedir("POST", "rpc/sync_questions", data=json.dumps(corpo, ensure_ascii=False).encode())
+        con.executemany("INSERT OR IGNORE INTO supabase_enviada VALUES (?)", [(x["question"]["id"],) for x in lote])
+        con.commit()
+        conta["novas"] += sum(x["question"]["id"] not in la for x in lote)
         antes, conta["enviadas"] = conta["enviadas"], conta["enviadas"] + len(lote)
         if conta["enviadas"] // 5000 > antes // 5000:
             avisar(f"  {conta['enviadas']} enviadas…")
         lote.clear()
 
-    for pronta in questoes(con):
+    for pronta in questoes(con, fora_por=fora_por):
         id_ = pronta["question"]["id"]
+        if id_ in ja_enviadas and id_ not in la:
+            conta["apagadas no app, não voltam"] += 1
+            continue
         vistas.add(id_)
         for a in pronta["articles"]:
             lei, artigos = ligacoes.get(a["law_ref"], (None, {}))
@@ -262,13 +305,15 @@ def enviar(con, api, avisar=print):
         api.pedir("PATCH", "questions", params={"id": f"in.({','.join(sobram[i:i + 100])})"}, data=json.dumps({"status": "retired"}))
     conta["retiradas"] = len(sobram)
     conta["no app"] = len(vistas)
-    return dict(conta)
+    conta["atualizadas"] = conta.pop("enviadas", 0) - conta["novas"]
+    return {**conta, **{f"fora: {k}": n for k, n in fora_por.items()}}
 
 
 def simular(con):
     """O que iria, sem mandar nada: contagem e tamanho."""
     conta, textos, tamanho, disciplinas = Counter(), set(), 0, Counter()
-    for x in questoes(con):
+    fora_por = Counter()
+    for x in questoes(con, fora_por=fora_por):
         conta["questões"] += 1
         conta["com artigo confirmado"] += bool(x["articles"])
         disciplinas[x["question"]["discipline"] or "sem disciplina"] += 1
@@ -276,7 +321,7 @@ def simular(con):
         if x["text"] and x["text"]["id"] not in textos:
             textos.add(x["text"]["id"])
             tamanho += len(x["text"]["content"].encode())
-    return dict(conta), disciplinas, tamanho
+    return {**conta, **{f"fora: {k}": n for k, n in fora_por.items()}}, disciplinas, tamanho
 
 
 def comando(caminho_db, url=None, so_simular=False):
