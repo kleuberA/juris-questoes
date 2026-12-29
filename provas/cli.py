@@ -472,6 +472,10 @@ def main(argv=None):
         elif args.cmd == "recoletar":
             alvo = [tuple(r) for r in db.con.execute("SELECT banca_id, slug FROM concurso ORDER BY banca_id, slug")
                     if (not args.banca or r[0] in args.banca) and (not args.concurso or r[1] in args.concurso)]
+            a_mao = {r[0] for r in db.con.execute("SELECT DISTINCT concurso_id FROM caderno WHERE url_prova LIKE 'arquivo:///%'")}
+            if fora := [r for r in alvo if ":".join(r) in a_mao]:       # não têm site: só a pasta sabe qual é o gabarito
+                alvo = [r for r in alvo if r not in fora]
+                print(f"{len(fora)} concurso(s) que você importou à mão ficam como estão (para reler: python -m provas importar-pasta --refazer)")
             print(f"{len(alvo)} concurso(s) a reler (PDFs já baixados vêm do cache)")
             cliente, erros = Cliente(delay=args.delay), []
             for i, (banca, slug) in enumerate(alvo, 1):
