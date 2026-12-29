@@ -71,7 +71,7 @@ NA_BEIRA, META_NA_BEIRA = 40, 0.90   # os 40 casos logo acima do limiar também 
 PESO_A_MAO = 3.0             # no treino, uma questão lida à mão (o uso real) vale três das que citam o artigo
 MINIMO_A_MAO = 100           # com menos lidas à mão que isto no banco, quem decide o limiar são as que citam o artigo
 ROTULOS = Path(__file__).resolve().parents[2] / "avaliacao" / "artigos.csv"
-FONTES_EXCLUIDAS = ("inferido_vizinho", "inferido_rerank")    # rótulos que vêm de inferência por questões
+FONTES_EXCLUIDAS = ("inferido_vizinho", "inferido_rerank", "inferido_apoio")    # rótulos que vêm de inferência por questões
 
 
 def rotulos(con):

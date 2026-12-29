@@ -9,8 +9,10 @@ Junta numa tabela só (`questao_artigo`) o artigo de cada questão, venha de ond
   citado_faixa      artigo de uma faixa ("arts. 37 a 42") que o texto não aponta -> revisar
   inferido_<metodo> a questão cita só a lei; artigo provável (questao_artigo_inferido, ver enrich/alinhamento.py),
                     só o 1º colocado
-  inferido_copia    o que o gabarito dá como verdadeiro copia o artigo (enrich/copia.py). Vale sobre as outras inferências; vários
-                    itens certos podem copiar artigos diferentes, e aí todos entram
+  inferido_copia    o que a questão afirma copia o artigo (enrich/copia.py). Vale sobre as outras inferências; vários
+                    itens podem copiar artigos diferentes, e aí todos entram
+  inferido_apoio    o reordenador pôs o artigo em 1º sem certeza bastante, e é ele também o dispositivo mais parecido com o que a questão
+                    afirma, em todas as leis (questao_artigo_apoio)
   inferido_vizinho  artigo de uma questão parecida já rotulada (enrich/vizinhos.py); entra só como `ok` medido
   revisado          artigo que você acrescentou na página de revisão (provas/revisao.py)
 
@@ -95,6 +97,7 @@ LEFT JOIN disciplina d ON d.id = qd.disciplina_id;
 
 PAPEIS_OK = ("enunciado", "apoio", "correta")     # lei citada aí é o assunto; só numa alternativa errada, palpite
 
+CERTEZA_COM_APOIO = 0.30        # certeza do reordenador que basta quando o texto da lei também aponta o artigo
 PESO_STATUS = {"ok": 1, "revisar": 0}
 
 
@@ -180,11 +183,11 @@ def duvidas(con, linhas):
             saida[chave] = "resposta_desconhecida"
         elif fonte == "inferido_vizinho" and do_enunciado.get(chave[0]) and chave[1] not in do_enunciado[chave[0]]:
             saida[chave] = "enunciado_cita_outra_lei"
-        elif fonte == "inferido_rerank" and chave[1] not in do_enunciado[chave[0]] and any(map(_LEI_LOCAL.match, do_enunciado[chave[0]])):
+        elif fonte in ("inferido_rerank", "inferido_apoio") and chave[1] not in do_enunciado[chave[0]] and any(map(_LEI_LOCAL.match, do_enunciado[chave[0]])):
             saida[chave] = "constituicao_ou_lei_local"
         elif fonte.startswith("inferido_") and chave[:2] in pede_local and chave[1] not in do_enunciado[chave[0]] and not _LEI_LOCAL.match(chave[1]):
             saida[chave] = "constituicao_ou_lei_local"
-        elif fonte == "inferido_rerank" and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
+        elif fonte in ("inferido_rerank", "inferido_apoio") and apontada.get(chave[0]) != chave[1] and papel_da_lei.get(chave[:2]) and not papel_da_lei[chave[:2]] & set(PAPEIS_OK):
             saida[chave] = "lei_so_na_errada"
     return saida
 
@@ -250,6 +253,7 @@ def ou_tudo_ou_nada(caminho_db):
 
 def construir(caminho_db, com_copia=True):
     """Refaz `questao_artigo` a partir das tabelas das etapas 1 e 2 (`com_copia`: e das cópias da lei, ver enrich/copia.py). Devolve a contagem por fonte e status."""
+    from .copia import NAO_DESMENTEM
     con = sqlite3.connect(str(caminho_db))
     con.executescript(ESQUEMA.split("DROP VIEW")[0])     # a tabela antes de garantir a coluna nova
     _garantir_etapas(con)
@@ -290,16 +294,19 @@ def construir(caminho_db, com_copia=True):
         if com_copia and q not in cobrados and (norma, artigo) not in contexto.get(q, ()):
             copiados[q][(norma, artigo)] = de
             guardar(q, norma, artigo, "inferido_copia", "ok", parte)
-    for q, norma, artigo, metodo, status, score in con.execute(
-            """SELECT questao_id, norma_id, artigo, metodo, status, score FROM questao_artigo_inferido
+    apoiados = set(con.execute("SELECT questao_id, norma_id, artigo FROM questao_artigo_apoio")) if com_copia else set()
+    for q, norma, artigo, metodo, status, score, certeza in con.execute(
+            """SELECT questao_id, norma_id, artigo, metodo, status, score, certeza FROM questao_artigo_inferido
                WHERE rank = 0"""):
         if q not in cobrados:
+            if metodo == "rerank" and status != "ok" and (certeza or 0) >= CERTEZA_COM_APOIO and (q, norma, artigo) in apoiados:
+                metodo, status = "apoio", "ok"
             if (norma, artigo) in contexto.get(q, ()):
                 status = "revisar"      # a transcrição achou o artigo que o caso só cita (ele está no enunciado)
             if (norma, artigo) in copiados.get(q, ()):
                 continue
-            if set(copiados.get(q, {}).values()) - {"item"}:
-                status = "revisar"      # a resposta copia outro artigo: é o dela que se cobra. (Com itens, cada um pode cobrar o seu.)
+            if set(copiados.get(q, {}).values()) - NAO_DESMENTEM:
+                status = "revisar"      # a resposta copia outro artigo: é o dela que se cobra. (Com itens ou pergunta pela incorreta, cada um pode cobrar o seu.)
             guardar(q, norma, artigo, f"inferido_{metodo}", status, score)
     # questão parecida já rotulada (enrich/vizinhos.py): entra só quando é `ok` (medido) e a questão não tem outro
     # artigo `ok`; aí substitui as sugestões `revisar` dela (o BM25 em 1º, que é só um palpite)

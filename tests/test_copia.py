@@ -34,28 +34,41 @@ class TestCopia(unittest.TestCase):
     def tearDown(self):
         self.pasta.cleanup()
 
-    def achar(self, enunciado, certa, citadas=()):
-        return [(n, a) for n, a, *_ in copia.achar(self.leis, set(citadas), enunciado, certa)]
+    def achar(self, enunciado, certa, citadas=(), outras=()):
+        return [(n, a) for n, a, *_ in copia.achar(self.leis, set(citadas), enunciado, certa, outras)]
 
     def test_a_resposta_certa_diz_a_lei_e_o_artigo_mesmo_sem_citar(self):
         self.assertEqual(self.achar("Assinale a afirmativa correta.", ERRO + "."), [("lei:10406:2002", "138")])
 
-    def test_quem_pede_a_incorreta_nao_confirma(self):
-        self.assertEqual(self.achar("Assinale a afirmativa incorreta.", ERRO), [])
+    def test_quem_pede_a_incorreta_troca_o_artigo_que_cobra(self):
+        trocada = ERRO.replace("São anuláveis", "São nulos")
+        self.assertEqual(self.achar("Assinale a afirmativa incorreta.", trocada), [("lei:10406:2002", "138")])
+
+    def test_a_excecao_costuma_vir_de_outro_artigo(self):
         self.assertEqual(self.achar("As opções a seguir apresentam regras sobre o tema, à exceção de uma. Assinale-a.", ERRO), [])
         self.assertEqual(self.achar("Todas as afirmativas estão corretas, exceto uma. Assinale-a.", ERRO), [])
+        self.assertEqual(self.achar("São deveres do Estado, EXCETO:", ERRO), [])
         self.assertEqual(self.achar("O réu opôs exceção de verdade. Assinale a correta.", ERRO), [("lei:10406:2002", "138")])
 
-    def test_so_os_itens_que_o_gabarito_confirma(self):
+    def test_quem_pede_a_incorreta_da_as_outras_como_certas_mas_uma_so_nao_basta(self):
+        curta = "O erro de cálculo apenas autoriza a retificação da declaração de vontade manifestada"
+        falsa = "Nenhuma das anteriores"
+        self.assertEqual(self.achar("Assinale a incorreta.", falsa, outras=[CONTA, ENSINO]), [])
+        self.assertEqual(self.achar("Assinale a incorreta.", falsa, outras=[CONTA, ENSINO, curta]), [("lei:10406:2002", "143")])
+        self.assertEqual(self.achar("Assinale a correta.", falsa, outras=[CONTA, curta]), [])         # aqui as outras são as erradas
+
+    def test_o_item_falso_tambem_diz_o_artigo(self):
         itens = f"Analise as afirmativas. I. {ERRO}. II. {LICENCA}. III. {CONTA}. Está correto o que se afirma em"
-        self.assertEqual(self.achar(itens, "I e III, apenas."), [("lei:10406:2002", "138"), ("lei:10406:2002", "143")])
+        self.assertEqual(self.achar(itens, "I e III, apenas."), [("lei:10406:2002", "138"), ("lei:10406:2002", "143"), ("lei:8112:1990", "83")])
+        self.assertEqual([x[2] for x in copia.achar(self.leis, set(), itens, "I e III, apenas.")], ["item", "item", "item_falso"])
         vf = f"Julgue. ( ) {ERRO}. ( ) {LICENCA}. As afirmativas são, respectivamente,"
-        self.assertEqual(self.achar(vf, "F – V."), [("lei:8112:1990", "83")])
+        self.assertEqual(self.achar(vf, "F – V."), [("lei:10406:2002", "138"), ("lei:8112:1990", "83")])
         self.assertEqual(self.achar(vf, "F – V – V."), [])          # três notas para dois itens: não se sabe qual é qual
 
-    def test_julgar_so_vale_o_certo(self):
+    def test_julgar_vale_o_certo_e_o_errado_que_so_troca_um_detalhe(self):
         self.assertEqual(self.achar(ERRO + ".", "Certo"), [("lei:10406:2002", "138")])
-        self.assertEqual(self.achar(ERRO + ".", "Errado"), [])
+        self.assertEqual(self.achar(ERRO.replace("São", "Não são") + ".", "Errado"), [("lei:10406:2002", "138")])
+        self.assertEqual(self.achar("A licença será deferida a qualquer servidor que a pedir, sem prova da necessidade da assistência.", "Errado"), [])
 
     def test_lei_do_estado_que_copia_a_federal_nao_confirma_a_federal(self):
         self.assertEqual(self.achar("Sobre a licença, assinale a correta.", LICENCA, ["lc:68:1992"]), [])             # citada e sem texto
@@ -86,6 +99,11 @@ class TestCopia(unittest.TestCase):
             self.assertEqual(copia.executar(self.caminho, self.indice), {"questões": 1, "artigos": 1, "dadas como de Direito": 1})
         self.assertEqual(con.execute("SELECT questao_id, nivel, regra FROM questao_juridica ORDER BY 1").fetchall(), [("a", "sim", copia.REGRA), ("b", "nao", "x")])
         con.close()
+
+    def test_apoio_e_so_para_o_artigo_que_o_reordenador_ja_apontou(self):
+        resposta = "Houve simples engano de conta, que autoriza a retificação da declaração de vontade manifestada pelas partes, sem anular o negócio"
+        copias, apoios = copia._procurar(self.leis, set(), "Assinale a correta.", resposta, ())
+        self.assertEqual((copias, [x[:2] for x in apoios]), ([], [("lei:10406:2002", "143")]))
 
     def test_resposta_de_uma_palavra_tambem_e_unica(self):
         self.assertTrue(_pergunta_unica("A modalidade obrigatória para bens comuns é", "pregão"))

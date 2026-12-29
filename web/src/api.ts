@@ -151,7 +151,7 @@ export const NOMES_FONTE: Record<string, string> = {
   citado_contexto: 'citado só como contexto', citado_faixa: 'artigo de uma faixa citada',
   inferido_literal_enunciado: 'transcrição no enunciado', inferido_literal_correta: 'transcrição na alternativa certa',
   inferido_bm25: 'vocabulário (BM25)', inferido_rerank: 'reordenador (vários sinais)',
-  inferido_copia: 'a resposta certa copia o artigo', inferido_vizinho: 'questão parecida já rotulada', revisado: 'revisado por você',
+  inferido_copia: 'a questão copia o artigo', inferido_apoio: 'dois métodos apontam o mesmo artigo', inferido_vizinho: 'questão parecida já rotulada', revisado: 'revisado por você',
 }
 
 export const fmt = (n: number) => n.toLocaleString('pt-BR')

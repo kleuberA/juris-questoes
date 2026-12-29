@@ -53,6 +53,25 @@ class TestMapa(unittest.TestCase):
         todos = ranking(self.caminho, incluir_revisar=True)
         self.assertEqual({r["artigo"] for r in todos}, {"155", "121"})
 
+    def test_dois_metodos_no_mesmo_artigo_confirmam(self):
+        con = sqlite3.connect(self.caminho)
+        construir(self.caminho)             # cria as tabelas das outras etapas
+        q1, q2 = self.outras
+        with con:
+            con.execute("DELETE FROM questao_artigo_inferido")
+            con.executemany("INSERT INTO questao_artigo_inferido VALUES (?, 0, 'dl:2848:1940', '121', 'rerank', 0.4, 'revisar', '', 1, ?)", [(q1, 0.6), (q2, 0.2)])
+            con.executemany("INSERT INTO questao_artigo_apoio VALUES (?, 'dl:2848:1940', '121', 5, 0.4)", [(q1,), (q2,)])
+        contagem = construir(self.caminho)
+        self.assertEqual((contagem.get("inferido_apoio:ok"), contagem.get("inferido_rerank:revisar")), (1, 1))      # o de 0,2 continua sugestão
+        self.assertNotIn("inferido_apoio:ok", construir(self.caminho, com_copia=False))         # não ensina o reordenador
+        with con:
+            con.execute("INSERT INTO questao_artigo_copia VALUES (?, 'dl:2848:1940', '129', 'trocada', 9, 0.9, '')", (q1,))
+        self.assertEqual(construir(self.caminho).get("inferido_apoio:ok"), 1)                   # a alternativa trocada não desmente o outro artigo
+        with con:
+            con.execute("UPDATE questao_artigo_copia SET de = 'resposta'")
+        self.assertNotIn("inferido_apoio:ok", construir(self.caminho))
+        con.close()
+
     def _artigos(self):
         con = sqlite3.connect(self.caminho)
         try:

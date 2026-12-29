@@ -1,11 +1,22 @@
-"""Artigo pela CÓPIA FIEL: a afirmação que o gabarito dá como verdadeira repete, quase palavra por palavra, um dispositivo de lei.
+"""Artigo pela CÓPIA FIEL: o que a questão afirma repete, quase palavra por palavra, um dispositivo de lei.
 
-É a evidência mais forte depois da citação. Só vale para o que se sabe verdadeiro:
+É a evidência mais forte depois da citação. Vale para o que se sabe verdadeiro:
 
   resposta   o texto da alternativa certa ("são anuláveis os negócios jurídicos, quando…")
   inteira    o enunciado completado pela alternativa certa ("Os créditos… serão incorporados. Essa regra se aplica" + "aos especiais")
   item       cada item que o gabarito dá como certo ("I e III, apenas"; "V – F – V"): cada um pode copiar um artigo diferente
   certo      o enunciado de uma questão de julgar cujo gabarito é Certo
+  outras     quem pede a INCORRETA dá as outras alternativas como verdadeiras: vale se duas ou mais copiam o mesmo artigo
+
+e para o que a banca trocou ("no prazo de 90 dias" por "180"), porque é esse o artigo que ela quer que se conheça:
+
+  errado     o enunciado de uma questão de julgar cujo gabarito é Errado
+  trocada    a alternativa que é a INCORRETA (não a do "EXCETO": essa costuma ter vindo de outro artigo)
+  item_falso cada item que o gabarito dá como errado
+
+Alternativa errada de pergunta comum não vale: a banca tira a errada do artigo ao lado.
+
+`questao_artigo_apoio` guarda a semelhança que não chega a cópia: só serve para confirmar o artigo que o reordenador já pôs em 1º (mapa.py).
 
 Procura em todas as leis baixadas, não só nas citadas: a cópia diz também qual é a lei. Lida à mão em 2026-12-28 (65 questões que não tinham
 artigo, 28 fora do Direito e as 22 em que o artigo confirmado era outro): os erros eram quase todos de um tipo só, a lei de um estado ou cidade
@@ -26,10 +37,15 @@ ESQUEMA = """
 CREATE TABLE IF NOT EXISTS questao_artigo_copia (
   questao_id TEXT NOT NULL REFERENCES questao(id) ON DELETE CASCADE,
   norma_id TEXT NOT NULL, artigo TEXT NOT NULL,
-  de TEXT NOT NULL,                   -- resposta | inteira | item | certo
+  de TEXT NOT NULL,                   -- resposta | inteira | item | certo | outras | errado | trocada | item_falso
   trincas INTEGER NOT NULL,           -- sequências de 3 palavras em comum com o dispositivo
   parte REAL NOT NULL,                -- que parte da afirmação está no dispositivo
   dispositivo TEXT,                   -- começo do texto copiado
+  PRIMARY KEY (questao_id, norma_id, artigo)
+);
+CREATE TABLE IF NOT EXISTS questao_artigo_apoio (       -- parecido demais para acaso, de menos para cópia
+  questao_id TEXT NOT NULL REFERENCES questao(id) ON DELETE CASCADE,
+  norma_id TEXT NOT NULL, artigo TEXT NOT NULL, trincas INTEGER NOT NULL, parte REAL NOT NULL,
   PRIMARY KEY (questao_id, norma_id, artigo)
 );
 """
@@ -37,12 +53,18 @@ MINIMO = 6              # trincas em comum: abaixo disto, expressão corrente do
 PARTE = 0.6             # parte da afirmação que está no dispositivo
 FOLGA = 0.8             # o 2º artigo tem no máximo isto das trincas do 1º (artigos gêmeos, como CDC 12 e 14, não decidem)
 PARTE_FORA, FOLGA_FORA = 0.8, 0.5       # a questão cita outra lei: exige cópia quase inteira e sem concorrente
+MINIMO_APOIO, PARTE_APOIO, FOLGA_APOIO = 4, 0.3, 0.5
+# cada item, ou cada alternativa de quem pede a incorreta, cobra o seu artigo: a cópia de um não desmente o que outra etapa achou
+NAO_DESMENTEM = {"item", "item_falso", "outras", "trocada"}
 PARTE_DIREITO = 0.75    # para a cópia provar também que a questão é de Direito
 REGRA = "copia_da_lei"  # em questao_juridica
 
 _NOTAS_VF = re.compile(r"\W*[VFCE](?:\W+(?:e\W+)?[VFCE])+\W*")
 _EXCETO = re.compile(r"(?i)\b[àa]\s+exce[çc][ãa]o\s+de\s+uma?\b|\bexceto\s*:?\s*$")
 _CERTO = re.compile(r"(?i)\W*(?:certo|c|verdadeiro)\W*")
+_ERRADO = re.compile(r"(?i)\W*(?:errado|e|falso)\W*")
+_PEDE_INCORRETA = re.compile(r"(?i)\bincorret[ao]s?\b|\berrad[ao]s?\b|\bfals[ao]s?\b|\binver[íi]dic[ao]s?\b")
+_PEDE_EXCECAO = re.compile(r"(?i)\bexceto\b|\bexce[çc][ãa]o\b")
 # a pergunta é sobre norma local ou interna que o detector de leis não identifica pelo nome
 _NORMA_PROPRIA = re.compile(
     r"Regulamento\s+Intern|Regimento\s+Intern|Normas\s+de\s+Servi[çc]o|Consolida[çc][ãa]o\s+Normativa|C[óo]digo\s+de\s+Normas"
@@ -51,28 +73,38 @@ NAO_SAO_LEI = ("sumula:", "sv:", "rg:", "ec:")       # a emenda já traz a Const
 _LOCAL_OU_SEM_DONO = re.compile(r"(?:ce|lo|ri|codigo-etica)(?::|$)|[a-z]+-(?:estadual|municipal|distrital):")
 
 
-def afirmacoes(enunciado, certa):
-    """[(de onde, texto)] do que a questão afirma e o gabarito confirma. Vazio se ela pede a incorreta ou se não dá para separar os itens."""
+def afirmacoes(enunciado, certa, outras=()):
+    """[(de onde, texto)] do que a questão afirma e serve de prova. Vazio se não dá para separar os itens."""
     from .interpretacao import NEGATIVA, comando, negativa
     resposta = " ".join((certa or "").split())
+    if not resposta:
+        return []
     # "…são corretas, exceto uma. Assinale-a.": o comando lido é só a última frase. Corrigir isso em `comando` mexia na calibração do
     # reordenador: três questões de medida a menos subiam o corte de 0,850 para 0,859 e tiravam 100 artigos certos (medido em 2026-12-28)
     curta = len(comando(enunciado)[1]) < 25
-    if not resposta or negativa(enunciado) or _EXCETO.search(enunciado) or (curta and NEGATIVA.search(enunciado)):
-        return []
+    nega = negativa(enunciado) or bool(_EXCETO.search(enunciado)) or (curta and bool(NEGATIVA.search(enunciado)))
     partes = _partir_itens(enunciado)
     if partes:
-        itens = partes[1]
-        if _NOTAS_VF.fullmatch(resposta):
-            notas = re.findall("[VFCE]", resposta)
-            return [("item", itens[i]) for i, x in enumerate(notas) if x in "VC"] if len(notas) == len(itens) else []
-        if len(resposta) <= 90 and _RESPOSTA_DE_ITENS.match(resposta):
-            certos = [_ITENS.index(r) for r in re.findall(r"\b[IVX]+\b", resposta) if r in _ITENS]
-            return [("item", itens[i]) for i in certos] if certos and max(certos) < len(itens) else []
-        return []
+        return [] if nega else _dos_itens(partes[1], resposta)
+    if _ERRADO.fullmatch(resposta):
+        return [] if nega else [("errado", enunciado)]
+    if nega:
+        final = enunciado[-160:]
+        trocada = [("trocada", resposta)] if _PEDE_INCORRETA.search(final) and not _PEDE_EXCECAO.search(final) else []
+        return trocada + [("outras", " ".join(t.split())) for t in outras if t]
     if _CERTO.fullmatch(resposta):
         return [("certo", enunciado)]
     return [("resposta", resposta), ("inteira", f"{enunciado.rstrip(' :.')} {resposta}")] if len(resposta) > 40 else []
+
+
+def _dos_itens(itens, resposta):
+    if _NOTAS_VF.fullmatch(resposta):
+        notas = re.findall("[VFCE]", resposta)
+        return [("item" if x in "VC" else "item_falso", itens[i]) for i, x in enumerate(notas)] if len(notas) == len(itens) else []
+    if len(resposta) <= 90 and _RESPOSTA_DE_ITENS.match(resposta):
+        certos = {_ITENS.index(r) for r in re.findall(r"\b[IVX]+\b", resposta) if r in _ITENS}
+        return [("item" if i in certos else "item_falso", t) for i, t in enumerate(itens)] if certos and max(certos) < len(itens) else []
+    return []
 
 
 class Leis:
@@ -95,7 +127,7 @@ class Leis:
     def parecidos(self, texto):
         """(trincas da afirmação, [(em comum, norma, artigo, dispositivo)] do artigo mais parecido para o menos)."""
         ts = trincas(palavras(texto))
-        if len(ts) < MINIMO:
+        if len(ts) < MINIMO_APOIO:
             return len(ts), []
         melhor = {}
         for k, h in self.trechos.contar(self.vocabulario.chaves(ts), 3):
@@ -122,25 +154,37 @@ def onde_procurar(citadas, enunciado, leis):
     return com_texto, not (sem_texto or _NORMA_PROPRIA.search(enunciado) or _pede_lei_local(enunciado, ""))
 
 
-def achar(leis, citadas, enunciado, certa):
-    """[(norma, artigo, de onde, trincas, parte, dispositivo)]: os artigos copiados pelo que a questão tem de verdadeiro."""
+def achar(leis, citadas, enunciado, certa, outras=()):
+    """[(norma, artigo, de onde, trincas, parte, dispositivo)]: os artigos copiados pelo que a questão afirma."""
+    return _procurar(leis, citadas, enunciado, certa, outras)[0]
+
+
+def _procurar(leis, citadas, enunciado, certa, outras):
+    """(cópias, apoios): os artigos copiados e os [(norma, artigo, trincas, parte)] só parecidos."""
     from .mapa import _pede_lei_local
-    ditas = afirmacoes(enunciado, certa)
+    ditas = afirmacoes(enunciado, certa, outras)
     if not ditas:
-        return []
+        return [], []
     com_texto, nas_outras = onde_procurar(citadas, enunciado, leis)
     comparadas = [(de, *leis.parecidos(texto)) for de, texto in ditas]
     exigido = (PARTE_FORA, FOLGA_FORA) if citadas else (PARTE, FOLGA)
     # nas outras leis, só se nada saiu das citadas: "com base no ECA, …" é do ECA, mesmo que um item repita também a Constituição
     achados = _copiados(comparadas, lambda n: n in com_texto, PARTE, FOLGA) or (
         _copiados(comparadas, lambda n: True, *exigido) if nas_outras else {})
-    return [(*rot, de, h, parte, leis.unidades[k][2]) for rot, (de, h, parte, k) in sorted(achados.items())
-            if rot[1] != "1" and (rot[0] in com_texto or not _pede_lei_local(enunciado, rot[0]))]       # art. 1º: a apresentação da lei
+    copias = [(*rot, de, h, parte, leis.unidades[k][2]) for rot, (de, h, parte, k) in sorted(achados.items())
+              if rot[1] != "1" and (rot[0] in com_texto or not _pede_lei_local(enunciado, rot[0]))]       # art. 1º: a apresentação da lei
+    apoios = {}
+    for _, n, lista in comparadas:      # sem escolher lei: se o mais parecido de todas é o do reordenador, são dois métodos no mesmo artigo
+        if lista and lista[0][0] >= max(MINIMO_APOIO, PARTE_APOIO * n) and (len(lista) == 1 or lista[1][0] <= FOLGA_APOIO * lista[0][0]):
+            h, norma, artigo, _ = lista[0]
+            if artigo != "1":
+                apoios[(norma, artigo)] = max(apoios.get((norma, artigo), (0, 0)), (h, round(h / n, 3)))
+    return copias, [(*rot, *x) for rot, x in sorted(apoios.items())]
 
 
 def _copiados(comparadas, vale, parte, folga):
     """{(norma, artigo): (de onde, trincas, parte, dispositivo)} do artigo que cada afirmação copia, entre as leis que valem."""
-    achados = {}
+    achados, outras = {}, defaultdict(list)
     for de, n, lista in comparadas:
         if achados and de == "inteira":         # a resposta sozinha já decidiu
             continue
@@ -148,13 +192,18 @@ def _copiados(comparadas, vale, parte, folga):
         if not lista or lista[0][0] < max(MINIMO, parte * n) or (len(lista) > 1 and lista[1][0] > folga * lista[0][0]):
             continue
         h, norma, artigo, k = lista[0]
-        if h > achados.get((norma, artigo), (None, 0))[1]:
+        if de == "outras":
+            outras[(norma, artigo)].append((de, h, round(h / n, 3), k))
+        elif h > achados.get((norma, artigo), (None, 0))[1]:
             achados[(norma, artigo)] = (de, h, round(h / n, 3), k)
+    for rot, vezes in outras.items():
+        if len(vezes) > 1 and rot not in achados:       # uma só não basta: cada alternativa pode falar de um artigo (56 divergentes em 100)
+            achados[rot] = max(vezes, key=lambda x: x[1])
     return achados
 
 
 def _achar(leis, item):
-    return achar(leis, *item)
+    return _procurar(leis, *item)
 
 
 def executar(caminho_db, indice):
@@ -166,14 +215,21 @@ def executar(caminho_db, indice):
         con.close()
         return {"sem_texto_de_lei": 1}
     citadas = leis_citadas(con)
-    itens = {q: (citadas.get(q, set()), enunciado or "", certa) for q, enunciado, certa in con.execute(
+    itens = {q: (citadas.get(q, set()), enunciado or "", certa, []) for q, enunciado, certa in con.execute(
         "SELECT q.id, q.enunciado, a.texto FROM questao q JOIN alternativa a ON a.questao_id = q.id AND a.ordem = q.alt_correta_ordem ORDER BY q.id")}
-    achados = dict(zip(itens, mapear(_achar, Leis(indice), itens.values())))
+    for q, texto in con.execute("SELECT a.questao_id, a.texto FROM alternativa a JOIN questao q ON q.id = a.questao_id AND a.ordem != q.alt_correta_ordem "
+                                "ORDER BY a.questao_id, a.ordem"):
+        if q in itens:
+            itens[q][3].append(texto or "")
+    resultado = dict(zip(itens, mapear(_achar, Leis(indice), itens.values())))
+    achados = {q: copias for q, (copias, _) in resultado.items()}
     linhas = [(q, *x) for q, xs in achados.items() for x in xs]
     prova = {q: f"copia o art. {a} de {n}" for q, n, a, _, _, parte, _ in linhas if parte >= PARTE_DIREITO}
     with con:
         con.execute("DELETE FROM questao_artigo_copia")
         con.executemany("INSERT INTO questao_artigo_copia VALUES (?,?,?,?,?,?,?)", linhas)
+        con.execute("DELETE FROM questao_artigo_apoio")
+        con.executemany("INSERT INTO questao_artigo_apoio VALUES (?,?,?,?,?)", [(q, *x) for q, (_, apoios) in resultado.items() for x in apoios])
         promovidas = _dar_como_direito(con, prova)
     con.close()
     return {"questões": sum(map(bool, achados.values())), "artigos": len(linhas), "dadas como de Direito": promovidas}

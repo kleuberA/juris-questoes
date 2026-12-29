@@ -117,6 +117,9 @@ class TestArtigo(unittest.TestCase):
         self.assertEqual(outros[0], "questao_id;norma_id;artigo")
         self.assertFalse({x.split(";")[0] for x in regua[1:]} & {x.split(";")[0] for x in outros[1:]})
         self.assertEqual(Path(reranker.ROTULOS), diagnostico.ROTULOS_ARTIGO[0])
+        lidas = {x.split(";")[0] for x in regua[1:] + outros[1:]}
+        tambem = diagnostico.ROTULOS_TAMBEM.read_text(encoding="utf-8").splitlines()[1:]
+        self.assertTrue(tambem and {x.split(";")[0] for x in tambem} <= lidas)         # completa questões já lidas, não cria outras
         for x in outros[1:]:
             self.assertRegex(x, r"^[0-9a-f]{12};(?:[a-z][^;]+;[0-9A-Z-]+|;)$")
 
