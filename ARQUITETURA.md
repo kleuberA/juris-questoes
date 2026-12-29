@@ -1949,7 +1949,7 @@ certeza de ser jurídica. Uma segunda rodada não mudou nada.
   comando. Item que não termina, texto que começa em minúscula ou "3ª QUESTÃO" fora de ordem param a leitura. O comando vale até o próximo, como
   impresso: o MPSC 2024 tem itens soltos depois de um comando que não é deles.
 - V e F viram C e E. No MPSC 2019 uma nota de rodapé e o número da página, no meio da tabela, deslocavam as respostas a partir do item 5: apareceu
-  comparando com uma leitura independente do PDF. Os oito gabaritos batem com ela em todas as respostas.
+  comparando com uma leitura independente do PDF. Os nove gabaritos batem com ela em todas as respostas.
 - `gabarito_posicional` lê páginas de V/F e emenda a coluna que continua na página seguinte (só nelas).
 - `ler_questoes`: "- 5 -" e "GRUPO I" no alto de cada página do MPF não cortam mais a alternativa; afirmativas impressas depois das alternativas voltam
   ao enunciado; "(c)" entre maiúsculas é a alternativa C. Em 90 PDFs de outras provas (3.337 questões) a leitura ficou idêntica.
