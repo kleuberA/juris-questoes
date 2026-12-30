@@ -1957,3 +1957,26 @@ certeza de ser jurídica. Uma segunda rodada não mudou nada.
 
 **Ficaram de fora.** TRF4: o robots.txt proíbe `/trf4/upload/`, onde estão as provas. MPPR: robots.txt responde 403. MPSP: verificação de navegador.
 DPE-RJ: certificado não reconhecido daqui. TRF3, TRF5, MPRJ, MPGO e MPM: não responderam daqui, sem teste. MPSC 42º e 43º já vêm pelo Cebraspe.
+
+## 65. Matéria das questões que o título da prova não resolve (2026-12-30)
+
+No app, 15.501 das 54.311 questões estavam sem matéria e outras 28.897 tinham só a sugestão por vocabulário. Lidas 40 destas, umas 9 estavam erradas
+("remédios constitucionais" em Direito Digital). `provas/enrich/materia.py` dá a matéria por um modelo aprendido (24 matérias e "fora"), reforçado
+pelas questões vizinhas da prova e pelo artigo confirmado. A matéria vai se a certeza é de 80%, ou de 70% com o vocabulário de acordo; senão a
+questão vai sem matéria, e a sugestão antiga também não vai mais. `discipline_confirmed` continua sendo só a confirmada pelo título.
+
+Treino: 21.806 exemplos sem rótulo manual (título confirmado, artigo confirmado de lei de uma matéria só, texto das leis). Medido em concursos
+inteiros que o modelo não viu, contra o título confirmado (3.058 questões):
+
+| | acerto |
+|---|---|
+| Vocabulário (seção 11) | ~62% |
+| Modelo, só o texto | 81% |
+| Modelo com as vizinhas | 88% |
+| O que passa no corte (81% das questões) | 94,6% |
+
+Nas que o título não resolve, 66% passam no corte. Lidas à mão: 130 sorteadas (na faixa aceita, 1 ou 2 discutíveis em cerca de 88) e 90 do envio de
+verdade (2 erradas, 1 ou 2 discutíveis). A faixa de 50 a 70% com o vocabulário de acordo tinha 5 ou 6 erros em 60 e ficou de fora. Não ajudaram:
+treinar com as próprias previsões, vocabulário maior e vizinhança mais longa.
+
+Só o envio usa o modelo: `questao_disciplina`, a classificação jurídica e a busca de artigos não mudaram. 154 mil questões: 30 s, 426 MB.
