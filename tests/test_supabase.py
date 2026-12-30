@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+import unittest.mock
 from datetime import date
 from pathlib import Path
 
@@ -78,6 +79,21 @@ class TestSupabase(unittest.TestCase):
         self.assertEqual(self.api.textos[furto["text_id"]]["content"], "Texto para a questão")
         self.assertEqual([(a["article"], a["law_id"], a["node_id"]) for a in self.api.artigos[furto["id"]]], [("155", "L1", "v2-155")])
         self.assertNotIn(supabase.id_da_questao(self.ids["crase"]), self.api.questions)
+
+    def test_materia_so_a_confirmada_ou_a_que_o_modelo_sabe(self):
+        self.con.execute("INSERT OR REPLACE INTO disciplina (id, nome, grupo, juridica) VALUES ('direito_digital', 'Direito Digital', 'direito', 1)")
+        self.con.execute("UPDATE questao SET enunciado = 'Comete furto, crime do Código Penal, quem subtrai coisa alheia móvel; a pena é de reclusão' WHERE id = ?", (self.ids["furto"],))
+        self.con.execute("UPDATE questao SET enunciado = 'Assinale a opção correta' WHERE id = ?", (self.ids["roubo"],))
+        self.con.executemany("INSERT INTO questao_disciplina VALUES (?, 'direito_digital', 'revisar', 0.4, 'conteudo', '[]', NULL, 1)",
+                             [(self.ids["furto"],), (self.ids["roubo"],)])
+        self.con.execute("UPDATE questao SET disciplina_id = 'direito_digital'")
+        with unittest.mock.patch.object(supabase.materia, "materias", return_value={self.ids["furto"]: "direito_penal"}):
+            self.enviar()
+        vistas = {nome: self.api.questions[supabase.id_da_questao(self.ids[nome])] for nome in ("furto", "roubo")}
+        self.assertEqual([(q["discipline"], q["discipline_confirmed"]) for q in vistas.values()], [("Direito Penal", False), (None, False)])
+        self.con.execute("UPDATE questao_disciplina SET status = 'ok'")
+        self.enviar()
+        self.assertEqual({(q["discipline"], q["discipline_confirmed"]) for q in self.api.questions.values()}, {("Direito Digital", True)})
 
     def test_repetir_so_manda_o_que_mudou(self):
         self.enviar()

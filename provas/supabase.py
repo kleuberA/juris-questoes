@@ -24,7 +24,8 @@ import requests
 from . import figuras
 from .areas import JURIDICAS
 from .core.normalize import hash_questao, normalizar
-from .enrich import juridica, texto_juridico
+from .enrich import juridica, materia, texto_juridico
+from .enrich.disciplinas import POR_ID
 
 ESPACO = uuid.UUID("6f1f0c5e-6a53-5d0e-9d1c-2f6f3a0b7c11")      # não mude: os ids das questões já enviadas saem daqui
 LOTE = 200
@@ -118,6 +119,7 @@ def questoes(con, passo=500, fora_por=None):
     com_imagem, vistas = figuras.com_imagem(con), {}
     fora = {q for k in cadernos_suspeitos(con) for (q,) in con.execute("SELECT questao_id FROM aplicacao WHERE caderno_id = ?", (k,))}
     ids = [r[0] for r in con.execute(ESCOLHIDAS) if r[0] not in fora]
+    materias = {q: POR_ID[m].nome for q, m in materia.materias(con).items()}
     for i in range(0, len(ids), passo):
         parte = ids[i:i + passo]
         em = f"({','.join('?' * len(parte))})"
@@ -149,7 +151,7 @@ def questoes(con, passo=500, fora_por=None):
             elif not certamente_juridica(f"{texto_juridico.contexto(apoio)} {q['enunciado']}", q["regra"], q["motivos"], q["disciplina_id"],
                                          bool(artigos[q["id"]])):
                 fora_por["não é jurídica com certeza"] += 1
-            elif pronta := _montar(q, textos[q["id"]], apoio, aplicacoes[q["id"]], artigos[q["id"]]):
+            elif pronta := _montar(q, textos[q["id"]], apoio, aplicacoes[q["id"]], artigos[q["id"]], materias.get(q["id"])):
                 # a mesma questão em dois cadernos tem dois códigos quando só o texto herdado era outro
                 igual, resposta = hash_questao(q["enunciado"], textos[q["id"]], apoio), normalizar(textos[q["id"]][q["alt_correta_ordem"]])
                 if igual not in vistas:
@@ -163,7 +165,7 @@ def _limpo(texto):
     return REGEX_RASCUNHO.sub("", (texto or "").replace("\x00", "")).strip()        # o Postgres não aceita o caractere nulo
 
 
-def _montar(q, textos, apoio, aplicacoes, artigos):
+def _montar(q, textos, apoio, aplicacoes, artigos, materia_do_modelo=None):
     """None se falta algo para a questão poder ser respondida."""
     if not aplicacoes or not _limpo(q["enunciado"]):
         return None
@@ -174,13 +176,13 @@ def _montar(q, textos, apoio, aplicacoes, artigos):
     id_ = id_da_questao(q["id"])
     texto = {"id": str(uuid.uuid5(ESPACO, "texto:" + apoio)), "content": apoio} if apoio else None
     data = primeira["data_aplicacao"]
+    confirmada = q["disciplina_status"] == "ok" and q["disciplina_id"] in JURIDICAS
     return {"text": texto, "articles": [{"question_id": id_, **a} for a in artigos], "question": {
         "id": id_, "source_id": q["id"], "kind": "true_false" if len(ordens) == 2 else "multiple_choice", "statement": _limpo(q["enunciado"]),
         "text_id": texto and texto["id"], "options": [{"letter": chr(65 + i), "text": _limpo(textos[o])} for i, o in enumerate(ordens)],
         "correct_option": chr(65 + ordens.index(q["alt_correta_ordem"])),
-        # "Língua Portuguesa" numa questão de Direito é o cabeçalho da seção ao lado: melhor sem disciplina
-        "discipline": q["disciplina"] if q["disciplina_id"] in JURIDICAS else None,
-        "discipline_confirmed": q["disciplina_status"] == "ok" and q["disciplina_id"] in JURIDICAS, "banca": primeira["banca"], "organ": primeira["orgao"],
+        # confirmada pelo título da prova; senão a do modelo, que só fala com certeza; senão nenhuma (a sugestão por vocabulário errava 1 em 5)
+        "discipline": q["disciplina"] if confirmada else materia_do_modelo, "discipline_confirmed": confirmada, "banca": primeira["banca"], "organ": primeira["orgao"],
         "concurso": primeira["concurso"], "cargo": primeira["cargo"], "year": int(data[:4]) if data else primeira["ano"], "exam_date": data,
         "appearances": list(concursos.values())}}
 
